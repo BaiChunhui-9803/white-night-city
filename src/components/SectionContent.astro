@@ -5,7 +5,7 @@ interface Props { place: CityPlace; }
 const { place } = Astro.props;
 ---
 <div class="section-intro">
-  <p class="eyebrow">{place.english} <span>RECORD / {place.number}</span></p>
+  <p class="eyebrow">{place.english} <span>{place.phase === 'day' ? 'DAY' : 'NIGHT'} / {place.number}</span></p>
   <h2>{place.category}</h2>
   <p class="section-lead">{place.introduction}</p>
 </div>

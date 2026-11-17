@@ -1,5 +1,6 @@
 ---
 import '../styles/world.css';
+import '../styles/orbit.css';
 import Icon from '../components/Icon.astro';
 import WorldMark from '../components/WorldMark.astro';
 import CityDialogs from '../components/CityDialogs.astro';
@@ -25,7 +26,7 @@ const { title = 'White Night City', description = profile.description, page = 'c
       } catch {}
     </script>
   </head>
-  <body data-page={page} data-mode={page === 'city' ? 'title' : undefined}>
+  <body data-page={page} data-mode={page === 'city' ? 'world' : undefined} data-sidebar="closed">
     <a class="skip-link" href="#main-content">Skip to content</a>
     {page !== 'city' && <header class="document-header"><a class="document-brand" href="/" aria-label="White Night City home"><WorldMark size={30} /><span>WHITE NIGHT<span>CITY / PERSONAL WORLD</span></span></a><div class="document-header-actions"><button type="button" class="icon-button" data-cycle-phase aria-label="Change day and night"><span class="night-icon"><Icon name="flame" size={18} /></span><span class="day-icon"><Icon name="branch" size={18} /></span></button><a href="/" class="text-link">Return to the city <Icon name="arrow" size={16} /></a></div></header>}
     <main id="main-content"><slot /></main>

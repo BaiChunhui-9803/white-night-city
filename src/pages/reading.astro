@@ -3,7 +3,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
 import SectionContent from '../components/SectionContent.astro';
 import { places } from '../data/world';
+const hemispheres = [
+  { phase: 'day', title: 'DAY / RESEARCH', description: 'The academic self: questions, evidence, experiments, and the written record.' },
+  { phase: 'night', title: 'NIGHT / AFTER HOURS', description: 'The personal self: ordinary days, reading, interests, and things made after hours.' },
+] as const;
 ---
 <BaseLayout title="The Index — White Night City" page="reading">
-  <div class="reading-page page-width"><header class="reading-welcome"><p class="eyebrow">WHITE NIGHT / PERSONAL RECORDS</p><h1>The Index.<span>Everything, in plain sight.</span></h1><p>Identity, research, work, and the notes left along the way.</p><a href="/" class="text-link"><Icon name="arrow" size={15} /> Enter the city</a></header><div class="reading-layout"><aside class="reading-sidebar"><p class="eyebrow">COLLECTION / 06 RECORDS</p><nav aria-label="Record sections">{places.map((place) => <a href={`#${place.id}`}><span>{place.number}</span>{place.category}</a>)}</nav><p class="reading-sidebar-note">A FLAME IN THE DARK.<br />A BRANCH IN THE LIGHT.</p></aside><div class="reading-sections">{places.map((place) => <section id={place.id} class="reading-section" style={`--place-accent:${place.accent}`}><SectionContent place={place} /></section>)}</div></div></div>
+  <div class="reading-page page-width">
+    <header class="reading-welcome"><p class="eyebrow">WHITE NIGHT / TWELVE RECORDS</p><h1>The Index.<span>Two hemispheres. One person.</span></h1><p>Research in daylight. Life after dark.</p><a href="/" class="text-link"><Icon name="arrow" size={15} /> Return to the orbit</a></header>
+    <div class="reading-layout"><aside class="reading-sidebar"><p class="eyebrow">COLLECTION / 12 MODULES</p><nav aria-label="Record sections">{hemispheres.map((hemisphere) => <><p class="reading-nav-realm">{hemisphere.title}</p>{places.filter((place) => place.phase === hemisphere.phase).map((place) => <a href={`#${place.id}`}><span>{place.number}</span>{place.category}</a>)}</>)}</nav></aside><div class="reading-sections">{hemispheres.map((hemisphere) => <div class="reading-hemisphere"><header><p class="eyebrow">{hemisphere.title}</p><p>{hemisphere.description}</p></header>{places.filter((place) => place.phase === hemisphere.phase).map((place) => <section id={place.id} class="reading-section" style={`--place-accent:${place.accent}`}><SectionContent place={place} /></section>)}</div>)}</div></div>
+  </div>
 </BaseLayout>
