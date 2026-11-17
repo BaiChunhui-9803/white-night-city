@@ -9,6 +9,16 @@ export const slotAtAngle = (angle: number) => wrapSlot(Math.round(-angle / SLOT_
 export const moduleAtSlot = (slot: number) => wrapSlot(slot);
 export const phaseAtSlot = (slot: number): 'night' | 'day' => wrapSlot(slot) < HEMISPHERE_SIZE ? 'night' : 'day';
 
+export function visibilityAtAngle(angle: number, slot: number) {
+  const front = slotAtAngle(angle);
+  const distance = Math.min(wrapSlot(slot - front), wrapSlot(front - slot));
+  const facing = Math.cos(angle + slot * SLOT_ANGLE);
+  const visible = distance <= 2 && facing > .08;
+  // The outer item fades to zero before it leaves the five visible positions.
+  const fadeEdge = Math.cos(SLOT_ANGLE * 2.5);
+  return { visible, depth: (facing + 1) / 2, exposure: visible ? Math.min(1, Math.max(0, (facing - fadeEdge) / .3)) : 0 };
+}
+
 export function nearestSlotAngle(current: number, slot: number): number {
   const base = -wrapSlot(slot) * SLOT_ANGLE;
   return base + Math.round((current - base) / TAU) * TAU;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { SLOT_COUNT, SLOT_ANGLE, TAU, slotAtAngle, nearestSlotAngle, moduleAtSlot, phaseAtSlot, coast, spring } from '../src/lib/orbit-math.ts';
+import { SLOT_COUNT, SLOT_ANGLE, TAU, slotAtAngle, nearestSlotAngle, moduleAtSlot, phaseAtSlot, visibilityAtAngle, coast, spring } from '../src/lib/orbit-math.ts';
+import { moonArtwork, solarArtwork } from '../src/lib/orbit-art.ts';
 import { places } from '../src/data/world.ts';
 
 assert.equal(places.length, 12);
@@ -35,4 +36,18 @@ assert.ok(Math.abs(oneFrame.velocity - twoFrames.velocity) < 1e-12);
 assert.ok(oneFrame.velocity > 0 && oneFrame.velocity < .003);
 assert.ok(oneFrame.angle > .4, 'A release must continue in the direction of motion.');
 
-console.log('Orbit tests passed: 12 distinct modules, hemisphere mapping, shortest-path selection, exact snapping, and frame-rate-independent inertia.');
+for (let sample = 0; sample < 720; sample++) {
+  const angle = sample * TAU / 720;
+  const shown = Array.from({ length: SLOT_COUNT }, (_, slot) => visibilityAtAngle(angle, slot).visible);
+  assert.equal(shown.filter(Boolean).length, 5, 'Only the front five positions may be visible.');
+  assert.ok(shown[slotAtAngle(angle)], 'The selected front module must never be occluded.');
+}
+for (let index = 0; index < 6; index++) {
+  const lunar = moonArtwork(index);
+  const solar = solarArtwork(index);
+  assert.equal(lunar.replace('moon-object', 'solar-object'), solar, 'Day and night must share the same curved symbol.');
+  assert.doesNotMatch(lunar, /<image|<filter|Gradient|Turbulence/i, 'The orbit marks must remain line graphics.');
+  assert.match(lunar, /[Aa]68/, 'The lunar contour must retain its curved arcs.');
+}
+
+console.log('Orbit tests passed: 12 distinct modules, hemisphere mapping, shortest paths, snapping, inertia, front-five occlusion and identical monochrome curved marks.');

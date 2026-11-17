@@ -1,4 +1,4 @@
-import { SLOT_ANGLE, SLOT_COUNT, HEMISPHERE_SIZE, slotAtAngle, wrapSlot, nearestSlotAngle, phaseAtSlot, moduleAtSlot, coast, spring } from '../lib/orbit-math';
+import { SLOT_COUNT, HEMISPHERE_SIZE, slotAtAngle, wrapSlot, nearestSlotAngle, phaseAtSlot, moduleAtSlot, visibilityAtAngle, coast, spring } from '../lib/orbit-math';
 
 export interface OrbitSelection {
   slot: number;
@@ -77,13 +77,18 @@ export class OrbitController {
     this.root.style.setProperty('--spin', `${this.angle * 180 / Math.PI}deg`);
     const selection = this.selection;
     for (let index = 0; index < this.items.length; index++) {
-      const depth = (Math.cos(this.angle + index * SLOT_ANGLE) + 1) / 2;
+      const { visible, depth, exposure } = visibilityAtAngle(this.angle, index);
       const item = this.items[index];
       const active = index === selection.slot;
       item.style.setProperty('--depth', depth.toFixed(4));
+      item.style.setProperty('--exposure', exposure.toFixed(4));
+      item.style.visibility = visible ? 'visible' : 'hidden';
+      item.style.pointerEvents = visible ? 'auto' : 'none';
+      item.inert = !visible;
+      item.setAttribute('aria-hidden', String(!visible));
       item.classList.toggle('is-current', active);
       item.setAttribute('aria-pressed', String(active));
-      item.tabIndex = active ? 0 : -1;
+      item.tabIndex = active && visible ? 0 : -1;
       const phase = phaseAtSlot(index) === 'night' ? 'Night' : 'Day';
       const category = item.querySelector('strong')?.textContent ?? '';
       item.setAttribute('aria-label', `${active ? 'Open' : 'Select'} ${category}, ${phase}`);

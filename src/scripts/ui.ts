@@ -228,3 +228,4 @@ document.querySelector('#copy-place-link')?.addEventListener('click', async () =
 }, eventOptions);
 
 if (import.meta.hot) import.meta.hot.dispose(() => { events.abort(); orbit?.destroy(); clearTimeout(toastTimer); });
+requestAnimationFrame(() => { root.dataset.phaseReady = 'true'; });
