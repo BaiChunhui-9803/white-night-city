@@ -1,46 +1,46 @@
 export type PlaceId = 'about' | 'journal' | 'books' | 'interests' | 'creations' | 'links' | 'research' | 'questions' | 'publications' | 'projects' | 'notes' | 'academic';
-export type WorldPhase = 'night' | 'day';
+export type CityDistrict = 'personal' | 'research';
 export interface ContentCard { label: string; title: string; text: string; tags?: string[]; href?: string; linkText?: string; }
 export interface CityPlace {
-  id: PlaceId; number: string; phase: WorldPhase; name: string; english: string; category: string;
+  id: PlaceId; number: string; district: CityDistrict; name: string; english: string; category: string;
   icon: string; accent: string; summary: string; introduction: string; cards: ContentCard[];
 }
 
 // No unconfirmed biography, achievements, interests or contact addresses are invented.
 export const profile = {
   name: 'White Night', cityName: 'White Night City',
-  description: 'Research in daylight. Life after dark. Two hemispheres of White Night.',
+  description: 'A city that stays awake. Research, personal work, and the things in between. A personal world by White Night.',
   github: '', email: '', scholar: '', cv: '',
 };
 
 export const places: CityPlace[] = [
   {
-    id: 'about', number: '01', phase: 'night', name: 'The Observer', english: 'PERSONAL IDENTITY', category: 'Personal profile', icon: 'home', accent: '#b7b3a8',
+    id: 'about', number: '01', district: 'personal', name: 'The Observer', english: 'PERSONAL IDENTITY', category: 'Personal profile', icon: 'home', accent: '#b7b3a8',
     summary: 'The person beyond the work.',
     introduction: 'I am White Night. This is the after-hours side of my world: things noticed, things made, and the interests that do not need a professional reason.',
     cards: [
       { label: 'AFTER HOURS / IDENTITY', title: 'Outside the abstract.', text: 'A place for a more personal introduction, the way I see things, and the details that do not fit an academic biography.' },
-      { label: 'RECORD INCOMPLETE', title: 'A fuller picture, in time.', text: 'Personal background and stories will be added here. For the academic side, cross into the daylight hemisphere.', tags: ['Life', 'Perspective'] },
+      { label: 'RECORD INCOMPLETE', title: 'A fuller picture, in time.', text: 'Personal background and stories will be added here. The research quarter holds the academic profile.', tags: ['Life', 'Perspective'] },
     ],
   },
   {
-    id: 'journal', number: '02', phase: 'night', name: 'The Journal', english: 'LIFE JOURNAL', category: 'Life journal', icon: 'notes', accent: '#a7a5b4',
+    id: 'journal', number: '02', district: 'personal', name: 'The Journal', english: 'LIFE JOURNAL', category: 'Life journal', icon: 'notes', accent: '#a7a5b4',
     summary: 'Ordinary days. Lasting fragments.',
     introduction: 'A record of daily life, changes in perspective, and moments that might otherwise disappear. These entries belong to life, rather than a laboratory notebook.',
     cards: [
-      { label: '17 NOV 2026 / CITY JOURNAL', title: 'First Light', text: 'A city between two states, and the first record left inside it.', tags: ['On this world'], href: '/notes/first-light/', linkText: 'Read the entry' },
+      { label: '17 NOV 2026 / CITY JOURNAL', title: 'First Light', text: 'An open window, a quiet street, and the first record left inside the city.', tags: ['On this world'], href: '/notes/first-light/', linkText: 'Read the entry' },
     ],
   },
   {
-    id: 'books', number: '03', phase: 'night', name: 'The Bookshelf', english: 'READING & THOUGHTS', category: 'Reading & thoughts', icon: 'notes', accent: '#a5afb4',
+    id: 'books', number: '03', district: 'personal', name: 'The Bookshelf', english: 'READING & THOUGHTS', category: 'Reading & thoughts', icon: 'notes', accent: '#a5afb4',
     summary: 'Pages kept for reasons of their own.',
-    introduction: 'Personal reading, passages worth returning to, and the thoughts they leave behind. Academic literature notes live in the daylight notebook.',
+    introduction: 'Personal reading, passages worth returning to, and the thoughts they leave behind. Academic literature notes live in the research notebook.',
     cards: [
       { label: 'PERSONAL READING', title: 'An unfilled shelf.', text: 'Books, excerpts, and reading notes will be collected here once selected. No reading list has been added yet.', tags: ['To be added'] },
     ],
   },
   {
-    id: 'interests', number: '04', phase: 'night', name: 'The Cabinet', english: 'CURIOSITIES', category: 'Interests & curiosities', icon: 'branch', accent: '#b4b0a3',
+    id: 'interests', number: '04', district: 'personal', name: 'The Cabinet', english: 'CURIOSITIES', category: 'Interests & curiosities', icon: 'branch', accent: '#b4b0a3',
     summary: 'Things followed without an assignment.',
     introduction: 'A cabinet for personal interests: subjects, objects, places, or tools that hold attention outside research. Its contents will be defined by the things I actually choose to put here.',
     cards: [
@@ -48,15 +48,15 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'creations', number: '05', phase: 'night', name: 'The Studio', english: 'PERSONAL CREATIONS', category: 'Personal creations', icon: 'projects', accent: '#b49b78',
+    id: 'creations', number: '05', district: 'personal', name: 'The Studio', english: 'PERSONAL CREATIONS', category: 'Personal creations', icon: 'projects', accent: '#b49b78',
     summary: 'Making things after hours.',
     introduction: 'Personal builds, small experiments, and creative work. These projects exist on their own terms, separate from the research collection.',
     cards: [
-      { label: '2026 / PERSONAL BUILD', title: 'White Night City', text: 'This personal world: an English interface, a dual-aspect city, and a celestial orbit connecting the research and after-hours hemispheres.', tags: ['Personal site', 'Ongoing'], href: '/', linkText: 'Return to the orbit' },
+      { label: '2026 / PERSONAL BUILD', title: 'White Night City', text: 'A city in perpetual night. Twelve buildings hold its records; a small cat carries each visit from the street to the door.', tags: ['Personal site', 'Ongoing'], href: '/', linkText: 'Return to the city' },
     ],
   },
   {
-    id: 'links', number: '06', phase: 'night', name: 'The Outpost', english: 'PERSONAL CONNECTIONS', category: 'Personal connections', icon: 'links', accent: '#91a4b2',
+    id: 'links', number: '06', district: 'personal', name: 'The Outpost', english: 'PERSONAL CONNECTIONS', category: 'Personal connections', icon: 'links', accent: '#91a4b2',
     summary: 'Signals beyond the city.',
     introduction: 'Personal profiles, things worth sharing, and a way to get in touch beyond the academic collection.',
     cards: [
@@ -65,15 +65,15 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'research', number: '07', phase: 'day', name: 'The Researcher', english: 'RESEARCH IDENTITY', category: 'Research profile', icon: 'research', accent: '#9eafb7',
+    id: 'research', number: '07', district: 'research', name: 'The Researcher', english: 'RESEARCH IDENTITY', category: 'Research profile', icon: 'research', accent: '#9eafb7',
     summary: 'The academic side of the same person.',
-    introduction: 'An introduction to my research identity and academic background. This collection is separate from the personal profile in the night hemisphere.',
+    introduction: 'An introduction to my research identity and academic background. Personal stories and interests live a few streets away in the same city.',
     cards: [
       { label: 'ACADEMIC PROFILE', title: 'Background & trajectory', text: 'Research role, affiliation, education, and academic experience will be added once the public biography is ready.', tags: ['To be added'] },
     ],
   },
   {
-    id: 'questions', number: '08', phase: 'day', name: 'The Observatory', english: 'RESEARCH DIRECTIONS', category: 'Research directions', icon: 'compass', accent: '#a1b1b8',
+    id: 'questions', number: '08', district: 'research', name: 'The Observatory', english: 'RESEARCH DIRECTIONS', category: 'Research directions', icon: 'compass', accent: '#a1b1b8',
     summary: 'Questions worth staying with.',
     introduction: 'The problems, ideas, and methods that define the research. A place to explain what is being investigated, why it matters, and what remains unresolved.',
     cards: [
@@ -81,7 +81,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'publications', number: '09', phase: 'day', name: 'The Library', english: 'PUBLICATIONS', category: 'Publications', icon: 'notes', accent: '#b8b6a7',
+    id: 'publications', number: '09', district: 'research', name: 'The Library', english: 'PUBLICATIONS', category: 'Publications', icon: 'notes', accent: '#b8b6a7',
     summary: 'The published record.',
     introduction: 'Papers and academic outputs, with their abstracts and public supporting material.',
     cards: [
@@ -89,23 +89,23 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'projects', number: '10', phase: 'day', name: 'The Laboratory', english: 'EXPERIMENTS & CODE', category: 'Experiments & code', icon: 'projects', accent: '#b49b78',
+    id: 'projects', number: '10', district: 'research', name: 'The Laboratory', english: 'EXPERIMENTS & CODE', category: 'Experiments & code', icon: 'projects', accent: '#b49b78',
     summary: 'Ideas tested against reality.',
-    introduction: 'Research projects, implementations, experiment records, and open-source work. Personal creative builds belong to the night-side studio.',
+    introduction: 'Research projects, implementations, experiment records, and open-source work. Personal creative builds belong to the studio down the street.',
     cards: [
       { label: 'RESEARCH PROJECTS', title: 'Methods, implementations, results.', text: 'Confirmed research projects and repositories will appear here, including the problem, evaluation, and links to reproducible work.' },
     ],
   },
   {
-    id: 'notes', number: '11', phase: 'day', name: 'The Notebook', english: 'RESEARCH NOTES', category: 'Research notes', icon: 'notes', accent: '#9faeb6',
+    id: 'notes', number: '11', district: 'research', name: 'The Notebook', english: 'RESEARCH NOTES', category: 'Research notes', icon: 'notes', accent: '#9faeb6',
     summary: 'The thinking behind the result.',
-    introduction: 'Literature notes, derivations, experiment observations, and technical thinking. This is the research notebook; everyday reflection lives in the night-side journal.',
+    introduction: 'Literature notes, derivations, experiment observations, and technical thinking. This is the research notebook; everyday reflection lives in the personal journal.',
     cards: [
       { label: 'WORKING MATERIAL', title: 'A notebook, still open.', text: 'Research notes and literature summaries will be added as they are prepared for public reading.', tags: ['To be added'] },
     ],
   },
   {
-    id: 'academic', number: '12', phase: 'day', name: 'The Network', english: 'ACADEMIC LINKS', category: 'Academic links', icon: 'links', accent: '#91a4b2',
+    id: 'academic', number: '12', district: 'research', name: 'The Network', english: 'ACADEMIC LINKS', category: 'Academic links', icon: 'links', accent: '#91a4b2',
     summary: 'Connect through the work.',
     introduction: 'Academic profiles, a public CV, research code, and professional contact information.',
     cards: [

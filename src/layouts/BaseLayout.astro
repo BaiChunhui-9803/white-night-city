@@ -1,7 +1,6 @@
 ---
 import '../styles/world.css';
-import '../styles/orbit.css';
-import '../styles/phase.css';
+import '../styles/city.css';
 import Icon from '../components/Icon.astro';
 import WorldMark from '../components/WorldMark.astro';
 import CityDialogs from '../components/CityDialogs.astro';
@@ -22,17 +21,16 @@ const { title = 'White Night City', description = profile.description, page = 'c
     <title>{title}</title>
     <script is:inline>
       try {
-        document.documentElement.dataset.theme = localStorage.getItem('wnight-phase') === 'day' ? 'day' : 'night';
         document.documentElement.dataset.motion = localStorage.getItem('wnight-motion') === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full';
       } catch {}
     </script>
   </head>
   <body data-page={page} data-mode={page === 'city' ? 'world' : undefined} data-sidebar="closed">
     <a class="skip-link" href="#main-content">Skip to content</a>
-    {page !== 'city' && <header class="document-header"><a class="document-brand" href="/" aria-label="White Night City home"><WorldMark size={30} /><span>WHITE NIGHT<span>CITY / PERSONAL WORLD</span></span></a><div class="document-header-actions"><button type="button" class="icon-button" data-cycle-phase aria-label="Change day and night"><span class="night-icon"><Icon name="moon" size={18} /></span><span class="day-icon"><Icon name="sun" size={18} /></span></button><a href="/" class="text-link">Return to the city <Icon name="arrow" size={16} /></a></div></header>}
+    {page !== 'city' && <header class="document-header"><a class="document-brand" href="/" aria-label="White Night City home"><WorldMark size={30} /><span>WHITE NIGHT<span>CITY / PERSONAL WORLD</span></span></a><div class="document-header-actions"><button type="button" class="icon-button" data-open-directory aria-label="Open options"><Icon name="settings" size={18} /></button><a href="/" class="text-link">Return to the city <Icon name="arrow" size={16} /></a></div></header>}
     <main id="main-content"><slot /></main>
-    {page !== 'city' && <footer class="document-footer"><span>© {new Date().getFullYear()} WHITE NIGHT</span><span>A FLAME IN THE DARK. A BRANCH IN THE LIGHT.</span><a href="/reading/#links">Outbound <Icon name="external" size={12} /></a></footer>}
-    <CityDialogs />
+    {page !== 'city' && <footer class="document-footer"><span>© {new Date().getFullYear()} WHITE NIGHT</span><span>SOME WINDOWS ARE STILL AWAKE.</span><a href="/reading/#links">Outbound <Icon name="external" size={12} /></a></footer>}
+    <CityDialogs interactive={page === 'city'} />
     <script>import '../scripts/ui';</script>
   </body>
 </html>

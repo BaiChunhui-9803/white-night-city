@@ -2,20 +2,20 @@
 import { places } from '../data/world';
 import Icon from './Icon.astro';
 import WorldMark from './WorldMark.astro';
-import SectionContent from './SectionContent.astro';
+interface Props { interactive?: boolean; }
+const { interactive = false } = Astro.props;
 ---
-<dialog id="place-dialog" class="record-dialog" aria-labelledby="active-place-name">
+{interactive && <dialog id="place-dialog" class="record-dialog" aria-labelledby="active-place-name">
   <div class="record-shell">
-    <aside class="record-aside"><a href="/" class="record-brand"><WorldMark size={29} /><span>WHITE NIGHT / CITY</span></a><p class="eyebrow">FIELD RECORD <span id="active-place-number">01</span></p><div class="record-symbol" id="dialog-emblem"><Icon name="home" size={40} /></div><h2 id="active-place-name">The Observer</h2><p id="active-place-summary">The person behind the city.</p><div class="record-aside-foot"><span class="small-cross">+</span> <span id="record-realm">NIGHT / AFTER HOURS</span><br /><span>KEEP WHAT MATTERS.</span></div></aside>
-    <div class="record-main"><button class="icon-button record-close" type="button" data-close-place aria-label="Close record"><Icon name="close" /></button><div class="record-scroll">{places.map((place) => <section data-place-panel={place.id} data-phase={place.phase} hidden data-name={place.name} data-number={place.number} data-summary={place.summary} data-accent={place.accent}><span class="panel-icon" hidden><Icon name={place.icon} size={40} /></span><SectionContent place={place} /></section>)}</div><div class="record-bottom"><button type="button" class="text-link" data-close-place><span class="keycap">ESC</span> Back to city</button><button type="button" class="text-link" id="copy-place-link"><Icon name="copy" size={13} /> Copy link</button></div></div>
+    <aside class="record-aside"><a href="/" class="record-brand"><WorldMark size={29} /><span>WHITE NIGHT / CITY</span></a><p class="eyebrow">ROOM RECORD <span id="active-place-number">01</span></p><div class="record-symbol" id="dialog-emblem">01</div><h2 id="active-place-name">The Observer</h2><p id="active-place-summary">The person beyond the work.</p><div class="record-aside-foot"><span class="small-cross">+</span> <span id="record-realm">AFTER HOURS</span><br /><span>THE LIGHT IS ON.</span></div></aside>
+    <div class="record-main"><button class="icon-button record-close" type="button" data-close-place aria-label="Close record"><Icon name="close" /></button><div class="record-scroll" id="record-content" aria-busy="false"></div><div class="record-bottom"><button type="button" class="text-link" data-close-place><span class="keycap">ESC</span> Back to city</button><button type="button" class="text-link" id="refresh-record"><Icon name="reset" size={13} /> Refresh record</button><button type="button" class="text-link" id="copy-place-link"><Icon name="copy" size={13} /> Copy link</button></div></div>
   </div>
-</dialog>
-
+</dialog>}
 <dialog id="directory-dialog" class="pause-dialog" aria-labelledby="directory-title">
-  <div class="pause-heading"><div><p class="eyebrow">WHITE NIGHT / SYSTEM</p><h2 id="directory-title">Paused</h2></div><button class="icon-button" type="button" id="close-directory" aria-label="Close menu"><Icon name="close" /></button></div>
-  <div class="pause-settings"><button type="button" data-cycle-phase><span>World phase</span><strong data-phase-name>NIGHTFALL</strong><Icon name="reset" size={14} /></button><button type="button" id="motion-toggle"><span>Ambient motion</span><strong id="motion-label">ON</strong><Icon name="settings" size={14} /></button></div>
-  <p class="eyebrow pause-section-label">RECORD INDEX</p>
-  <nav class="record-index" aria-label="World records">{places.map((place) => <a href={`/reading/#${place.id}`} data-place={place.id}><span>{place.number}</span><strong>{place.category}</strong><Icon name="arrow" size={14} /></a>)}</nav>
-  <div class="pause-bottom"><button type="button" id="resume-world" class="bracket-button"><span id="resume-label">Resume</span><Icon name="play" size={13} /></button><button type="button" class="text-link" id="return-title">Return to title</button><a href="/reading/" class="text-link">Text index <Icon name="external" size={12} /></a></div>
+  <div class="pause-heading"><div><p class="eyebrow">WHITE NIGHT / CITY</p><h2 id="directory-title">Paused</h2></div><button class="icon-button" type="button" id="close-directory" aria-label="Close menu"><Icon name="close" /></button></div>
+  <div class="pause-settings"><button type="button" id="motion-toggle"><span>Ambient motion</span><strong id="motion-label">ON</strong><Icon name="settings" size={14} /></button></div>
+  <p class="eyebrow pause-section-label">ROOM DIRECTORY</p>
+  <nav class="record-index" aria-label="World records">{places.map((place) => <a href={`/reading/#${place.id}`} data-visit={interactive ? place.id : undefined}><span>{place.number}</span><strong>{place.category}</strong><Icon name="arrow" size={14} /></a>)}</nav>
+  <div class="pause-bottom"><button type="button" id="resume-world" class="bracket-button"><span>Return</span><Icon name="play" size={13} /></button><a href="/reading/" class="text-link">Text index <Icon name="external" size={12} /></a></div>
 </dialog>
 <div class="toast" role="status" aria-live="polite" id="toast"></div>

@@ -1,6 +1,6 @@
 {
   "name": "white-night-city",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "build": "astro build",
     "preview": "astro preview --host 127.0.0.1",
     "check": "astro check",
-    "test": "node scripts/test-orbit.mjs"
+    "test": "node scripts/test-city.mjs"
   },
   "dependencies": {
     "astro": "^7.4.12"

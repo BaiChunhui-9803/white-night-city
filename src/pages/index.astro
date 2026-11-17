@@ -1,28 +1,26 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import CityScene from '../components/CityScene.astro';
-import CelestialOrbit from '../components/CelestialOrbit.astro';
 import ModuleSidebar from '../components/ModuleSidebar.astro';
 import Icon from '../components/Icon.astro';
 import WorldMark from '../components/WorldMark.astro';
 import { places } from '../data/world';
+import { recordsVersion } from '../lib/record-version';
 ---
 <BaseLayout>
-  <section class="game-world carousel-world" aria-label="White Night City celestial interface">
-    <div class="world-landscape" id="world-landscape"><CityScene /></div>
-    <div class="world-veil" aria-hidden="true"></div><div class="world-vignette" aria-hidden="true"></div>
-    <header class="game-hud"><a class="world-brand" href="/" aria-label="White Night City home"><WorldMark size={33} /><span>WHITE NIGHT<span>RESEARCH / AFTER HOURS</span></span></a><div class="world-compass" aria-hidden="true"><span class="compass-edge">W</span>{places.map((place) => <i data-compass={place.id}>{place.number}</i>)}<span class="compass-edge">E</span></div><div class="hud-controls"><button id="phase-toggle" class="phase-toggle" type="button" data-cycle-phase aria-label="Rotate to research hemisphere"><span class="night-icon"><Icon name="moon" size={17} /></span><span class="day-icon"><Icon name="sun" size={17} /></span><span data-phase-name>NIGHTFALL</span><span class="keycap">T</span></button><span class="hud-separator"></span><button class="icon-button" type="button" data-open-directory aria-label="Open pause menu"><Icon name="settings" size={18} /></button></div></header>
-
-    <div class="orbital-interface">
-      <section class="orbit-record-info" aria-label="Current module"><p class="orbit-world-name">WHITE NIGHT <span>/ CITY</span></p><p class="orbit-hemisphere" id="orbit-hemisphere">NIGHT / AFTER HOURS</p><div class="orbit-module-rule"><span id="selected-number">01 / 12</span><i></i><span>SELECTED MODULE</span></div><h1 id="selected-name">The Observer</h1><p class="orbit-summary" id="selected-summary">The person beyond the work.</p><p class="orbit-phase-detail" id="orbit-phase-detail">FULL MOON</p><button type="button" id="inspect-location" class="bracket-button orbit-open"><span class="keycap">E</span> OPEN RECORD <Icon name="arrow" size={16} /></button><p class="orbit-intro-note">Research in daylight.<br />Life after dark.<span>Turn the orbit to cross between them.</span></p></section>
-      <CelestialOrbit />
-      <div class="orbit-bottom-controls"><span class="orbit-phase-mark"><span class="phase-dot"></span><span id="orbit-phase-kind">LUNAR HEMISPHERE</span></span><div class="location-pager orbit-pager"><button type="button" id="previous-location" aria-label="Previous orbit position"><Icon name="arrow" size={17} /></button><span id="location-counter">01 — 12</span><button type="button" id="next-location" aria-label="Next orbit position"><Icon name="arrow" size={17} /></button></div></div>
-    </div>
-
-    <section class="title-screen" aria-labelledby="world-title"><p class="world-kicker"><span class="small-cross">+</span> TWO HEMISPHERES / ONE PERSON</p><h2 id="world-title">WHITE<br /><span>NIGHT</span><small>C I T Y</small></h2><p class="title-statement">Research in daylight.<br />Life after dark.</p><nav class="title-menu" aria-label="Main menu"><button id="enter-world" class="menu-item primary" type="button"><span class="menu-pointer">›</span><span>ENTER THE ORBIT</span><small>01</small></button><a href="/reading/#journal" data-place="journal" class="menu-item"><span class="menu-pointer">›</span><span>AFTER HOURS</span><small>02</small></a><button class="menu-item" type="button" data-open-directory><span class="menu-pointer">›</span><span>OPTIONS</span><small>03</small></button></nav></section>
+  <section class="night-city" id="night-city" data-record-version={recordsVersion} data-journey="idle" aria-label="White Night City interactive world">
+    <div class="city-map"><CityScene /></div>
+    <header class="game-hud">
+      <a class="world-brand" href="/" aria-label="White Night City home"><WorldMark size={32} /><span>WHITE NIGHT<span>A PERSONAL WORLD</span></span></a>
+      <div class="world-compass" aria-hidden="true"><span>W</span>{places.map((place) => <i data-compass={place.id} class:list={{ 'is-selected': place.id === 'about' }}>{place.number}</i>)}<span>E</span></div>
+      <div class="hud-controls"><span class="night-indicator"><i></i> PERPETUAL NIGHT</span><span class="hud-separator"></span><button class="icon-button" type="button" data-open-directory aria-label="Open pause menu"><Icon name="settings" size={18} /></button></div>
+    </header>
+    <section class="city-intro" aria-labelledby="world-title"><p class="eyebrow"><span>+</span> EST. 2026 / WN—CITY</p><h1 id="world-title">WHITE<br /><span>NIGHT</span></h1><p class="city-wordmark">C I T Y</p><div class="intro-rule"></div><p class="city-tagline">Some windows<br />are still awake.</p><p class="city-instruction">Choose a building.<br />The cat knows the way.</p></section>
     <ModuleSidebar />
-    <footer class="game-footer"><span class="edition">WNC <i></i> CELESTIAL / V.04</span><div class="orbit-key-hints"><span><kbd>←</kbd><kbd>→</kbd> ROTATE</span><span><kbd>E</kbd> OPEN</span><span><kbd>M</kbd> INDEX</span><span><kbd>ESC</kbd> PAUSE</span></div><a href="/reading/" class="text-index-link">TEXT INDEX <Icon name="external" size={11} /></a></footer>
-    <span class="sr-only" id="orbit-announcement" role="status" aria-live="polite"></span>
-    <noscript><div class="noscript-note">The interactive orbit requires JavaScript. <a href="/reading/">Open all twelve records in the text index.</a></div></noscript>
+    <section class="city-readout" aria-label="Selected building"><p class="eyebrow"><span id="selected-number">01 / 12</span><span id="selected-district">AFTER HOURS</span></p><h2 id="selected-name">The Observer</h2><p id="selected-summary">The person beyond the work.</p><button class="text-link visit-button" type="button" id="inspect-location"><span class="keycap">E</span> VISIT ROOM <Icon name="arrow" size={16} /></button></section>
+    <div class="journey-readout" role="status" aria-live="polite" aria-atomic="true"><span class="journey-mark" aria-hidden="true"></span><div><p id="journey-status">The city is quiet.</p><p id="journey-detail">A small companion. Twelve open doors.</p><button type="button" class="text-link" id="retry-visit" hidden>Try this door again <Icon name="reset" size={12} /></button><a class="text-link" id="journey-fallback" href="/reading/" hidden>Open the text index <Icon name="external" size={12} /></a></div></div>
+    <div class="city-coordinate" aria-hidden="true"><span>WN / 00:00</span><i></i><span>ALL LIGHTS LEAD SOMEWHERE.</span></div>
+    <footer class="game-footer"><span class="edition">WNC <i></i> NOCTURNE / V.05</span><div class="city-key-hints"><span><kbd>←</kbd><kbd>→</kbd> SELECT</span><span><kbd>E</kbd> VISIT</span><span><kbd>M</kbd> INDEX</span><span><kbd>ESC</kbd> PAUSE</span></div><a href="/reading/" class="text-index-link">TEXT INDEX <Icon name="external" size={11} /></a></footer>
+    <noscript><div class="noscript-note">The city walk needs JavaScript. <a href="/reading/">Read all twelve records in the text index.</a></div></noscript>
   </section>
 </BaseLayout>

@@ -1,4 +1,22 @@
 ---
-import { worldArtwork } from '../lib/world-art';
+import { places } from '../data/world';
+import { sites } from '../lib/city-layout';
+import { buildingArtwork, cityDefs, skyArtwork } from '../lib/night-city-art';
+import CityCat from './CityCat.astro';
 ---
-<svg class="world-art" viewBox="0 0 1600 1000" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" set:html={worldArtwork} />
+<svg id="city-scene" class="city-scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="group" aria-labelledby="city-map-title city-map-description" tabindex="-1">
+  <title id="city-map-title">White Night City</title>
+  <desc id="city-map-description">Twelve buildings in one night city. Choose a building and follow the cat to its door.</desc>
+  <defs set:html={cityDefs} />
+  <g set:html={skyArtwork} />
+  {([520, 720]).map((base) => <>
+    <g class:list={['building-row', base === 520 ? 'research-row' : 'personal-row']}>
+      {sites.filter((site) => site.base === base).map((site) => {
+        const place = places.find((item) => item.id === site.id)!;
+        return <a href={`/reading/#${place.id}`} class:list={['city-building', { 'is-selected': place.id === 'about' }]} data-building={place.id} data-visit={place.id} data-name={place.name} data-number={place.number} data-category={place.category} data-summary={place.summary} data-district={place.district} aria-label={`Visit ${place.name}, ${place.category}`} aria-current={place.id === 'about' ? 'location' : undefined} tabindex="0"><g set:html={buildingArtwork(site, place)} /></a>;
+      })}
+    </g>
+    <g id={base === 520 ? 'cat-rear-layer' : 'cat-front-layer'}>{base === 720 && <CityCat />}</g>
+  </>)}
+  <g pointer-events="none"><rect y="835" width="1600" height="65" fill="url(#city-fade)" /></g>
+</svg>

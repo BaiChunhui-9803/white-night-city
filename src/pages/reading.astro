@@ -3,14 +3,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
 import SectionContent from '../components/SectionContent.astro';
 import { places } from '../data/world';
-const hemispheres = [
-  { phase: 'day', title: 'DAY / RESEARCH', description: 'The academic self: questions, evidence, experiments, and the written record.' },
-  { phase: 'night', title: 'NIGHT / AFTER HOURS', description: 'The personal self: ordinary days, reading, interests, and things made after hours.' },
+const districts = [
+  { id: 'research', title: 'RESEARCH / NORTH BANK', description: 'Questions, evidence, experiments, and the written record.' },
+  { id: 'personal', title: 'AFTER HOURS / SOUTH BANK', description: 'Ordinary days, reading, interests, and things made for their own sake.' },
 ] as const;
 ---
 <BaseLayout title="The Index — White Night City" page="reading">
   <div class="reading-page page-width">
-    <header class="reading-welcome"><p class="eyebrow">WHITE NIGHT / TWELVE RECORDS</p><h1>The Index.<span>Two hemispheres. One person.</span></h1><p>Research in daylight. Life after dark.</p><a href="/" class="text-link"><Icon name="arrow" size={15} /> Return to the orbit</a></header>
-    <div class="reading-layout"><aside class="reading-sidebar"><p class="eyebrow">COLLECTION / 12 MODULES</p><nav aria-label="Record sections">{hemispheres.map((hemisphere) => <><p class="reading-nav-realm">{hemisphere.title}</p>{places.filter((place) => place.phase === hemisphere.phase).map((place) => <a href={`#${place.id}`}><span>{place.number}</span>{place.category}</a>)}</>)}</nav></aside><div class="reading-sections">{hemispheres.map((hemisphere) => <div class="reading-hemisphere"><header><p class="eyebrow">{hemisphere.title}</p><p>{hemisphere.description}</p></header>{places.filter((place) => place.phase === hemisphere.phase).map((place) => <section id={place.id} class="reading-section" style={`--place-accent:${place.accent}`}><SectionContent place={place} /></section>)}</div>)}</div></div>
+    <header class="reading-welcome"><p class="eyebrow">WHITE NIGHT / TWELVE RECORDS</p><h1>The Index.<span>Different streets. The same night.</span></h1><p>Research, personal work, and the things in between.</p><a href="/" class="text-link"><Icon name="arrow" size={15} /> Return to the city</a></header>
+    <div class="reading-layout"><aside class="reading-sidebar"><p class="eyebrow">COLLECTION / 12 ROOMS</p><nav aria-label="Record sections">{districts.map((district) => <><p class="reading-nav-realm">{district.title}</p>{places.filter((place) => place.district === district.id).map((place) => <a href={`#${place.id}`}><span>{place.number}</span>{place.category}</a>)}</>)}</nav></aside><div class="reading-sections">{districts.map((district) => <div class="reading-district"><header><p class="eyebrow">{district.title}</p><p>{district.description}</p></header>{places.filter((place) => place.district === district.id).map((place) => <section id={place.id} class="reading-section" style={`--place-accent:${place.accent}`}><SectionContent place={place} /></section>)}</div>)}</div></div>
   </div>
 </BaseLayout>

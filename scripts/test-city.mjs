@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { places } from '../src/data/world.ts';
+import { sites, doorAt, CAT_START, routeToDoor, routeLength, pointOnRoute } from '../src/lib/city-layout.ts';
+import { RecordStore } from '../src/scripts/record-store.ts';
+
+assert.equal(places.length, 12);
+assert.equal(new Set(sites.map((site) => site.id)).size, 12);
+assert.deepEqual(new Set(sites.map((site) => site.id)), new Set(places.map((place) => place.id)));
+for (const origin of [CAT_START, ...sites.map(doorAt)]) {
+  for (const site of sites) {
+    const door = doorAt(site), route = routeToDoor(origin, door);
+    assert.deepEqual(route[0], origin);
+    assert.deepEqual(route.at(-1), { x: door.x, y: door.y + 30 });
+    for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1], b = route[i];
+      assert.ok(a.x === b.x || a.y === b.y, 'The cat follows the streets, never a diagonal through a building.');
+      if (Math.abs(a.y - b.y) > 30) assert.ok([310, 1470].includes(a.x), 'Only end passages connect the two streets.');
+    }
+    const length = routeLength(route);
+    assert.deepEqual(pointOnRoute(route, length + 1), route.at(-1));
+    let previous = origin;
+    for (let distance = 0; distance < length; distance += 8) {
+      const point = pointOnRoute(route, distance);
+      assert.ok(Math.hypot(point.x - previous.x, point.y - previous.y) <= 8.00001, 'Movement remains continuous at a street corner.');
+      previous = point;
+    }
+  }
+}
+
+function memoryStorage() {
+  const values = new Map();
+  return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+}
+const data = places[0];
+const response = (record = data, version = 'content-a') => new Response(JSON.stringify({ version, record }), { status: 200 });
+const storage = memoryStorage();
+let calls = 0, now = 1000;
+const fetcher = async () => { calls++; return response(); };
+const store = new RecordStore('content-a', { storage, fetcher, now: () => now, ttl: 100 });
+const [first, duplicate] = await Promise.all([store.load(data.id), store.load(data.id)]);
+assert.equal(calls, 1, 'Concurrent visits and hover prefetches share one request.');
+assert.equal(first.source, 'network');
+assert.equal(duplicate.record.id, data.id);
+assert.equal((await store.load(data.id)).source, 'memory');
+const reloadedPage = new RecordStore('content-a', { storage, fetcher, now: () => now, ttl: 100 });
+assert.equal((await reloadedPage.load(data.id)).source, 'session');
+assert.equal(calls, 1, 'A page reload can reuse a still-fresh session entry.');
+now += 101;
+assert.equal((await store.load(data.id)).source, 'network');
+assert.equal(calls, 2, 'Expired records are requested again.');
+const newBuild = new RecordStore('content-b', { storage, fetcher: async () => response(data, 'content-b'), now: () => now });
+assert.equal((await newBuild.load(data.id)).source, 'network', 'A content fingerprint isolates old build caches.');
+
+let valid = false, attempts = 0;
+const failing = new RecordStore('content-a', { fetcher: async () => { attempts++; return valid ? response() : response({ ...data, id: 'wrong-room' }); } });
+await assert.rejects(failing.load(data.id));
+valid = true;
+assert.equal((await failing.load(data.id)).record.id, data.id);
+assert.equal(attempts, 2, 'A failed response must not poison retries.');
+const blockedStorage = new RecordStore('content-a', { fetcher, storage: { getItem() { throw new Error('disabled'); }, setItem() { throw new Error('disabled'); } } });
+assert.equal((await blockedStorage.load(data.id)).source, 'network', 'Storage restrictions do not prevent a visit.');
+
+const queued = [], requestOptions = [];
+const racing = new RecordStore('content-a', { fetcher: (_url, options) => { requestOptions.push(options); return new Promise((resolve) => queued.push(resolve)); } });
+const oldPrefetch = racing.load(data.id);
+const refresh = racing.load(data.id, true);
+queued[1](response({ ...data, name: 'The refreshed room' }));
+await refresh;
+queued[0](response({ ...data, name: 'The stale room' }));
+await oldPrefetch;
+assert.equal((await racing.load(data.id)).record.name, 'The refreshed room', 'A late prefetch cannot overwrite a newer refresh.');
+assert.equal(requestOptions[1].cache, 'reload', 'Refresh bypasses the browser HTTP cache.');
+assert.ok(requestOptions[0].signal instanceof AbortSignal, 'Requests have a bounded timeout.');
+
+console.log('City tests passed: twelve rooms, street routing, continuous movement, request deduplication, memory/session cache, TTL, content invalidation, retry, blocked storage and refresh races.');
