@@ -2,34 +2,23 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import CityScene from '../components/CityScene.astro';
 import Icon from '../components/Icon.astro';
-import { places } from '../data/city';
+import WorldMark from '../components/WorldMark.astro';
+import { places } from '../data/world';
 ---
 <BaseLayout>
-  <div class="city-page page-width">
-    <section class="city-hero" aria-label="欢迎来到白夜城">
-      <div class="hero-intro">
-        <div class="welcome-badge"><span class="tiny-star">✦</span> 一个属于白夜的小小角落</div>
-        <p class="hero-overline">A PLACE FOR THE CURIOUS</p>
-        <h1>白夜城<span>White Night City</span></h1>
-        <div class="hero-rule"><span></span><Icon name="leaf" size={16} /></div>
-        <h2>你好，欢迎来坐坐。</h2>
-        <p class="hero-description">把研究、作品与日常，<br />收进一座慢慢生长的小城。<br /><span>随意走走，或许会遇见一点有趣的事。</span></p>
-        <div class="hero-actions"><a href="/reading/#about" data-place="about" class="primary-button">从这里认识我 <Icon name="arrow" size={18} /></a><button class="secondary-button" type="button" data-open-directory><Icon name="grid" size={16} /> 城市目录</button></div>
-        <div class="resident-note"><span class="resident-avatar" aria-hidden="true">W<span>✦</span></span><div><strong>White Night <span>/ 白夜</span></strong><p>保持好奇，也慢慢创造。</p></div></div>
-        <div class="intro-footnote"><span class="footnote-line"></span><p>不必赶路。<br />这里的每一扇门，都可以推开。</p></div>
-      </div>
-      <div class="city-map-card">
-        <div class="map-heading"><div class="map-title"><span class="live-dot"></span><strong>白夜城 · 城市地图</strong><span class="map-edition">VOL. 01</span></div><button type="button" class="map-guide-button" data-open-directory><Icon name="compass" size={15} /><span>逛城指南</span></button></div>
-        <div class="map-viewport" id="map-viewport" data-zoomed="false">
-          <CityScene />
-          <div class="map-corner-note"><span>HELLO, TRAVELLER</span><p>愿你的好奇心，在这里停一停。</p></div>
-          <div class="map-location"><span class="tiny-star">✦</span> YOUR NEXT LITTLE DISCOVERY</div>
-        </div>
-        <div class="map-bottom"><div class="map-caption"><Icon name="compass" size={17} /><span id="map-caption">点击一座建筑，打开一页故事。</span></div><div class="map-controls"><button type="button" class="map-control" id="zoom-out" aria-label="缩小地图" title="缩小地图"><Icon name="minus" size={16} /></button><span id="zoom-value" aria-live="polite">100%</span><button type="button" class="map-control" id="zoom-in" aria-label="放大地图" title="放大后可拖动地图"><Icon name="plus" size={16} /></button><span class="control-divider"></span><button type="button" class="map-control" id="zoom-reset" aria-label="还原地图" title="还原地图"><Icon name="reset" size={15} /></button></div></div>
-      </div>
-    </section>
-    <nav class="places-index" aria-label="六个城市街区"><span class="index-heading">城市索引 <span>↘</span></span>{places.map((place) => <a href={`/reading/#${place.id}`} data-place={place.id}><Icon name={place.icon} size={17} /><span>{place.category}</span><small>{place.number}</small></a>)}</nav>
-    <section class="latest-note" aria-labelledby="latest-title"><div class="latest-marker"><span class="paper-pin"></span><Icon name="updates" size={25} /></div><div class="latest-date"><span>来自街角的新消息</span><time datetime="2026-11-17">2026.11.17</time></div><div class="latest-story"><h2 id="latest-title">白夜城，第一次亮灯。</h2><p>给想法一个地址，也给每一次相遇留一盏灯。</p></div><a href="/notes/first-light/" class="latest-link">读读这封开城信 <Icon name="arrow" size={18} /></a><span class="note-doodle" aria-hidden="true">✦</span></section>
-    <noscript><p class="noscript-note">你可以直接点击地图建筑，或打开<a href="/reading/">文字阅读页</a>浏览全部内容。</p></noscript>
-  </div>
+  <section class="game-world" aria-label="White Night City interactive world">
+    <div class="world-landscape" id="world-landscape"><CityScene /><nav class="world-hotspots" id="world-hotspots" aria-label="City locations" aria-hidden="true" inert>{places.map((place) => <a href={`/reading/#${place.id}`} class="world-location" data-place={place.id} data-x={place.x} data-number={place.number} data-name={place.name} data-summary={place.summary} style={`--x:${place.x * 100}%;--y:${place.y * 100}%`} aria-label={`Inspect ${place.name}`}><span class="beacon"><i></i></span><span class="location-label"><small>{place.number} / {place.english}</small><strong>{place.name}</strong></span></a>)}</nav></div>
+    <div class="world-veil" aria-hidden="true"></div><div class="world-vignette" aria-hidden="true"></div>
+
+    <header class="game-hud"><a class="world-brand" href="/" aria-label="White Night City home"><WorldMark size={33} /><span>WHITE NIGHT<span>CITY / PERSONAL WORLD</span></span></a><div class="world-compass" aria-hidden="true"><span class="compass-edge">W</span>{places.map((place) => <i data-compass={place.id}>{place.number}</i>)}<span class="compass-edge">E</span></div><div class="hud-controls"><button id="phase-toggle" class="phase-toggle" type="button" data-cycle-phase aria-label="Switch to daylight"><span class="night-icon"><Icon name="flame" size={17} /></span><span class="day-icon"><Icon name="branch" size={17} /></span><span data-phase-name>NIGHTFALL</span><span class="keycap">T</span></button><span class="hud-separator"></span><button class="icon-button" type="button" data-open-directory aria-label="Open pause menu"><Icon name="settings" size={18} /></button></div></header>
+
+    <section class="title-screen" aria-labelledby="world-title"><p class="world-kicker"><span class="small-cross">+</span> A PERSONAL WORLD BY WHITE NIGHT</p><h1 id="world-title">WHITE<br /><span>NIGHT</span><small>C I T Y</small></h1><p class="title-statement">A flame in the dark.<br />A branch in the light.</p><nav class="title-menu" aria-label="Main menu"><button id="enter-world" class="menu-item primary" type="button"><span class="menu-pointer">›</span><span>ENTER THE CITY</span><small>01</small></button><a href="/reading/#notes" data-place="notes" class="menu-item"><span class="menu-pointer">›</span><span>FIELD NOTES</span><small>02</small></a><button class="menu-item" type="button" data-open-directory><span class="menu-pointer">›</span><span>OPTIONS</span><small>03</small></button></nav><div class="title-endnote"><span class="hairline"></span><p>Some things only appear<br />when the light changes.</p></div></section>
+
+    <div class="world-caption" aria-hidden="true"><span class="caption-coordinate">WN / 00</span><span class="caption-line"></span><p data-phase-caption>The last light stays.</p></div>
+
+    <section class="exploration-hud" aria-label="World exploration controls"><div class="world-entry-message" id="world-entry-message">CITY ENTERED <span>CHOOSE A LOCATION</span></div><div class="location-readout"><span class="eyebrow">CURRENT LOCATION <span id="selected-number">01 / 06</span></span><h2 id="selected-name">The Observer</h2><p id="selected-summary">The person behind the city.</p></div><button type="button" id="inspect-location" class="inspect-button"><span class="keycap">E</span> INSPECT LOCATION <Icon name="arrow" size={16} /></button><div class="location-pager"><button type="button" id="previous-location" aria-label="Select previous location"><Icon name="arrow" size={17} /></button><span id="location-counter">01 — 06</span><button type="button" id="next-location" aria-label="Select next location"><Icon name="arrow" size={17} /></button></div></section>
+
+    <footer class="game-footer"><span class="edition">WNC <i></i> DUALITY / V.02</span><div class="world-key-hints"><span><kbd>←</kbd><kbd>→</kbd> SELECT</span><span><kbd>E</kbd> INSPECT</span><span><kbd>ESC</kbd> PAUSE</span></div><a href="/reading/" class="text-index-link">TEXT INDEX <Icon name="external" size={11} /></a></footer>
+    <noscript><div class="noscript-note">This world uses JavaScript for exploration. <a href="/reading/">Open the text index.</a></div></noscript>
+  </section>
 </BaseLayout>

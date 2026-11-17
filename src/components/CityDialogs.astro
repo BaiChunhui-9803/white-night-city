@@ -1,35 +1,21 @@
 ---
-import { places } from '../data/city';
+import { places } from '../data/world';
 import Icon from './Icon.astro';
+import WorldMark from './WorldMark.astro';
 import SectionContent from './SectionContent.astro';
 ---
-<dialog id="place-dialog" class="place-dialog" aria-labelledby="active-place-name">
-  <div class="place-dialog-shell">
-    <aside class="place-dialog-aside">
-      <a href="/" class="small-brand">WN <span>WHITE NIGHT CITY</span></a>
-      <div class="dialog-emblem" id="dialog-emblem"><Icon name="home" size={54} /></div>
-      <span class="dialog-place-number" id="active-place-number">01</span>
-      <h2 id="active-place-name">白夜小屋</h2>
-      <p id="active-place-summary">先认识一下，这座小城的主人。</p>
-      <div class="aside-bottom"><span class="live-dot"></span> 此刻，你在白夜城。</div>
-    </aside>
-    <div class="place-dialog-main">
-      <button type="button" class="icon-button dialog-close" data-close-place aria-label="关闭内容"><Icon name="close" /></button>
-      <div class="dialog-scroll">
-        {places.map((place) => <section data-place-panel={place.id} hidden data-name={place.name} data-number={place.number} data-summary={place.summary} data-accent={place.accent}>
-          <span class="panel-icon" hidden><Icon name={place.icon} size={54} /></span>
-          <SectionContent place={place} />
-        </section>)}
-      </div>
-      <div class="dialog-bottom"><button class="text-link" type="button" data-close-place><Icon name="map" size={16} /> 回到城里</button><button class="text-link muted" type="button" id="copy-place-link"><Icon name="copy" size={15} /> 复制地址</button></div>
-    </div>
+<dialog id="place-dialog" class="record-dialog" aria-labelledby="active-place-name">
+  <div class="record-shell">
+    <aside class="record-aside"><a href="/" class="record-brand"><WorldMark size={29} /><span>WHITE NIGHT / CITY</span></a><p class="eyebrow">FIELD RECORD <span id="active-place-number">01</span></p><div class="record-symbol" id="dialog-emblem"><Icon name="home" size={40} /></div><h2 id="active-place-name">The Observer</h2><p id="active-place-summary">The person behind the city.</p><div class="record-aside-foot"><span class="small-cross">+</span> A PERSONAL COLLECTION<br /><span>KEEP WHAT MATTERS.</span></div></aside>
+    <div class="record-main"><button class="icon-button record-close" type="button" data-close-place aria-label="Close record"><Icon name="close" /></button><div class="record-scroll">{places.map((place) => <section data-place-panel={place.id} hidden data-name={place.name} data-number={place.number} data-summary={place.summary} data-accent={place.accent}><span class="panel-icon" hidden><Icon name={place.icon} size={40} /></span><SectionContent place={place} /></section>)}</div><div class="record-bottom"><button type="button" class="text-link" data-close-place><span class="keycap">ESC</span> Back to city</button><button type="button" class="text-link" id="copy-place-link"><Icon name="copy" size={13} /> Copy link</button></div></div>
   </div>
 </dialog>
 
-<dialog id="directory-dialog" class="directory-dialog" aria-labelledby="directory-title">
-  <div class="directory-heading"><div><p class="eyebrow">A LITTLE CITY GUIDE</p><h2 id="directory-title">你想去哪里？</h2></div><button type="button" class="icon-button" id="close-directory" aria-label="关闭城市目录"><Icon name="close" /></button></div>
-  <p class="directory-intro">从一个感兴趣的地方开始，慢慢认识白夜。</p>
-  <nav class="directory-list" aria-label="城市内容目录">{places.map((place) => <a href={`/reading/#${place.id}`} data-place={place.id} style={`--place-accent:${place.accent}`}><span class="directory-icon"><Icon name={place.icon} size={24} /></span><span><strong>{place.name}</strong><small>{place.category}</small></span><span class="directory-number">{place.number}</span><Icon name="arrow" size={18} /></a>)}</nav>
-  <a href="/reading/" class="directory-reading">也可以坐下来，读一读文字版 <Icon name="arrow" size={16} /></a>
+<dialog id="directory-dialog" class="pause-dialog" aria-labelledby="directory-title">
+  <div class="pause-heading"><div><p class="eyebrow">WHITE NIGHT / SYSTEM</p><h2 id="directory-title">Paused</h2></div><button class="icon-button" type="button" id="close-directory" aria-label="Close menu"><Icon name="close" /></button></div>
+  <div class="pause-settings"><button type="button" data-cycle-phase><span>World phase</span><strong data-phase-name>NIGHTFALL</strong><Icon name="reset" size={14} /></button><button type="button" id="motion-toggle"><span>Ambient motion</span><strong id="motion-label">ON</strong><Icon name="settings" size={14} /></button></div>
+  <p class="eyebrow pause-section-label">RECORD INDEX</p>
+  <nav class="record-index" aria-label="World records">{places.map((place) => <a href={`/reading/#${place.id}`} data-place={place.id}><span>{place.number}</span><strong>{place.category}</strong><Icon name="arrow" size={14} /></a>)}</nav>
+  <div class="pause-bottom"><button type="button" id="resume-world" class="bracket-button"><span id="resume-label">Resume</span><Icon name="play" size={13} /></button><button type="button" class="text-link" id="return-title">Return to title</button><a href="/reading/" class="text-link">Text index <Icon name="external" size={12} /></a></div>
 </dialog>
 <div class="toast" role="status" aria-live="polite" id="toast"></div>

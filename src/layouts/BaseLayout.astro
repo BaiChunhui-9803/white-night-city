@@ -1,49 +1,36 @@
 ---
-import '../styles/global.css';
+import '../styles/world.css';
 import Icon from '../components/Icon.astro';
+import WorldMark from '../components/WorldMark.astro';
 import CityDialogs from '../components/CityDialogs.astro';
-import { profile } from '../data/city';
+import { profile } from '../data/world';
 interface Props { title?: string; description?: string; page?: 'city' | 'reading' | 'article'; }
-const { title = '白夜城 · White Night City', description = profile.description, page = 'city' } = Astro.props;
+const { title = 'White Night City', description = profile.description, page = 'city' } = Astro.props;
 ---
 <!doctype html>
-<html lang="zh-CN" data-theme="day">
+<html lang="en" data-theme="night" data-motion="full">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#f7f7ef" />
+    <meta name="theme-color" content="#090d10" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title}</title>
     <script is:inline>
-      try { document.documentElement.dataset.theme = localStorage.getItem('wnight-theme') === 'night' ? 'night' : 'day'; } catch {}
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('wnight-phase') === 'day' ? 'day' : 'night';
+        document.documentElement.dataset.motion = localStorage.getItem('wnight-motion') === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full';
+      } catch {}
     </script>
   </head>
-  <body data-page={page}>
-    <a class="skip-link" href="#main-content">跳到主要内容</a>
-    <header class="site-header">
-      <a class="brand" href="/" aria-label="白夜城首页">
-        <span class="brand-symbol" aria-hidden="true"><svg viewBox="0 0 40 40" width="38" height="38"><rect x="2" y="2" width="36" height="36" rx="12" fill="currentColor"/><path d="M11 12v15h5l4-9 4 9h5V12h-4v9l-5-10-5 10v-9Z" fill="var(--paper)"/></svg></span>
-        <span class="brand-text"><strong>白夜城</strong><small>WHITE NIGHT CITY</small></span>
-      </a>
-      <nav class="header-nav" aria-label="主要导航">
-        <a href="/reading/#about" data-place={page === 'city' ? 'about' : undefined}>关于白夜</a>
-        <a href="/reading/#research" data-place={page === 'city' ? 'research' : undefined}>研究与作品</a>
-        <a href="/reading/#notes" data-place={page === 'city' ? 'notes' : undefined}>纸上日常</a>
-      </nav>
-      <div class="header-actions">
-        <button type="button" class="icon-button theme-toggle" id="theme-toggle" aria-label="切换至夜晚模式" aria-pressed="false" title="切换昼夜"><span class="moon-icon"><Icon name="moon" size={19} /></span><span class="sun-icon"><Icon name="sun" size={19} /></span></button>
-        <a href={page === 'city' ? '/reading/' : '/'} class="reading-toggle"><Icon name={page === 'city' ? 'notes' : 'map'} size={16} /><span>{page === 'city' ? '阅读模式' : '回到城里'}</span><span aria-hidden="true">↗</span></a>
-        <button type="button" class="icon-button mobile-directory" data-open-directory aria-label="打开城市目录"><Icon name="grid" size={19} /></button>
-      </div>
-    </header>
+  <body data-page={page} data-mode={page === 'city' ? 'title' : undefined}>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    {page !== 'city' && <header class="document-header"><a class="document-brand" href="/" aria-label="White Night City home"><WorldMark size={30} /><span>WHITE NIGHT<span>CITY / PERSONAL WORLD</span></span></a><div class="document-header-actions"><button type="button" class="icon-button" data-cycle-phase aria-label="Change day and night"><span class="night-icon"><Icon name="flame" size={18} /></span><span class="day-icon"><Icon name="branch" size={18} /></span></button><a href="/" class="text-link">Return to the city <Icon name="arrow" size={16} /></a></div></header>}
     <main id="main-content"><slot /></main>
-    <footer class="site-footer"><span>© {new Date().getFullYear()} White Night <span class="footer-divider">/</span> 一座慢慢生长的小城</span><span class="footer-message">愿每一次好奇，都有地方落脚。<span aria-hidden="true">✦</span></span><a href="/reading/#links" data-place={page === 'city' ? 'links' : undefined}>保持联系 <Icon name="external" size={13} /></a></footer>
+    {page !== 'city' && <footer class="document-footer"><span>© {new Date().getFullYear()} WHITE NIGHT</span><span>A FLAME IN THE DARK. A BRANCH IN THE LIGHT.</span><a href="/reading/#links">Outbound <Icon name="external" size={12} /></a></footer>}
     <CityDialogs />
-    <script>
-      import '../scripts/ui';
-    </script>
+    <script>import '../scripts/ui';</script>
   </body>
 </html>

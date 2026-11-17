@@ -2,11 +2,8 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
 import SectionContent from '../components/SectionContent.astro';
-import { places } from '../data/city';
+import { places } from '../data/world';
 ---
-<BaseLayout title="认识白夜 · 白夜城" page="reading">
-  <div class="reading-page page-width">
-    <div class="reading-welcome"><p class="eyebrow">WHITE NIGHT · PERSONAL HOMEPAGE</p><h1>你好，我是白夜。<span>很高兴在这里遇见你。</span></h1><p>把一座城的故事，慢慢读成几页文字。</p><a href="/" class="text-link"><Icon name="map" size={17} /> 换一条路，去城里逛逛 <Icon name="arrow" size={16} /></a></div>
-    <div class="reading-layout"><aside class="reading-sidebar"><span class="eyebrow">ON THIS PAGE</span><nav aria-label="阅读目录">{places.map((place) => <a href={`#${place.id}`}><span>{place.number}</span><Icon name={place.icon} size={17} />{place.category}</a>)}</nav><div class="reading-sidebar-note"><Icon name="leaf" size={23} /><p>愿每一次好奇，<br />都有地方落脚。</p></div></aside><div class="reading-sections">{places.map((place) => <section id={place.id} class="reading-section" style={`--place-accent:${place.accent}`}><SectionContent place={place} /></section>)}</div></div>
-  </div>
+<BaseLayout title="The Index — White Night City" page="reading">
+  <div class="reading-page page-width"><header class="reading-welcome"><p class="eyebrow">WHITE NIGHT / PERSONAL RECORDS</p><h1>The Index.<span>Everything, in plain sight.</span></h1><p>Identity, research, work, and the notes left along the way.</p><a href="/" class="text-link"><Icon name="arrow" size={15} /> Enter the city</a></header><div class="reading-layout"><aside class="reading-sidebar"><p class="eyebrow">COLLECTION / 06 RECORDS</p><nav aria-label="Record sections">{places.map((place) => <a href={`#${place.id}`}><span>{place.number}</span>{place.category}</a>)}</nav><p class="reading-sidebar-note">A FLAME IN THE DARK.<br />A BRANCH IN THE LIGHT.</p></aside><div class="reading-sections">{places.map((place) => <section id={place.id} class="reading-section" style={`--place-accent:${place.accent}`}><SectionContent place={place} /></section>)}</div></div></div>
 </BaseLayout>
