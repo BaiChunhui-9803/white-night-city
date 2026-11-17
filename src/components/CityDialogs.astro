@@ -1,0 +1,35 @@
+---
+import { places } from '../data/city';
+import Icon from './Icon.astro';
+import SectionContent from './SectionContent.astro';
+---
+<dialog id="place-dialog" class="place-dialog" aria-labelledby="active-place-name">
+  <div class="place-dialog-shell">
+    <aside class="place-dialog-aside">
+      <a href="/" class="small-brand">WN <span>WHITE NIGHT CITY</span></a>
+      <div class="dialog-emblem" id="dialog-emblem"><Icon name="home" size={54} /></div>
+      <span class="dialog-place-number" id="active-place-number">01</span>
+      <h2 id="active-place-name">白夜小屋</h2>
+      <p id="active-place-summary">先认识一下，这座小城的主人。</p>
+      <div class="aside-bottom"><span class="live-dot"></span> 此刻，你在白夜城。</div>
+    </aside>
+    <div class="place-dialog-main">
+      <button type="button" class="icon-button dialog-close" data-close-place aria-label="关闭内容"><Icon name="close" /></button>
+      <div class="dialog-scroll">
+        {places.map((place) => <section data-place-panel={place.id} hidden data-name={place.name} data-number={place.number} data-summary={place.summary} data-accent={place.accent}>
+          <span class="panel-icon" hidden><Icon name={place.icon} size={54} /></span>
+          <SectionContent place={place} />
+        </section>)}
+      </div>
+      <div class="dialog-bottom"><button class="text-link" type="button" data-close-place><Icon name="map" size={16} /> 回到城里</button><button class="text-link muted" type="button" id="copy-place-link"><Icon name="copy" size={15} /> 复制地址</button></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="directory-dialog" class="directory-dialog" aria-labelledby="directory-title">
+  <div class="directory-heading"><div><p class="eyebrow">A LITTLE CITY GUIDE</p><h2 id="directory-title">你想去哪里？</h2></div><button type="button" class="icon-button" id="close-directory" aria-label="关闭城市目录"><Icon name="close" /></button></div>
+  <p class="directory-intro">从一个感兴趣的地方开始，慢慢认识白夜。</p>
+  <nav class="directory-list" aria-label="城市内容目录">{places.map((place) => <a href={`/reading/#${place.id}`} data-place={place.id} style={`--place-accent:${place.accent}`}><span class="directory-icon"><Icon name={place.icon} size={24} /></span><span><strong>{place.name}</strong><small>{place.category}</small></span><span class="directory-number">{place.number}</span><Icon name="arrow" size={18} /></a>)}</nav>
+  <a href="/reading/" class="directory-reading">也可以坐下来，读一读文字版 <Icon name="arrow" size={16} /></a>
+</dialog>
+<div class="toast" role="status" aria-live="polite" id="toast"></div>

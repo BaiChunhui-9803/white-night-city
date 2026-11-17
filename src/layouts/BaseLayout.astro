@@ -1,0 +1,49 @@
+---
+import '../styles/global.css';
+import Icon from '../components/Icon.astro';
+import CityDialogs from '../components/CityDialogs.astro';
+import { profile } from '../data/city';
+interface Props { title?: string; description?: string; page?: 'city' | 'reading' | 'article'; }
+const { title = '白夜城 · White Night City', description = profile.description, page = 'city' } = Astro.props;
+---
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#f7f7ef" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+    <script is:inline>
+      try { document.documentElement.dataset.theme = localStorage.getItem('wnight-theme') === 'night' ? 'night' : 'day'; } catch {}
+    </script>
+  </head>
+  <body data-page={page}>
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="白夜城首页">
+        <span class="brand-symbol" aria-hidden="true"><svg viewBox="0 0 40 40" width="38" height="38"><rect x="2" y="2" width="36" height="36" rx="12" fill="currentColor"/><path d="M11 12v15h5l4-9 4 9h5V12h-4v9l-5-10-5 10v-9Z" fill="var(--paper)"/></svg></span>
+        <span class="brand-text"><strong>白夜城</strong><small>WHITE NIGHT CITY</small></span>
+      </a>
+      <nav class="header-nav" aria-label="主要导航">
+        <a href="/reading/#about" data-place={page === 'city' ? 'about' : undefined}>关于白夜</a>
+        <a href="/reading/#research" data-place={page === 'city' ? 'research' : undefined}>研究与作品</a>
+        <a href="/reading/#notes" data-place={page === 'city' ? 'notes' : undefined}>纸上日常</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-button theme-toggle" id="theme-toggle" aria-label="切换至夜晚模式" aria-pressed="false" title="切换昼夜"><span class="moon-icon"><Icon name="moon" size={19} /></span><span class="sun-icon"><Icon name="sun" size={19} /></span></button>
+        <a href={page === 'city' ? '/reading/' : '/'} class="reading-toggle"><Icon name={page === 'city' ? 'notes' : 'map'} size={16} /><span>{page === 'city' ? '阅读模式' : '回到城里'}</span><span aria-hidden="true">↗</span></a>
+        <button type="button" class="icon-button mobile-directory" data-open-directory aria-label="打开城市目录"><Icon name="grid" size={19} /></button>
+      </div>
+    </header>
+    <main id="main-content"><slot /></main>
+    <footer class="site-footer"><span>© {new Date().getFullYear()} White Night <span class="footer-divider">/</span> 一座慢慢生长的小城</span><span class="footer-message">愿每一次好奇，都有地方落脚。<span aria-hidden="true">✦</span></span><a href="/reading/#links" data-place={page === 'city' ? 'links' : undefined}>保持联系 <Icon name="external" size={13} /></a></footer>
+    <CityDialogs />
+    <script>
+      import '../scripts/ui';
+    </script>
+  </body>
+</html>

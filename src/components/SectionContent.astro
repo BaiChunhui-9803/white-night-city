@@ -1,0 +1,22 @@
+---
+import type { CityPlace } from '../data/city';
+import Icon from './Icon.astro';
+interface Props { place: CityPlace; }
+const { place } = Astro.props;
+---
+<div class="section-intro">
+  <p class="eyebrow">{place.english} <span>街区 {place.number}</span></p>
+  <h2>{place.category}</h2>
+  <p class="section-lead">{place.introduction}</p>
+</div>
+<div class="content-cards">
+  {place.cards.map((card) => (
+    <article class="content-card">
+      <span class="card-label">{card.label}</span>
+      <h3>{card.title}</h3>
+      <p>{card.text}</p>
+      {card.tags && <div class="tags">{card.tags.map((tag) => <span>{tag}</span>)}</div>}
+      {card.href && <a class="text-link" href={card.href} target={card.href.startsWith('http') ? '_blank' : undefined} rel={card.href.startsWith('http') ? 'noopener noreferrer' : undefined}>{card.linkText}<Icon name="arrow" size={17} /></a>}
+    </article>
+  ))}
+</div>
