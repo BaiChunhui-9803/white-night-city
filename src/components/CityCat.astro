@@ -1,7 +1,7 @@
 ---
-import { CAT_START, seamAt } from '../lib/city-layout';
+import { CAT_START, inSpotlight } from '../lib/city-layout';
 ---
-<g id="city-cat" data-state="idle" data-side={CAT_START.x < seamAt(CAT_START.y) ? 'light' : 'dark'} transform={`translate(${CAT_START.x} ${CAT_START.y})`} aria-hidden="true" pointer-events="none">
+<g id="city-cat" data-state="idle" data-side={inSpotlight(CAT_START) ? 'light' : 'dark'} transform={`translate(${CAT_START.x} ${CAT_START.y})`} aria-hidden="true" pointer-events="none">
   <ellipse class="cat-shadow" cx="0" cy="2" rx="23" ry="3" />
   <g id="cat-facing"><g id="cat-figure"><g class="cat-anatomy">
     <path class="cat-tail" d="M-18-13C-33-17-29-37-37-35" />

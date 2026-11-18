@@ -19,8 +19,8 @@ const { places } = Astro.props;
   </defs>
   <g set:html={skyArtwork} aria-hidden="true" pointer-events="none" />
   <g aria-hidden="true" pointer-events="none">
-    <use href="#city-lettering" fill="#111920" clip-path="url(#city-light)" />
-    <use href="#city-lettering" fill="#f0eee5" clip-path="url(#city-dark)" />
+    <use href="#city-lettering" fill="#f0eee5" />
+    <use href="#city-lettering" fill="#111920" mask="url(#spotlight-reflection)" />
   </g>
   {BLOCK_ROWS.map((base, row) => <>
     <g class="building-row">
@@ -34,7 +34,9 @@ const { places } = Astro.props;
             data-summary={place.summary} data-district={place.district}
             aria-label={'Visit ' + place.name + ', ' + place.category}
             aria-current={place.id === 'about' ? 'location' : undefined} tabindex="0">
-            <g set:html={buildingArtwork(site, place)} />
+            <defs><g id={'facade-' + place.id} set:html={buildingArtwork(site, place)} /></defs>
+            <use href={'#facade-' + place.id} />
+            <use href={'#facade-' + place.id} class="lit-facade" mask="url(#spotlight-reflection)" pointer-events="none" />
           </a>
         );
       })}

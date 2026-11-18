@@ -8,9 +8,10 @@ export interface BuildingSite {
 
 export const CITY_WIDTH = 1600;
 export const CITY_HEIGHT = 900;
-const seamSlope = 1 / 3;
-export const seamAt = (y: number) => CITY_WIDTH / 2 + (CITY_HEIGHT / 2 - y) * seamSlope;
-export const SEAM_ANGLE = 90 + Math.atan(seamSlope) * 180 / Math.PI;
+export const SPOTLIGHT_Y = -12;
+export const seamAt = (y: number) => 950 - y / 3;
+export const beamLeftAt = (y: number) => 904 - (y - SPOTLIGHT_Y) * 2.15;
+export const inSpotlight = (point: Point) => point.x >= beamLeftAt(point.y) && point.x <= seamAt(point.y);
 
 export const BLOCK_ROWS = [533, 706] as const;
 export const DOOR_STEP = 25;

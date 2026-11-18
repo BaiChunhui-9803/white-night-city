@@ -15,7 +15,7 @@ export interface Room {
   slug: string;
   title: string;
   description: string;
-  kind: 'record' | 'timeline';
+  kind: 'record' | 'timeline' | 'skills';
   entries: TimelineEntry[];
 }
 export interface Floor {

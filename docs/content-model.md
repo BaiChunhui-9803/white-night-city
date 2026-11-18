@@ -16,6 +16,8 @@
 
 场景内地址由稳定的标识组成。例如 `/#interests/places/city-walks` 可直达 The Cabinet、Places 层和 City walks 房间。更改显示名称不会影响路径。楼栋数据库 ID 同时与 `src/lib/city-layout.ts` 中的街道、门口坐标配对；移动楼栋时在地图配置里调整它的坐标。
 
+The Studio 还包含 Skills 层与 Skills Workshop 房间。城市库只记录它的位置和展示方式。Skill 文件仍由 Codex 的本机目录提供，活动与归档索引保存在独立的 `skills.sqlite`。参见 [Skills Workshop 数据与用法](skills-workshop.md)。
+
 ## 本地维护和发布
 
 Node.js 24 提供 SQLite。首次运行脚本或启动网站时，项目会以当前配置创建 `local-content/city.sqlite`，后续启动会读取数据库。表结构在 `src/db/schema.ts`，初始化数据和读取逻辑在 `src/db/content.ts`。

@@ -1,6 +1,6 @@
 # White Night City / 白夜城
 
-当前版本为 **0.6 / City Interiors**。英文、桌面优先的个人主页。左侧六栋楼用于科研，右侧六栋楼用于个人内容。小猫带访客进楼，随后可按楼层和房间访问内容。
+当前版本为 **0.7 / Skills Workshop**。英文、桌面优先的个人主页。左侧六栋楼用于科研，右侧六栋楼用于个人内容。小猫带访客进楼，随后可按楼层和房间访问内容。
 
 ## 本地运行
 
@@ -26,9 +26,11 @@ npm run preview
 
 楼栋、楼层、房间和照片的关系见 [内容模型](docs/content-model.md)。
 
+本地开发版的 **The Studio → Skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill，也可以同步已保存的本机活动记录。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
+
 ## 城市与房间
 
-主场景是一张连续地图。浅色科研区的顶光斜落，暗色个人区的星光和窗灯缓慢变化。标题两行都横跨斜线并随底色反相。
+主场景是一片连续夜景。顶灯从画面中间斜照左侧，光束边缘形成明暗过渡。标题与楼房随照明改变颜色，夜空的星光和窗灯继续缓慢变化。
 
 | 科研 / Research | 生活 / After Hours |
 | --- | --- |
@@ -36,7 +38,7 @@ npm run preview
 | The Observatory / 研究方向 | The Journal / 生活日志 |
 | The Library / 论文成果 | The Bookshelf / 个人阅读 |
 | The Laboratory / 实验与科研项目 | The Cabinet / 个人见闻 |
-| The Notebook / 科研笔记 | The Studio / 私人创作 |
+| The Notebook / 科研笔记 | The Studio / Skills 与私人创作 |
 | The Network / 学术资料与联系 | The Outpost / 个人联系 |
 
 真实履历、研究方向、论文和兴趣尚未提供，保留为可编辑的空位，不编造个人成果。白夜城本身属于个人创作。
@@ -104,6 +106,7 @@ npm run preview
 - `v0.4.0`：反相弧线轮盘检查点。
 - `v0.5.0`：常夜城市、小猫寻路入室与实际内容加载。
 - `v0.6.0`：斜切双区、大标题、字体试选、室内导航与 SQLite 照片墙。
+- `v0.7.0`：夜景舞台顶光、本机 Codex Skills Workshop 与活动图。
 
 旧视觉保留在 Git 标签中。私钥、API Key 和私人材料不放入本仓库。
 

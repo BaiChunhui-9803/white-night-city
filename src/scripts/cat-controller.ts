@@ -1,4 +1,4 @@
-import { BLOCK_ROWS, CAT_START, DOOR_STEP, doorAt, pointOnRoute, routeLength, routeToDoor, seamAt, streetForY, type BuildingSite, type Point } from '../lib/city-layout';
+import { BLOCK_ROWS, CAT_START, DOOR_STEP, doorAt, inSpotlight, pointOnRoute, routeLength, routeToDoor, streetForY, type BuildingSite, type Point } from '../lib/city-layout';
 
 export class CatController {
   private cat: SVGGElement;
@@ -22,7 +22,7 @@ export class CatController {
     if (Math.abs(dx) > .01) this.facing.setAttribute('transform', `scale(${dx < 0 ? -1 : 1} 1)`);
     this.position = { ...point };
     this.cat.setAttribute('transform', `translate(${point.x.toFixed(2)} ${point.y.toFixed(2)})`);
-    const side = point.x < seamAt(point.y) ? 'light' : 'dark';
+    const side = inSpotlight(point) ? 'light' : 'dark';
     if (this.cat.dataset.side !== side) this.cat.dataset.side = side;
     const layer = document.getElementById(streetForY(point.y) === BLOCK_ROWS[0] ? 'cat-rear-layer' : 'cat-front-layer');
     if (layer && this.cat.parentElement !== layer) layer.append(this.cat);

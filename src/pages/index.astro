@@ -6,12 +6,11 @@ import ModuleSidebar from '../components/ModuleSidebar.astro';
 import Icon from '../components/Icon.astro';
 import WorldMark from '../components/WorldMark.astro';
 import { readCity } from '../db/content';
-import { SEAM_ANGLE } from '../lib/city-layout';
 const { records: places, version } = readCity();
 const first = places.find((place) => place.id === 'about') ?? places[0];
 ---
 <BaseLayout>
-  <section class="night-city" id="night-city" data-record-version={version} data-journey="idle" data-view="city" style={`--seam-angle:${SEAM_ANGLE}deg`} aria-labelledby="world-title">
+  <section class="night-city" id="night-city" data-record-version={version} data-journey="idle" data-view="city" aria-labelledby="world-title">
     <h1 class="sr-only" id="world-title">White Night City</h1>
     <div id="city-exterior" class="city-exterior">
     <div class="city-map"><CityScene places={places} /></div>

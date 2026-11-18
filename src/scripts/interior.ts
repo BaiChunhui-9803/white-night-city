@@ -58,6 +58,7 @@ export class Interior {
     this.content.replaceChildren();
     if (room && floor) {
       if (room.kind === 'timeline') this.showWall(room, floor);
+      else if (room.kind === 'skills') this.showSkills(room);
       else renderRecord(building, this.content);
     } else if (floor) {
       this.showFloor(building, floor);
@@ -97,7 +98,7 @@ export class Interior {
     for (const room of floor.rooms) {
       const link = sceneLink('', { building: building.id, floor: floor.slug, room: room.slug }, 'room-door');
       link.append(
-        element('span', 'eyebrow', room.kind === 'timeline' ? 'PHOTO WALL' : 'RECORD ROOM'),
+        element('span', 'eyebrow', room.kind === 'timeline' ? 'PHOTO WALL' : room.kind === 'skills' ? 'WORKSHOP' : 'RECORD ROOM'),
         element('strong', '', room.title),
         element('span', 'door-description', room.description),
         element('span', 'door-enter', 'Enter →'),
@@ -106,6 +107,21 @@ export class Interior {
     }
     entrance.append(guide, doors);
     this.content.append(entrance);
+  }
+
+  private showSkills(room: Room) {
+    const view = element('section', 'skills-workshop');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('p', 'eyebrow', 'CODEX / LOCAL SKILLS'), element('h2', '', room.title));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/skills-ui').then(({ mountSkillsWorkshop }) => {
+        if (view.isConnected) mountSkillsWorkshop(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', 'The workshop could not load. Refresh to try again.')); });
+    } else {
+      intro.append(element('p', '', 'A workshop for maintaining a local skill library and reviewing its activity.'));
+    }
   }
 
   private showWall(room: Room, floor: Floor) {

@@ -9,6 +9,7 @@ const cityContent = {
       if (dev) {
         injectRoute({ pattern: '/studio', entrypoint: './src/studio/index.astro', prerender: false });
         injectRoute({ pattern: '/studio/photos', entrypoint: './src/studio/photos.ts', prerender: false });
+        injectRoute({ pattern: '/studio/skills.json', entrypoint: './src/studio/skills-api.ts', prerender: false });
       }
     },
   },

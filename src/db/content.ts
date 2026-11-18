@@ -6,7 +6,7 @@ import { places, type CityPlace } from '../data/world.ts';
 import type { CityRecord, Floor, Room, TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
-const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
+export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
 const mediaDirectory = () => join(contentDirectory(), 'photos');
 const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
 
@@ -44,21 +44,43 @@ function seed(db: DatabaseSync) {
   }
 }
 
+function addSkillsWorkshop(db: DatabaseSync) {
+  db.exec("ALTER TABLE rooms ADD COLUMN workspace TEXT CHECK (workspace IN ('skills'))");
+  const building = db.prepare("SELECT id FROM buildings WHERE id = 'creations'").get();
+  if (!building) return;
+  db.prepare("UPDATE buildings SET category = ?, summary = ? WHERE id = 'creations' AND category = 'Personal creations'")
+    .run('Skills & personal builds', 'A workshop for Codex skills and personal projects.');
+  db.prepare(`
+    INSERT OR IGNORE INTO floors (building_id, slug, level, title, description)
+    SELECT 'creations', 'skills', COALESCE(MAX(level), 0) + 1, 'Skills', 'Maintain local agent skills and review their activity.'
+    FROM floors WHERE building_id = 'creations'
+  `).run();
+  db.prepare(`
+    INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace)
+    SELECT f.id, 'codex', COALESCE(MAX(r.position), -1) + 1, 'Skills Workshop', 'A local library and activity ledger for Codex skills.', 'record', 'skills'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id
+    WHERE f.building_id = 'creations' AND f.slug = 'skills' GROUP BY f.id
+  `).run();
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
   const db = new DatabaseSync(join(directory, 'city.sqlite'));
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
-    if (db.prepare('PRAGMA user_version').get()?.user_version !== 1) {
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== 2) {
       db.exec('BEGIN IMMEDIATE');
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
       if (version === 0) {
         db.exec(schema);
         seed(db);
-        db.exec('PRAGMA user_version = 1');
-      } else if (version !== 1) {
+      } else if (version !== 1 && version !== 2) {
         throw new Error('Unsupported city database schema version.');
+      }
+      if (version === 0 || version === 1) {
+        addSkillsWorkshop(db);
+        db.exec('PRAGMA user_version = 2');
       }
       db.exec('COMMIT');
     }
@@ -81,7 +103,7 @@ export function readCity() {
     db.exec('BEGIN');
     const buildings = db.prepare('SELECT id, ordinal, district, name, category, label AS english, icon, accent, summary, introduction, cards FROM buildings ORDER BY ordinal').all() as unknown as BuildingRow[];
     const floors = db.prepare('SELECT id, building_id, slug, level, title, description FROM floors ORDER BY level').all() as unknown as FloorRow[];
-    const rooms = db.prepare('SELECT id, floor_id, slug, title, description, kind FROM rooms ORDER BY position').all() as unknown as RoomRow[];
+    const rooms = db.prepare('SELECT id, floor_id, slug, title, description, COALESCE(workspace, kind) AS kind FROM rooms ORDER BY position').all() as unknown as RoomRow[];
     const entries = db.prepare('SELECT id, room_id, occurred_on AS date, title, body AS text FROM timeline_entries ORDER BY occurred_on DESC, id DESC').all() as unknown as EntryRow[];
     const photos = db.prepare('SELECT entry_id, file_name, alt FROM photos ORDER BY position').all() as unknown as PhotoRow[];
     const records: CityRecord[] = buildings.map(({ ordinal, cards, ...building }) => ({
