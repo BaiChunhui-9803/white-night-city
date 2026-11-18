@@ -7,11 +7,12 @@ const { records: places } = readCity();
 const districts = [
   { id: 'research', title: 'RESEARCH', description: 'Questions, evidence, experiments, and the written record.' },
   { id: 'personal', title: 'AFTER HOURS', description: 'Ordinary days, reading, interests, and things made for their own sake.' },
+  { id: 'neutral', title: 'DISPATCH', description: 'Time, agenda, and training.' },
 ] as const;
 ---
 <BaseLayout title="The Index — White Night City" page="reading">
   <div class="reading-page page-width">
-    <header class="reading-welcome"><p class="eyebrow">WHITE NIGHT / TWELVE RECORDS</p><h1>The Index.<span>Different streets. The same night.</span></h1><p>Research, personal work, and the things in between.</p><a href="/" class="text-link"><Icon name="arrow" size={15} /> Return to the city</a></header>
-    <div class="reading-layout"><aside class="reading-sidebar"><p class="eyebrow">COLLECTION / 12 ROOMS</p><nav aria-label="Record sections">{districts.map((district) => <><p class="reading-nav-realm">{district.title}</p>{places.filter((place) => place.district === district.id).map((place) => <a href={`#${place.id}`}><span>{place.number}</span>{place.category}</a>)}</>)}</nav></aside><div class="reading-sections">{districts.map((district) => <div class="reading-district"><header><p class="eyebrow">{district.title}</p><p>{district.description}</p></header>{places.filter((place) => place.district === district.id).map((place) => <section id={place.id} class="reading-section" style={`--place-accent:${place.accent}`}><SectionContent place={place} /></section>)}</div>)}</div></div>
+    <header class="reading-welcome"><p class="eyebrow">WHITE NIGHT / CITY RECORDS</p><h1>The Index.<span>Different streets. The same night.</span></h1><p>Research, personal work, and the things in between.</p><a href="/" class="text-link"><Icon name="arrow" size={15} /> Return to the city</a></header>
+    <div class="reading-layout"><aside class="reading-sidebar"><p class="eyebrow">COLLECTION / {places.length} SITES</p><nav aria-label="Record sections">{districts.map((district) => <><p class="reading-nav-realm">{district.title}</p>{places.filter((place) => place.district === district.id).map((place) => <a href={`#${place.id}`}><span>{place.number}</span>{place.category}</a>)}</>)}</nav></aside><div class="reading-sections">{districts.map((district) => <div class="reading-district"><header><p class="eyebrow">{district.title}</p><p>{district.description}</p></header>{places.filter((place) => place.district === district.id).map((place) => <section id={place.id} class="reading-section" style={`--place-accent:${place.accent}`}><SectionContent place={place} /></section>)}</div>)}</div></div>
   </div>
 </BaseLayout>

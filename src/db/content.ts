@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { places, type CityPlace } from '../data/world.ts';
+import { dispatch, places, type CityPlace } from '../data/world.ts';
 import { constructionLabels, MAX_BASEMENT_FLOORS, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
@@ -10,8 +10,9 @@ export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'lo
 const mediaDirectory = () => join(contentDirectory(), 'photos');
 const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
 
-type FloorSeed = Omit<Floor, 'rooms'> & { rooms: Omit<Room, 'entries'>[] };
-const timeline = (slug: string, title: string, description: string): Omit<Room, 'entries'> => ({ slug, title, description, kind: 'timeline' });
+type RoomSeed = Omit<Room, 'entries' | 'stage'>;
+type FloorSeed = Omit<Floor, 'rooms' | 'stage'> & { rooms: RoomSeed[] };
+const timeline = (slug: string, title: string, description: string): RoomSeed => ({ slug, title, description, kind: 'timeline' });
 const encounters: FloorSeed[] = [
   { slug: 'places', level: 1, title: 'Places', description: 'The places that stayed with me.', rooms: [
     timeline('city-walks', 'City walks', 'Streets, corners, and other places seen on foot.'),
@@ -30,7 +31,7 @@ function seed(db: DatabaseSync) {
   const insertBuilding = db.prepare('INSERT INTO buildings VALUES (?,?,?,?,?,?,?,?,?,?,?)');
   const insertFloor = db.prepare('INSERT INTO floors (building_id,slug,level,title,description) VALUES (?,?,?,?,?)');
   const insertRoom = db.prepare('INSERT INTO rooms (floor_id,slug,position,title,description,kind) VALUES (?,?,?,?,?,?)');
-  for (const place of places) {
+  for (const place of places.filter((item) => item.district !== 'neutral')) {
     insertBuilding.run(place.id, Number(place.number), place.district, place.name, place.category, place.english, place.icon,
       place.accent, place.summary, place.introduction, JSON.stringify(place.cards));
     const floors: FloorSeed[] = place.id === 'interests' ? encounters : [{
@@ -75,19 +76,50 @@ function addCityLayout(db: DatabaseSync) {
   `);
 }
 
+function addDispatchBoard(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE buildings_v4 (
+      id TEXT PRIMARY KEY,
+      ordinal INTEGER NOT NULL UNIQUE,
+      district TEXT NOT NULL CHECK (district IN ('research', 'personal', 'neutral')),
+      name TEXT NOT NULL, category TEXT NOT NULL, label TEXT NOT NULL, icon TEXT NOT NULL,
+      accent TEXT NOT NULL, summary TEXT NOT NULL, introduction TEXT NOT NULL,
+      cards TEXT NOT NULL CHECK (json_valid(cards)),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      floor_count INTEGER NOT NULL DEFAULT 2 CHECK (floor_count BETWEEN 1 AND 99),
+      layout TEXT NOT NULL DEFAULT 'basement' CHECK (layout IN ('basement', 'board'))
+    ) STRICT;
+    INSERT INTO buildings_v4 (id, ordinal, district, name, category, label, icon, accent, summary, introduction, cards, stage, floor_count)
+    SELECT id, ordinal, district, name, category, label, icon, accent, summary, introduction, cards, stage, floor_count FROM buildings;
+    DROP TABLE buildings;
+    ALTER TABLE buildings_v4 RENAME TO buildings;
+
+    ALTER TABLE floors ADD COLUMN stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete'));
+    ALTER TABLE rooms ADD COLUMN stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete'));
+    UPDATE rooms SET stage = 'construction' WHERE kind = 'timeline' OR workspace = 'skills';
+    UPDATE floors SET stage = 'construction' WHERE id IN (SELECT floor_id FROM rooms WHERE stage = 'construction');
+  `);
+  const ordinal = Number(db.prepare('SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM buildings').get()?.ordinal ?? 0) + 1;
+  db.prepare(`
+    INSERT INTO buildings (id, ordinal, district, name, category, label, icon, accent, summary, introduction, cards, stage, floor_count, layout)
+    VALUES (?, ?, 'neutral', ?, ?, ?, ?, ?, ?, ?, ?, 'construction', 1, 'board')
+  `).run(dispatch.id, ordinal, dispatch.name, dispatch.category, dispatch.english, dispatch.icon,
+    dispatch.accent, dispatch.summary, dispatch.introduction, JSON.stringify(dispatch.cards));
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
   const db = new DatabaseSync(join(directory, 'city.sqlite'));
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
-    if (db.prepare('PRAGMA user_version').get()?.user_version !== 3) {
-      db.exec('BEGIN IMMEDIATE');
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== 4) {
+      db.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE');
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
       if (version === 0) {
         db.exec(schema);
         seed(db);
-      } else if (version !== 1 && version !== 2 && version !== 3) {
+      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
         throw new Error('Unsupported city database schema version.');
       }
       if (version === 0 || version === 1) {
@@ -95,9 +127,13 @@ function database() {
       }
       if (version === 0 || version === 1 || version === 2) {
         addCityLayout(db);
-        db.exec('PRAGMA user_version = 3');
       }
-      db.exec('COMMIT');
+      if (version !== 4) {
+        addDispatchBoard(db);
+        if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
+        db.exec('PRAGMA user_version = 4');
+      }
+      db.exec('COMMIT; PRAGMA foreign_keys = ON');
     }
     return db;
   } catch (error) {
@@ -121,8 +157,8 @@ function withReservedFloors(floors: Floor[], count: number) {
     while (used.has(slug)) slug += '-floor';
     used.add(slug);
     floors.push({
-      level, slug, title: 'Reserved floor', description: 'Space set aside for a future room.', reserved: true,
-      rooms: [{ slug: 'reserved-room', title: 'Reserved room', description: 'This entrance is reserved for a future room.', kind: 'reserved', entries: [] }],
+      level, slug, title: 'Reserved floor', description: 'Space set aside for a future room.', reserved: true, stage: 'planned',
+      rooms: [{ slug: 'reserved-room', title: 'Reserved room', description: 'This entrance is reserved for a future room.', kind: 'reserved', entries: [], stage: 'planned' }],
     });
   }
   return floors;
@@ -132,16 +168,16 @@ export function readCity() {
   const db = database();
   try {
     db.exec('BEGIN');
-    const buildings = db.prepare('SELECT id, ordinal, district, name, category, label AS english, icon, accent, summary, introduction, cards, stage, floor_count FROM buildings ORDER BY ordinal').all() as unknown as BuildingRow[];
-    const floors = db.prepare('SELECT id, building_id, slug, level, title, description FROM floors ORDER BY level').all() as unknown as FloorRow[];
-    const rooms = db.prepare('SELECT id, floor_id, slug, title, description, COALESCE(workspace, kind) AS kind FROM rooms ORDER BY position').all() as unknown as RoomRow[];
+    const buildings = db.prepare('SELECT id, ordinal, district, name, category, label AS english, icon, accent, summary, introduction, cards, stage, floor_count, layout FROM buildings ORDER BY ordinal').all() as unknown as BuildingRow[];
+    const floors = db.prepare('SELECT id, building_id, slug, level, title, description, stage FROM floors ORDER BY level').all() as unknown as FloorRow[];
+    const rooms = db.prepare('SELECT id, floor_id, slug, title, description, stage, COALESCE(workspace, kind) AS kind FROM rooms ORDER BY position').all() as unknown as RoomRow[];
     const entries = db.prepare('SELECT id, room_id, occurred_on AS date, title, body AS text FROM timeline_entries ORDER BY occurred_on DESC, id DESC').all() as unknown as EntryRow[];
     const photos = db.prepare('SELECT entry_id, file_name, alt FROM photos ORDER BY position').all() as unknown as PhotoRow[];
     const records: CityRecord[] = buildings.map(({ ordinal, cards, floor_count, ...building }) => ({
       ...building,
       number: String(ordinal).padStart(2, '0'),
       cards: JSON.parse(cards) as CityPlace['cards'],
-      floors: withReservedFloors(floors.filter((floor) => floor.building_id === building.id).map(({ id: floorId, building_id, ...floor }) => ({
+      floors: building.layout === 'board' ? [] : withReservedFloors(floors.filter((floor) => floor.building_id === building.id).map(({ id: floorId, building_id, ...floor }) => ({
         ...floor,
         rooms: rooms.filter((room) => room.floor_id === floorId).map(({ id: roomId, floor_id, ...room }) => ({
           ...room,

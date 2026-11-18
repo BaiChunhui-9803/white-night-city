@@ -55,7 +55,7 @@ export function parseEvidenceLine(line: string, currentTurn: string | null, know
   return { turn: currentTurn, entries };
 }
 
-function logsSince(since: Date) {
+export function logsSince(since: Date) {
   const files = new Map<string, LogFile>();
   let skipped = false;
   function scan(directory: string, depth: number) {
@@ -89,7 +89,7 @@ function logsSince(since: Date) {
 }
 
 // Bound both I/O and line size. Persist byte offsets only at complete newline boundaries.
-async function scanFile(file: LogFile, previous: LogOffset | undefined, limit: number, line: (input: string, turn: string | null) => string | null) {
+export async function scanFile(file: LogFile, previous: LogOffset | undefined, limit: number, line: (input: string, turn: string | null) => string | null) {
   const start = previous && previous.offset <= file.size ? previous.offset : 0;
   let turn = start > 0 ? previous?.turn ?? null : null;
   const end = Math.min(file.size, start + limit);

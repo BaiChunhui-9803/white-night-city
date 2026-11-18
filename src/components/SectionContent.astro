@@ -1,11 +1,11 @@
 ---
-import type { CityPlace } from '../data/world';
+import { districtLabels, type CityPlace } from '../data/world';
 import Icon from './Icon.astro';
 interface Props { place: CityPlace; }
 const { place } = Astro.props;
 ---
 <div class="section-intro">
-  <p class="eyebrow">{place.english} <span>{place.district === 'research' ? 'RESEARCH' : 'AFTER HOURS'} / {place.number}</span></p>
+  <p class="eyebrow">{place.english} <span>{districtLabels[place.district].toUpperCase()} / {place.number}</span></p>
   <h2>{place.category}</h2>
   <p class="section-lead">{place.introduction}</p>
 </div>

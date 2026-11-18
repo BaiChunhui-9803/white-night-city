@@ -254,6 +254,14 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   });
   renderEditor(null);
   void loadState().then(() => {
-    if (state) say(state.skills.filter((skill) => !skill.archived).length + ' local skill files');
+    if (!state) return;
+    const requested = new URLSearchParams(location.search).get('skill');
+    const match = requested && state.skills.find((skill) => !skill.archived && skill.name === requested);
+    if (match) {
+      search.value = match.name;
+      void selectSkill(match.id);
+    } else {
+      say(state.skills.filter((skill) => !skill.archived).length + ' local skill files');
+    }
   }).catch((error: unknown) => say(error instanceof Error ? error.message : 'Unable to load the local library.', true));
 }

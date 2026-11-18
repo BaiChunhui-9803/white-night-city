@@ -1,10 +1,19 @@
-import { sceneHash, type CityRecord, type Floor, type Room, type ScenePath } from '../data/interiors';
+import { constructionLabels, sceneHash, type CityRecord, type ConstructionStage, type Floor, type Room, type ScenePath } from '../data/interiors';
+import { districtLabels } from '../data/world';
 import { element, renderRecord } from './render-record';
 
 const dateFormat = new Intl.DateTimeFormat('en', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const floorNumber = (floor: Floor) => 'B' + String(floor.level).padStart(2, '0');
 const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', record: 'Record room', reserved: 'Reserved' } as const;
 const stairs = '<svg viewBox="0 0 84 164" aria-hidden="true" preserveAspectRatio="none"><path d="M5 155h12v-16h12v-16h12v-16h12V91h12V75h12m-72 63 67-83M7 115l63-78M8 146v-35m25 4V82m25 2V52m20 18V35M2 157h81"/><path d="M8 18h66m-52 0v13m39-13v13"/></svg>';
+
+function stageSign(status: ConstructionStage) {
+  const sign = element('span', 'interior-stage', constructionLabels[status]);
+  sign.dataset.stage = status;
+  sign.prepend(element('i', ''));
+  sign.querySelector('i')?.setAttribute('aria-hidden', 'true');
+  return sign;
+}
 
 function sceneLink(text: string, path: ScenePath, className = '') {
   const link = element('a', className, text);
@@ -18,6 +27,7 @@ export class Interior {
   private floors: HTMLElement;
   private reduced: () => boolean;
   private stopPlayback: (() => void) | null = null;
+  private closeBoard: (() => void) | null = null;
   building: CityRecord | null = null;
   path: ScenePath | null = null;
 
@@ -31,13 +41,15 @@ export class Interior {
   show(building: CityRecord, path: ScenePath, focus = true): ScenePath {
     this.stopPlayback?.();
     this.stopPlayback = null;
+    this.closeBoard?.();
+    this.closeBoard = null;
     this.building = building;
     const floor = building.floors.find((item) => item.slug === path.floor) ?? building.floors[0];
     const room = floor?.rooms.find((item) => item.slug === path.room);
     this.path = { building: building.id, floor: floor?.slug, room: room?.slug };
-    this.stage.dataset.interiorView = room?.kind ?? 'basement';
+    this.stage.dataset.interiorView = building.layout === 'board' ? 'board' : room?.kind ?? 'basement';
     this.stage.style.setProperty('--room-accent', building.accent);
-    this.stage.querySelector('#interior-district')!.textContent = building.district === 'research' ? 'RESEARCH' : 'AFTER HOURS';
+    this.stage.querySelector('#interior-district')!.textContent = districtLabels[building.district].toUpperCase();
     this.stage.querySelector('#interior-name')!.textContent = building.name;
     const trail: { title: string; path: ScenePath }[] = [{ title: building.name, path: { building: building.id } }];
     if (floor) trail.push({ title: floorNumber(floor) + ' ' + floor.title, path: { building: building.id, floor: floor.slug } });
@@ -53,12 +65,15 @@ export class Interior {
     this.floors.replaceChildren(...building.floors.map((item) => {
       const link = sceneLink('', { building: building.id, floor: item.slug }, 'floor-link');
       link.append(element('span', 'floor-number', floorNumber(item)), element('span', '', item.title));
+      link.title = constructionLabels[item.stage];
       if (floor === item) link.setAttribute('aria-current', 'location');
       return link;
     }));
 
     this.content.replaceChildren();
-    if (room && floor) {
+    if (building.layout === 'board') {
+      this.showBoard(building);
+    } else if (room && floor) {
       if (room.kind === 'timeline') this.showWall(room, floor);
       else if (room.kind === 'skills') this.showSkills(room);
       else if (room.kind === 'reserved') this.showReserved(room);
@@ -75,6 +90,21 @@ export class Interior {
       }
     }
     return this.path;
+  }
+
+  private showBoard(building: CityRecord) {
+    const board = element('section', 'dispatch-board');
+    const header = element('header', 'dispatch-header');
+    header.append(element('h2', '', building.name), element('p', 'eyebrow', 'TIME · AGENDA · TRAINING'));
+    board.append(header);
+    this.content.append(board);
+    if (import.meta.env.DEV) {
+      void import('../studio/dispatch-ui').then(({ mountDispatch }) => {
+        if (board.isConnected && this.building === building) this.closeBoard = mountDispatch(board);
+      }).catch(() => { if (board.isConnected) board.append(element('p', '', 'The board could not load. Refresh to try again.')); });
+    } else {
+      board.append(element('p', 'section-lead', 'A board for working time, upcoming plans, and training records.'));
+    }
   }
 
   floorInDirection(direction: -1 | 1) {
@@ -108,22 +138,25 @@ export class Interior {
       level.dataset.floor = floor.slug;
       level.dataset.selected = String(floor === selected);
       level.dataset.reserved = String(!!floor.reserved);
+      level.dataset.stage = floor.stage;
       const path = { building: building.id, floor: floor.slug };
       const sign = sceneLink('', path, 'basement-sign');
       sign.setAttribute('aria-label', 'Select floor ' + floorNumber(floor) + ' ' + floor.title);
       if (floor === selected) sign.setAttribute('aria-current', 'location');
       sign.append(element('span', '', floorNumber(floor)), element('strong', '', floor.title));
+      sign.append(stageSign(floor.stage));
       const fixtures = element('div', 'basement-doors');
       for (const room of floor.rooms) {
         const doorway = sceneLink('', { ...path, room: room.slug }, 'basement-door');
         doorway.dataset.room = room.slug;
         doorway.dataset.kind = room.kind;
+        doorway.dataset.stage = room.stage;
         doorway.setAttribute('aria-label', 'Enter room ' + room.title);
         doorway.title = room.description;
         const frame = element('span', 'basement-doorframe');
         frame.setAttribute('aria-hidden', 'true');
         frame.append(element('span', 'basement-lamp'), element('span', 'basement-handle'));
-        doorway.append(element('strong', '', room.title), element('small', '', roomLabels[room.kind]), frame);
+        doorway.append(element('strong', '', room.title), element('small', '', roomLabels[room.kind]), frame, stageSign(room.stage));
         fixtures.append(doorway);
       }
       const stairwell = element('div', 'basement-stairs');
@@ -242,6 +275,8 @@ export class Interior {
   clear() {
     this.stopPlayback?.();
     this.stopPlayback = null;
+    this.closeBoard?.();
+    this.closeBoard = null;
     this.path = null;
     this.building = null;
   }

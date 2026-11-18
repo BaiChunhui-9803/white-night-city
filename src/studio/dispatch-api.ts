@@ -1,0 +1,58 @@
+import type { APIContext, APIRoute } from 'astro';
+import { portalDay, twoCalendarWeeks, validDay } from '../data/dispatch';
+import { agendaItems, categorizeTask, changeAgenda, codexStats, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
+import { syncDispatchCodex } from './dispatch-codex';
+import { syncXunji, trainingConnected } from './dispatch-xunji';
+
+export const prerender = false;
+
+function local(context: APIContext) {
+  return import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(context.url.hostname)
+    && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(context.clientAddress)
+    && context.request.headers.get('sec-fetch-site') !== 'cross-site';
+}
+
+function json(value: unknown, status = 200) {
+  return new Response(JSON.stringify(value), { status, headers: {
+    'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+  } });
+}
+
+function errorResponse(error: unknown) {
+  if (error instanceof DispatchInputError || error instanceof SyntaxError) return json({ error: error.message }, 400);
+  return json({ error: 'Dispatch could not complete this request.' }, 500);
+}
+
+export const GET: APIRoute = (context) => {
+  if (!local(context)) return json({ error: 'Dispatch data is available on the local preview.' }, 403);
+  try {
+    const fallback = twoCalendarWeeks();
+    const dates = dateRange(context.url.searchParams.get('from') ?? fallback.from, context.url.searchParams.get('to') ?? fallback.to);
+    const month = context.url.searchParams.get('month') ?? currentMonth();
+    if (!validDay(month + '-01')) throw new DispatchInputError('Choose a valid calendar month.');
+    return json({ dates, today: portalDay(), ...codexStats(dates), agenda: agendaItems(month), training: trainingStats(dates, trainingConnected()) });
+  } catch (error) { return errorResponse(error); }
+};
+
+export const POST: APIRoute = async (context) => {
+  const { request, url } = context;
+  if (!local(context) || request.headers.get('origin') !== url.origin
+    || !request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+    return json({ error: 'Use the local Dispatch board for this action.' }, 403);
+  }
+  const size = Number(request.headers.get('content-length'));
+  if (!size || size > 16000) return json({ error: 'The request is too large.' }, 413);
+  try {
+    const data = await request.json() as Record<string, unknown> | null;
+    switch (data?.action) {
+      case 'sync-codex': return json(await syncDispatchCodex(dateRange(data.from, data.to)));
+      case 'sync-training': return json(await syncXunji(dateRange(data.from, data.to), data.today === true));
+      case 'category': categorizeTask(String(data.id), String(data.category)); break;
+      case 'save-agenda': setAgenda(data); break;
+      case 'toggle-agenda': changeAgenda(data.id, 'toggle'); break;
+      case 'archive-agenda': changeAgenda(data.id, 'archive'); break;
+      default: return json({ error: 'Unknown action.' }, 400);
+    }
+    return json({ saved: true });
+  } catch (error) { return errorResponse(error); }
+};

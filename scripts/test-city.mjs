@@ -3,11 +3,15 @@ import { places } from '../src/data/world.ts';
 import { sites, doorAt, CAT_START, DOOR_STEP, STREET_LINKS, seamAt, routeToDoor, routeLength, pointOnRoute } from '../src/lib/city-layout.ts';
 import { RecordStore } from '../src/scripts/record-store.ts';
 
-assert.equal(places.length, 12);
-assert.equal(new Set(sites.map((site) => site.id)).size, 12);
+assert.equal(places.length, 13);
+assert.equal(new Set(sites.map((site) => site.id)).size, 13);
 assert.deepEqual(new Set(sites.map((site) => site.id)), new Set(places.map((place) => place.id)));
 for (const site of sites) {
   const place = places.find((item) => item.id === site.id);
+  if (place.district === 'neutral') {
+    assert.ok(site.x < seamAt(site.base) && site.x + site.width > seamAt(site.base));
+    continue;
+  }
   assert.equal(site.x > seamAt(site.base - site.height - 75), place.district === 'personal');
   if (place.district === 'research') assert.ok(site.x + site.width + 17 < seamAt(site.base));
 }
@@ -77,4 +81,4 @@ assert.equal((await racing.load(data.id)).record.name, 'The refreshed room', 'A 
 assert.equal(requestOptions[1].cache, 'reload', 'Refresh bypasses the browser HTTP cache.');
 assert.ok(requestOptions[0].signal instanceof AbortSignal, 'Requests have a bounded timeout.');
 
-console.log('City tests passed: twelve rooms, street routing, continuous movement, request deduplication, memory/session cache, TTL, content invalidation, retry, blocked storage and refresh races.');
+console.log('City tests passed: thirteen sites, street routing, continuous movement, request deduplication, memory/session cache, TTL, content invalidation, retry, blocked storage and refresh races.');

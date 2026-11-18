@@ -46,9 +46,13 @@ const saved = Astro.url.searchParams.get('saved') === '1' && !error;
         <select id="layout-stage" name="stage">
           {Object.entries(constructionLabels).map(([stage, title]) => <option value={stage} selected={stage === building.stage}>{title}</option>)}
         </select>
-        <label for="layout-floors">Basement floors</label>
-        <input id="layout-floors" type="number" name="floors" value={building.floors.length} min={minimum} max={MAX_BASEMENT_FLOORS} step="1" required />
-        <p class="layout-help">Configured floors stay in place. Extra floors start with an entrance for a future room.</p>
+        {building.layout === 'board' ? (
+          <><input type="hidden" name="floors" value="1" /><p class="layout-help">Dispatch opens directly to its board.</p></>
+        ) : (
+          <><label for="layout-floors">Basement floors</label>
+          <input id="layout-floors" type="number" name="floors" value={building.floors.length} min={minimum} max={MAX_BASEMENT_FLOORS} step="1" required />
+          <p class="layout-help">Configured floors stay in place. Extra floors start with an entrance for a future room.</p></>
+        )}
         <button class="bracket-button" type="submit">Save layout</button>
       </form>
     </div>

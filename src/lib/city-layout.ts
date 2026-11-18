@@ -31,6 +31,7 @@ export const sites: BuildingSite[] = [
   { id: 'projects', x: 153, base: BLOCK_ROWS[1], width: 121, height: 118, style: 'lab' },
   { id: 'notes', x: 325, base: BLOCK_ROWS[1], width: 101, height: 139, style: 'notebook' },
   { id: 'academic', x: 494, base: BLOCK_ROWS[1], width: 106, height: 114, style: 'relay' },
+  { id: 'dispatch', x: 663, base: BLOCK_ROWS[1], width: 114, height: 113, style: 'station' },
 ];
 export const doorAt = (site: BuildingSite): Point => ({ x: site.x + site.width * .5, y: site.base });
 export const CAT_START: Point = { x: 844, y: BLOCK_ROWS[1] + DOOR_STEP };

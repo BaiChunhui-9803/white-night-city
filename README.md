@@ -1,6 +1,6 @@
 # White Night City / 白夜城
 
-当前版本为 **0.8.0**。英文、桌面优先的个人主页。左侧六处用于科研，右侧六处用于个人内容。小猫带访客到入口，随后可在地下楼层的剖面中探索房间。
+当前版本为 **0.9.0**。英文、桌面优先的个人主页。左侧六处用于科研，右侧六处用于个人内容，Dispatch 位于光暗交界。小猫带访客到入口，随后可探索地下房间或打开 Dispatch 大屏。
 
 ## 本地运行
 
@@ -28,6 +28,8 @@ npm run preview
 
 楼栋、楼层、房间和照片的关系见 [内容模型](docs/content-model.md)。
 
+[Dispatch](http://127.0.0.1:4321/#dispatch) 提供本机 Codex 用量、可切换的三种日程视图和训记训练数据。默认区间是上周一到本周日。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
+
 本地开发版的 **Studio → B02 Skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill，也可以同步已保存的本机活动记录。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
 
 ## 城市与房间
@@ -43,7 +45,7 @@ npm run preview
 | Notebook / 科研笔记 | Studio / Skills 与私人创作 |
 | Network / 学术资料与联系 | Outpost / 个人联系 |
 
-Cabinet 和 Studio 以施工场地显示，其余暂为待建地块。状态为 Complete 的位置使用完整楼栋外观。
+Cabinet、Studio 和 Dispatch 以施工场地显示，其余暂为待建地块。地下楼层与房间也显示各自的施工状态。状态为 Complete 的位置使用完整楼栋外观。
 
 真实履历、研究方向、论文和兴趣尚未提供，保留为可编辑的空位，不编造个人成果。白夜城本身属于个人创作。
 
@@ -113,6 +115,7 @@ Cabinet 和 Studio 以施工场地显示，其余暂为待建地块。状态为 
 - `v0.7.0`：夜景舞台顶光、本机 Codex Skills Workshop 与活动图。
 - `v0.7.1`：楼栋常驻铭牌、Cinzel 标题、独立的界面与等宽字体。
 - `v0.8.0`：铭牌字体试选、施工外观、可配置的地下剖面和层间导航。
+- `v0.9.0`：Dispatch 大屏、Codex 太阳图、多视图日程、训记读取，以及楼层和门洞状态。
 
 旧视觉保留在 Git 标签中。私钥、API Key 和私人材料不放入本仓库。
 

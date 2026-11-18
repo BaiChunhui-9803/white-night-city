@@ -171,6 +171,25 @@
 .basement-handle { position: absolute; left: 75%; top: 60%; width: 12%; height: 2px; background: #84958a; }
 .basement-door > strong { font: 600 12px/1.3 var(--sans); }
 .basement-door > small { color: var(--muted); font: 8px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .075em; }
+.interior-stage { display: inline-flex; align-items: center; gap: 5px; color: #9eaeb0; font: 8px/1.4 var(--mono); text-transform: uppercase; }
+.interior-stage i { width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 1px; }
+.interior-stage[data-stage='construction'] { color: #e8be71; }
+.interior-stage[data-stage='construction'] i { border: 0; background: currentColor; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.interior-stage[data-stage='complete'] { color: #a1c9ae; }
+.interior-stage[data-stage='complete'] i { border-radius: 50%; background: currentColor; }
+.basement-door > .interior-stage { padding: 3px 6px; margin-top: -3px; z-index: 1; background: #101a21; }
+.basement-door[data-stage='construction'] .basement-doorframe::after {
+  background: repeating-linear-gradient(-35deg, #b77862 0 7px, #d7d4bb 7px 14px);
+}
+.basement-door[data-stage='planned'] .basement-doorframe { border-style: dashed; }
+.basement-level[data-stage='construction'] .basement-sign { border-left-style: dashed; }
+.city-interior[data-interior-view='board'] .interior-layout { grid-template-columns: minmax(0, 1fr); }
+.city-interior[data-interior-view='board'] .floor-directory { display: none; }
+.city-interior[data-interior-view='board'] .interior-content { padding-inline: 0; }
+.city-interior[data-interior-view='board'] .interior-architecture { opacity: .12; }
+.dispatch-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+.dispatch-header h2 { font: 400 clamp(36px, 5vw, 70px)/1 var(--display); }
+.dispatch-header p { color: var(--room-accent); }
 .basement-stairs {
   display: grid;
   align-items: end;

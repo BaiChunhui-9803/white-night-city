@@ -1,7 +1,7 @@
 import type { CityPlace } from '../data/world';
-import type { Floor } from '../data/interiors';
+import type { CityRecord } from '../data/interiors';
 
-type BuildingPayload = CityPlace & { floors?: Floor[] };
+type BuildingPayload = CityPlace & Partial<Pick<CityRecord, 'floors' | 'layout'>>;
 export interface RecordResult { record: BuildingPayload; source: 'network' | 'memory' | 'session'; }
 interface Entry { storedAt: number; record: BuildingPayload; }
 interface StoreOptions { fetcher?: typeof fetch; storage?: Storage | null; now?: () => number; ttl?: number; live?: boolean; }
@@ -10,7 +10,7 @@ function isRecord(value: unknown, id: string): value is CityPlace {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
   return item.id === id && ['name', 'number', 'category', 'english', 'summary', 'introduction', 'accent'].every((key) => typeof item[key] === 'string')
-    && ['research', 'personal'].includes(String(item.district)) && Array.isArray(item.cards)
+    && ['research', 'personal', 'neutral'].includes(String(item.district)) && Array.isArray(item.cards)
     && item.cards.every((card) => card && typeof card === 'object' && ['label', 'title', 'text'].every((key) => typeof card[key] === 'string')
       && (card.tags === undefined || Array.isArray(card.tags) && card.tags.every((tag: unknown) => typeof tag === 'string'))
       && (card.href === undefined || typeof card.href === 'string') && (card.linkText === undefined || typeof card.linkText === 'string'));

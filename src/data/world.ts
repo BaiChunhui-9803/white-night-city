@@ -1,5 +1,6 @@
-export type PlaceId = 'about' | 'journal' | 'books' | 'interests' | 'creations' | 'links' | 'research' | 'questions' | 'publications' | 'projects' | 'notes' | 'academic';
-export type CityDistrict = 'personal' | 'research';
+export type PlaceId = 'about' | 'journal' | 'books' | 'interests' | 'creations' | 'links' | 'research' | 'questions' | 'publications' | 'projects' | 'notes' | 'academic' | 'dispatch';
+export type CityDistrict = 'personal' | 'research' | 'neutral';
+export const districtLabels = { research: 'Research', personal: 'After hours', neutral: 'Dispatch' } as const;
 export interface ContentCard { label: string; title: string; text: string; tags?: string[]; href?: string; linkText?: string; }
 export interface CityPlace {
   id: PlaceId; number: string; district: CityDistrict; name: string; english: string; category: string;
@@ -11,6 +12,14 @@ export const profile = {
   name: 'White Night', cityName: 'White Night City',
   description: 'A city that stays awake. Research, personal work, and the things in between. A personal world by White Night.',
   github: '', email: '', scholar: '', cv: '',
+};
+
+export const dispatch: CityPlace = {
+  id: 'dispatch', number: '13', district: 'neutral', name: 'Dispatch', english: 'PLANNING & TIME',
+  category: 'Planning & time', icon: 'compass', accent: '#c7b483',
+  summary: 'A checkpoint for time, plans, and training.',
+  introduction: 'The board at the boundary between research and after hours.',
+  cards: [{ label: 'DISPATCH BOARD', title: 'Time, agenda, and training', text: 'Enter Dispatch to view the board.', href: '/#dispatch', linkText: 'Enter Dispatch' }],
 };
 
 export const places: CityPlace[] = [
@@ -113,4 +122,5 @@ export const places: CityPlace[] = [
       { label: 'RESEARCH CODE', title: 'Open implementations.', text: profile.github ? 'Public repositories and research implementations.' : 'A research GitHub profile has not yet been supplied.', ...(profile.github ? { href: profile.github, linkText: 'Open GitHub' } : {}) },
     ],
   },
+  dispatch,
 ];

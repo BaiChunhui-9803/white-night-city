@@ -11,6 +11,7 @@ const cityContent = {
         injectRoute({ pattern: '/studio/photos', entrypoint: './src/studio/photos.ts', prerender: false });
         injectRoute({ pattern: '/studio/layout', entrypoint: './src/studio/layout.astro', prerender: false });
         injectRoute({ pattern: '/studio/skills.json', entrypoint: './src/studio/skills-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/dispatch.json', entrypoint: './src/studio/dispatch-api.ts', prerender: false });
       }
     },
   },

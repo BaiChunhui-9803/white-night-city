@@ -2,6 +2,7 @@ import { CatController } from './cat-controller';
 import { Interior } from './interior';
 import { RecordStore } from './record-store';
 import { constructionLabels, sceneHash, type CityRecord, type ConstructionStage, type ScenePath } from '../data/interiors';
+import { districtLabels, type CityDistrict } from '../data/world';
 import { sites } from '../lib/city-layout';
 
 const root = document.documentElement;
@@ -66,7 +67,7 @@ function selectBuilding(id: string) {
   setText('selected-name', building.dataset.name ?? '');
   setText('selected-number', building.dataset.number + ' / ' + buildings.length);
   setText('selected-summary', building.dataset.summary ?? '');
-  setText('selected-district', building.dataset.district === 'research' ? 'RESEARCH' : 'AFTER HOURS');
+  setText('selected-district', (districtLabels[building.dataset.district as CityDistrict] ?? '').toUpperCase());
   setText('selected-stage', constructionLabels[building.dataset.stage as ConstructionStage] ?? constructionLabels.planned);
   document.querySelectorAll<HTMLElement | SVGAElement>('[data-visit]').forEach((element) => {
     const active = element.dataset.visit === id;
@@ -184,7 +185,7 @@ async function visit(path: ScenePath, refresh = false, fromAddress = false) {
   });
   const [arrived, result] = await Promise.all([walk, load]);
   if (!current() || !arrived) return;
-  if (!result?.record.floors?.length) {
+  if (!result?.record || (result.record.layout !== 'board' && !result.record.floors?.length)) {
     status('error', 'This building is unavailable.', 'Try again, or use the text index.');
     return;
   }
@@ -240,7 +241,7 @@ refreshButton?.addEventListener('click', async () => {
   try {
     const { record } = await store.load(id, true);
     if (interior.path?.building !== id) return;
-    if (!record.floors?.length) throw new Error('Missing floors.');
+    if (record.layout !== 'board' && !record.floors?.length) throw new Error('Missing floors.');
     renderInside(record as CityRecord, interior.path, false);
     notify('Building contents refreshed.');
     setText('interior-status', 'Building contents refreshed.');
@@ -305,7 +306,7 @@ if (city) {
     if (event.ctrlKey || event.metaKey || event.altKey || menu?.open || (event.target as Element).closest('input,textarea,select,[contenteditable="true"]')) return;
     const key = event.key.toLowerCase();
     if (interior?.path) {
-      if (!interior.path.room && (key === 'arrowup' || key === 'arrowdown')) {
+      if (interior.building?.layout !== 'board' && !interior.path.room && (key === 'arrowup' || key === 'arrowdown')) {
         event.preventDefault();
         const next = interior.floorInDirection(key === 'arrowup' ? -1 : 1);
         if (next) location.hash = sceneHash(next);

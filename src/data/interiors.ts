@@ -25,6 +25,7 @@ export interface Room {
   description: string;
   kind: 'record' | 'timeline' | 'skills' | 'reserved';
   entries: TimelineEntry[];
+  stage: ConstructionStage;
 }
 export interface Floor {
   slug: string;
@@ -33,10 +34,12 @@ export interface Floor {
   description: string;
   rooms: Room[];
   reserved?: boolean;
+  stage: ConstructionStage;
 }
 export interface CityRecord extends CityPlace {
   floors: Floor[];
   stage: ConstructionStage;
+  layout: 'basement' | 'board';
 }
 export interface ScenePath {
   building: PlaceId;
