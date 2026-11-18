@@ -13,6 +13,10 @@
 .font-design-heading .eyebrow { font-size: 9px; }
 .font-design h2 { font: 400 32px/1.2 var(--display); margin-bottom: 9px; }
 .font-design .icon-button { margin: -9px -9px 0 0; }
+.font-fixed { margin: 13px 0 0; padding-block: 9px; border-block: 1px solid var(--line); }
+.font-fixed > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.font-fixed dt { font-size: 12px; color: var(--muted); }
+.font-fixed dd { margin: 0; font: 400 14px/1.5 var(--display); color: var(--ink); }
 .font-design label { display: block; margin: 13px 0 5px; font-size: 12px; color: var(--muted); }
 .font-design select {
   width: 100%;

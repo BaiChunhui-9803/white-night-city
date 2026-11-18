@@ -25,8 +25,8 @@
   --veil: 8, 12, 16;
   --sans: 'Geist', 'Segoe UI', sans-serif;
   --mono: 'IBM Plex Mono', Consolas, monospace;
-  --display: 'Instrument Serif', Georgia, serif;
-  --display-weight: 400;
+  --display: 'Cinzel', Georgia, serif;
+  --display-weight: 500;
 }
 * { box-sizing: border-box; }
 html { scrollbar-gutter: stable; scroll-behavior: smooth; }

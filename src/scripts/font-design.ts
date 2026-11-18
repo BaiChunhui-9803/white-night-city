@@ -1,63 +1,57 @@
-import '@fontsource/archivo-black/latin-400.css';
-import '@fontsource/barlow-condensed/latin-400.css';
-import '@fontsource/barlow-condensed/latin-600.css';
 import '@fontsource/barlow/latin-400.css';
-import '@fontsource/cinzel/latin-500.css';
-import '@fontsource/fahkwang/latin-600.css';
+import '@fontsource/barlow/latin-600.css';
 import '@fontsource/space-mono/latin-400.css';
 import '../styles/font-design.css';
 
-const headings = {
-  'instrument-serif': ['Instrument Serif', '400', 'serif'],
-  cinzel: ['Cinzel', '500', 'serif'],
-  'barlow-condensed': ['Barlow Condensed', '600', 'sans-serif'],
-  fahkwang: ['Fahkwang', '600', 'sans-serif'],
-  'archivo-black': ['Archivo Black', '400', 'sans-serif'],
-  geist: ['Geist', '600', 'sans-serif'],
+const bodyFonts = {
+  geist: '"Geist", "Segoe UI", sans-serif',
+  barlow: '"Barlow", "Segoe UI", sans-serif',
+  'ibm-plex-mono': '"IBM Plex Mono", monospace',
 } as const;
-const interfaces = {
-  geist: ['Geist', 'IBM Plex Mono'],
-  barlow: ['Barlow', 'Space Mono'],
-  plex: ['IBM Plex Mono', 'IBM Plex Mono'],
+const monoFonts = {
+  'ibm-plex-mono': '"IBM Plex Mono", Consolas, monospace',
+  'space-mono': '"Space Mono", Consolas, monospace',
 } as const;
 const storageKey = 'wnight-design-fonts';
 
+function choose<T extends Record<string, string>>(fonts: T, value: unknown, fallback: keyof T) {
+  return typeof value === 'string' && Object.hasOwn(fonts, value) ? value as keyof T : fallback;
+}
+
 export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogElement, signal: AbortSignal) {
-  const heading = panel.querySelector<HTMLSelectElement>('#heading-font')!;
-  const ui = panel.querySelector<HTMLSelectElement>('#interface-font')!;
+  const body = panel.querySelector<HTMLSelectElement>('#interface-body-font')!;
+  const mono = panel.querySelector<HTMLSelectElement>('#interface-mono-font')!;
   const root = document.documentElement;
   const options = { signal };
 
   function apply() {
-    const [family, weight, fallback] = headings[heading.value as keyof typeof headings] ?? headings['instrument-serif'];
-    const [body, code] = interfaces[ui.value as keyof typeof interfaces] ?? interfaces.geist;
-    root.style.setProperty('--display', '"' + family + '", ' + fallback);
-    root.style.setProperty('--display-weight', weight);
-    root.style.setProperty('--sans', '"' + body + '", sans-serif');
-    root.style.setProperty('--mono', '"' + code + '", monospace');
+    root.style.setProperty('--sans', bodyFonts[choose(bodyFonts, body.value, 'geist')]);
+    root.style.setProperty('--mono', monoFonts[choose(monoFonts, mono.value, 'ibm-plex-mono')]);
   }
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
-    if (Object.hasOwn(headings, saved.heading)) heading.value = saved.heading;
-    if (Object.hasOwn(interfaces, saved.ui)) ui.value = saved.ui;
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    const legacyBody = saved?.ui === 'plex' ? 'ibm-plex-mono' : saved?.ui;
+    const legacyMono = saved?.ui === 'barlow' ? 'space-mono' : 'ibm-plex-mono';
+    body.value = choose(bodyFonts, saved?.body ?? legacyBody, 'geist');
+    mono.value = choose(monoFonts, saved?.mono ?? legacyMono, 'ibm-plex-mono');
   } catch { /* A blocked or cleared preference uses the project defaults. */ }
   apply();
 
   const save = () => {
     apply();
-    try { localStorage.setItem(storageKey, JSON.stringify({ heading: heading.value, ui: ui.value })); } catch {}
+    try { localStorage.setItem(storageKey, JSON.stringify({ body: body.value, mono: mono.value })); } catch {}
   };
-  heading.addEventListener('change', save, options);
-  ui.addEventListener('change', save, options);
+  body.addEventListener('change', save, options);
+  mono.addEventListener('change', save, options);
   panel.querySelector('#reset-font-design')?.addEventListener('click', () => {
-    heading.value = 'instrument-serif';
-    ui.value = 'geist';
+    body.value = 'geist';
+    mono.value = 'ibm-plex-mono';
     save();
   }, options);
   document.querySelector('#open-font-design')?.addEventListener('click', () => {
     settings.close();
     panel.show();
-    heading.focus();
+    body.focus();
   }, options);
   panel.querySelector('#close-font-design')?.addEventListener('click', () => panel.close(), options);
   document.addEventListener('keydown', (event) => {

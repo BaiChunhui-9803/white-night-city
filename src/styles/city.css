@@ -15,7 +15,7 @@
 .city-map { position: absolute; inset: 0; }
 .city-scene { width: 100%; height: 100%; display: block; outline: none; overflow: visible; }
 .game-hud { position: absolute; z-index: 5; inset: 25px clamp(24px, 4.25vw, 90px) auto; display: flex; align-items: center; justify-content: space-between; gap: 20px; color: #bec9ce; }
-.world-compass { position: absolute; left: 34%; top: 4px; translate: -50% 0; display: flex; align-items: center; gap: 13px; color: #9bafb8; }
+.world-compass { position: absolute; left: 34%; top: -7px; translate: -50% 0; display: flex; align-items: center; gap: 13px; color: #9bafb8; }
 .world-compass::before { content: ''; position: absolute; left: 23px; right: 23px; top: 13px; height: 1px; background: currentColor; opacity: .55; }
 .world-compass > span { font: 8px/1 var(--mono); }
 .world-compass > i { position: relative; padding-top: 21px; font: 8px/1 var(--mono); font-style: normal; }
@@ -52,10 +52,12 @@
 .city-building {
   outline: none; cursor: pointer; --facade: url(#city-dark-face); --face-active: #2a3b4a; --edge: #607587; --edge-active: #adbec5;
   --side: #15232f; --roof: #283b49; --pane: #7792a0; --pane-lit: #c0b48d; --building-shadow: #06090e; --building-label: #c3cdd1;
+  --nameplate-surface: #111c26; --nameplate-text: #e5e9e9;
 }
 .lit-facade {
   --facade: url(#city-light-face); --face-active: #aebeb7; --edge: #647d79; --edge-active: #2d484d;
   --side: #88999a; --roof: #e6e7d5; --pane: #47656b; --pane-lit: #fff2ce; --building-shadow: #586968; --building-label: #1f373f;
+  --nameplate-surface: #e1e5db; --nameplate-text: #182d35;
 }
 .building-shadow { fill: var(--building-shadow); opacity: .46; }
 .building-face { fill: var(--facade); stroke: var(--edge); stroke-width: .95; transition: fill 1.3s, stroke .5s; }
@@ -74,10 +76,9 @@
 .door-spill { opacity: 0; transition: opacity .6s; }
 .building-plaque > path { fill: var(--side); stroke: var(--edge); stroke-width: .6; }
 .building-plaque > text { fill: var(--building-label); text-anchor: middle; font: 8px/1 var(--mono); }
-.building-tag { opacity: 0; transition: opacity .3s; pointer-events: none; }
-.building-tag > path { fill: none; stroke: var(--edge-active); stroke-width: .85; }
-.building-tag > text { text-anchor: middle; fill: var(--building-label); font: 10px/1 var(--mono); letter-spacing: .09em; }
-.city-building:is(:hover, :focus-visible, .is-selected) .building-tag { opacity: .9; }
+.building-nameplate > rect { fill: var(--nameplate-surface); stroke: var(--edge); stroke-width: .7; }
+.building-nameplate > text { fill: var(--nameplate-text); text-anchor: middle; font: 600 var(--nameplate-type)/1 var(--sans); }
+.city-building:is(:hover, :focus-visible, .is-selected) .building-nameplate > rect { stroke: var(--edge-active); }
 .city-building:is(:hover, :focus-visible, .is-selected) .building-face { stroke: var(--edge-active); fill: var(--face-active); }
 .city-building:focus-visible .building-plaque > path { stroke: var(--edge-active); }
 .city-building:is(.is-destination, .is-entered) :is(.door-light, .door-spill) { opacity: .9; }

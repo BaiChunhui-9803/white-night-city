@@ -78,11 +78,14 @@ function roofMark(site: BuildingSite, roof: number) {
 export function buildingArtwork(site: BuildingSite, place: CityPlace) {
   const { width: w, height: h, base } = site;
   const roof = base - h;
+  const nameLength = Math.max(1, Array.from(place.name).length);
+  const signWidth = Math.min(148, Math.max(w - 8, Math.ceil(nameLength * 8.6 + 16)));
+  const signFontSize = Math.min(14, (signWidth - 14) / (nameLength * .64));
   const columns = site.style === 'library' ? 5 : site.style === 'studio' ? 3 : 4;
-  const rows = Math.floor((h - 58) / 29);
+  const rows = Math.floor((h - 63) / 29);
   const windows = Array.from({ length: rows }, (_, row) => Array.from({ length: columns }, (_, col) => {
     const x = 13 + col * (w - 21) / columns;
-    const y = roof + 24 + row * 29;
+    const y = roof + 33 + row * 29;
     const lit = (row * 3 + col * 7 + Number(place.number)) % 5 < 2;
     return `<rect class="city-window ${lit ? 'window-lit' : ''}" x="${x}" y="${y}" width="${site.style === 'studio' ? 19 : 7}" height="${site.style === 'studio' ? 16 : 12}" style="--window-delay:-${row * 3 + col * 5}s;--window-period:${13 + (row + col) % 9}s"/>`;
   }).join('')).join('');
@@ -94,6 +97,10 @@ export function buildingArtwork(site: BuildingSite, place: CityPlace) {
     <path d="M0 ${roof}l17-10h${w}l-17 10Z" class="building-top"/>
     <g class="architect-line building-ribs"><path d="M8 ${roof + 12}v${h - 12}m${w - 16} 0V${roof + 12}M0 ${base - 11}h${w}"/>${pillars}</g>
     ${roofMark(site, roof)}
+    <g class="building-nameplate" style="--nameplate-type:${signFontSize.toFixed(2)}px">
+      <rect x="${(w - signWidth) / 2}" y="${roof + 5}" width="${signWidth}" height="21" rx="1"/>
+      <text x="${w / 2}" y="${roof + 16}" dominant-baseline="central">${xml(place.name)}</text>
+    </g>
     <g>${windows}</g>
     <path d="M${w / 2 - 13} ${base}v-33h26v33" class="door-frame"/>
     <rect x="${w / 2 - 9}" y="${base - 28}" width="18" height="28" class="door-light"/>
@@ -101,6 +108,5 @@ export function buildingArtwork(site: BuildingSite, place: CityPlace) {
     <path d="M${w / 2 - 9} ${base + 1}h18l15 30h-48Z" fill="url(#door-glow)" class="door-spill"/>
     <path d="M-8 ${base + 1}h${w + 35}m-22 5h-${w * .7}" class="architect-line foundation"/>
     <g class="building-plaque"><path d="M${w - 5} ${base - 32}h22v18h-22Z"/><text x="${w + 6}" y="${base - 19}">${place.number}</text></g>
-    <g class="building-tag" transform="translate(${w / 2} ${roof - (site.style === 'dome' ? 77 : site.style === 'relay' ? 102 : 51)})"><path d="M-4 8h8m-4-4v8"/><text y="-12">${xml(place.category.toUpperCase())}</text></g>
   </g>`;
 }

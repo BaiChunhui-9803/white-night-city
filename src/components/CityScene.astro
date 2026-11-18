@@ -34,6 +34,7 @@ const { places } = Astro.props;
             data-summary={place.summary} data-district={place.district}
             aria-label={'Visit ' + place.name + ', ' + place.category}
             aria-current={place.id === 'about' ? 'location' : undefined} tabindex="0">
+            <title>{place.category}</title>
             <defs><g id={'facade-' + place.id} set:html={buildingArtwork(site, place)} /></defs>
             <use href={'#facade-' + place.id} />
             <use href={'#facade-' + place.id} class="lit-facade" mask="url(#spotlight-reflection)" pointer-events="none" />
