@@ -1,7 +1,7 @@
 import { CatController } from './cat-controller';
 import { Interior } from './interior';
 import { RecordStore } from './record-store';
-import { sceneHash, type CityRecord, type ScenePath } from '../data/interiors';
+import { constructionLabels, sceneHash, type CityRecord, type ConstructionStage, type ScenePath } from '../data/interiors';
 import { sites } from '../lib/city-layout';
 
 const root = document.documentElement;
@@ -67,6 +67,7 @@ function selectBuilding(id: string) {
   setText('selected-number', building.dataset.number + ' / ' + buildings.length);
   setText('selected-summary', building.dataset.summary ?? '');
   setText('selected-district', building.dataset.district === 'research' ? 'RESEARCH' : 'AFTER HOURS');
+  setText('selected-stage', constructionLabels[building.dataset.stage as ConstructionStage] ?? constructionLabels.planned);
   document.querySelectorAll<HTMLElement | SVGAElement>('[data-visit]').forEach((element) => {
     const active = element.dataset.visit === id;
     element.classList.toggle('is-selected', active);
@@ -304,10 +305,16 @@ if (city) {
     if (event.ctrlKey || event.metaKey || event.altKey || menu?.open || (event.target as Element).closest('input,textarea,select,[contenteditable="true"]')) return;
     const key = event.key.toLowerCase();
     if (interior?.path) {
+      if (!interior.path.room && (key === 'arrowup' || key === 'arrowdown')) {
+        event.preventDefault();
+        const next = interior.floorInDirection(key === 'arrowup' ? -1 : 1);
+        if (next) location.hash = sceneHash(next);
+        return;
+      }
       if (key !== 'escape') return;
       event.preventDefault();
       const { building, floor, room } = interior.path;
-      if (room || floor) location.hash = sceneHash({ building, floor: room ? floor : undefined });
+      if (room) location.hash = sceneHash({ building, floor });
       else { resetAddress(); returnToCity(); }
       return;
     }

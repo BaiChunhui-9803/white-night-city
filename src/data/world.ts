@@ -15,7 +15,7 @@ export const profile = {
 
 export const places: CityPlace[] = [
   {
-    id: 'about', number: '01', district: 'personal', name: 'The Observer', english: 'PERSONAL IDENTITY', category: 'Personal profile', icon: 'home', accent: '#b7b3a8',
+    id: 'about', number: '01', district: 'personal', name: 'Observer', english: 'PERSONAL IDENTITY', category: 'Personal profile', icon: 'home', accent: '#b7b3a8',
     summary: 'The person beyond the work.',
     introduction: 'I am White Night. This is the after-hours side of my world: things noticed, things made, and the interests that do not need a professional reason.',
     cards: [
@@ -24,7 +24,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'journal', number: '02', district: 'personal', name: 'The Journal', english: 'LIFE JOURNAL', category: 'Life journal', icon: 'notes', accent: '#a7a5b4',
+    id: 'journal', number: '02', district: 'personal', name: 'Journal', english: 'LIFE JOURNAL', category: 'Life journal', icon: 'notes', accent: '#a7a5b4',
     summary: 'Ordinary days. Lasting fragments.',
     introduction: 'A record of daily life, changes in perspective, and moments that might otherwise disappear. These entries belong to life, rather than a laboratory notebook.',
     cards: [
@@ -32,7 +32,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'books', number: '03', district: 'personal', name: 'The Bookshelf', english: 'READING & THOUGHTS', category: 'Reading & thoughts', icon: 'notes', accent: '#a5afb4',
+    id: 'books', number: '03', district: 'personal', name: 'Bookshelf', english: 'READING & THOUGHTS', category: 'Reading & thoughts', icon: 'notes', accent: '#a5afb4',
     summary: 'Pages kept for reasons of their own.',
     introduction: 'Personal reading, passages worth returning to, and the thoughts they leave behind. Academic literature notes live in the research notebook.',
     cards: [
@@ -40,15 +40,15 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'interests', number: '04', district: 'personal', name: 'The Cabinet', english: 'ENCOUNTERS', category: 'Encounters', icon: 'branch', accent: '#bdaf8a',
+    id: 'interests', number: '04', district: 'personal', name: 'Cabinet', english: 'ENCOUNTERS', category: 'Encounters', icon: 'branch', accent: '#bdaf8a',
     summary: 'Places, discoveries, and personal milestones.',
     introduction: 'A collection of things seen, noticed, and done. Each room keeps its own timeline.',
     cards: [
-      { label: 'PHOTO WALLS', title: 'Encounters', text: 'Explore the floors of The Cabinet to find personal photos and the stories that go with them.', href: '/#interests', linkText: 'Enter The Cabinet' },
+      { label: 'PHOTO WALLS', title: 'Encounters', text: 'Explore the floors of Cabinet to find personal photos and the stories that go with them.', href: '/#interests', linkText: 'Enter Cabinet' },
     ],
   },
   {
-    id: 'creations', number: '05', district: 'personal', name: 'The Studio', english: 'PERSONAL CREATIONS', category: 'Personal creations', icon: 'projects', accent: '#b49b78',
+    id: 'creations', number: '05', district: 'personal', name: 'Studio', english: 'PERSONAL CREATIONS', category: 'Personal creations', icon: 'projects', accent: '#b49b78',
     summary: 'Making things after hours.',
     introduction: 'Personal builds, small experiments, and creative work. These projects exist on their own terms, separate from the research collection.',
     cards: [
@@ -56,7 +56,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'links', number: '06', district: 'personal', name: 'The Outpost', english: 'PERSONAL CONNECTIONS', category: 'Personal connections', icon: 'links', accent: '#91a4b2',
+    id: 'links', number: '06', district: 'personal', name: 'Outpost', english: 'PERSONAL CONNECTIONS', category: 'Personal connections', icon: 'links', accent: '#91a4b2',
     summary: 'Signals beyond the city.',
     introduction: 'Personal profiles, things worth sharing, and a way to get in touch beyond the academic collection.',
     cards: [
@@ -65,7 +65,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'research', number: '07', district: 'research', name: 'The Researcher', english: 'RESEARCH IDENTITY', category: 'Research profile', icon: 'research', accent: '#9eafb7',
+    id: 'research', number: '07', district: 'research', name: 'Researcher', english: 'RESEARCH IDENTITY', category: 'Research profile', icon: 'research', accent: '#9eafb7',
     summary: 'The academic side of the same person.',
     introduction: 'An introduction to my research identity and academic background. Personal stories and interests live a few streets away in the same city.',
     cards: [
@@ -73,7 +73,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'questions', number: '08', district: 'research', name: 'The Observatory', english: 'RESEARCH DIRECTIONS', category: 'Research directions', icon: 'compass', accent: '#a1b1b8',
+    id: 'questions', number: '08', district: 'research', name: 'Observatory', english: 'RESEARCH DIRECTIONS', category: 'Research directions', icon: 'compass', accent: '#a1b1b8',
     summary: 'Questions worth staying with.',
     introduction: 'The problems, ideas, and methods that define the research. A place to explain what is being investigated, why it matters, and what remains unresolved.',
     cards: [
@@ -81,7 +81,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'publications', number: '09', district: 'research', name: 'The Library', english: 'PUBLICATIONS', category: 'Publications', icon: 'notes', accent: '#b8b6a7',
+    id: 'publications', number: '09', district: 'research', name: 'Library', english: 'PUBLICATIONS', category: 'Publications', icon: 'notes', accent: '#b8b6a7',
     summary: 'The published record.',
     introduction: 'Papers and academic outputs, with their abstracts and public supporting material.',
     cards: [
@@ -89,7 +89,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'projects', number: '10', district: 'research', name: 'The Laboratory', english: 'EXPERIMENTS & CODE', category: 'Experiments & code', icon: 'projects', accent: '#b49b78',
+    id: 'projects', number: '10', district: 'research', name: 'Laboratory', english: 'EXPERIMENTS & CODE', category: 'Experiments & code', icon: 'projects', accent: '#b49b78',
     summary: 'Ideas tested against reality.',
     introduction: 'Research projects, implementations, experiment records, and open-source work. Personal creative builds belong to the studio down the street.',
     cards: [
@@ -97,7 +97,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'notes', number: '11', district: 'research', name: 'The Notebook', english: 'RESEARCH NOTES', category: 'Research notes', icon: 'notes', accent: '#9faeb6',
+    id: 'notes', number: '11', district: 'research', name: 'Notebook', english: 'RESEARCH NOTES', category: 'Research notes', icon: 'notes', accent: '#9faeb6',
     summary: 'The thinking behind the result.',
     introduction: 'Literature notes, derivations, experiment observations, and technical thinking. This is the research notebook; everyday reflection lives in the personal journal.',
     cards: [
@@ -105,7 +105,7 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'academic', number: '12', district: 'research', name: 'The Network', english: 'ACADEMIC LINKS', category: 'Academic links', icon: 'links', accent: '#91a4b2',
+    id: 'academic', number: '12', district: 'research', name: 'Network', english: 'ACADEMIC LINKS', category: 'Academic links', icon: 'links', accent: '#91a4b2',
     summary: 'Connect through the work.',
     introduction: 'Academic profiles, a public CV, research code, and professional contact information.',
     cards: [

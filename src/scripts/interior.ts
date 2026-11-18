@@ -2,7 +2,9 @@ import { sceneHash, type CityRecord, type Floor, type Room, type ScenePath } fro
 import { element, renderRecord } from './render-record';
 
 const dateFormat = new Intl.DateTimeFormat('en', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const floorNumber = (floor: Floor) => String(floor.level).padStart(2, '0');
+const floorNumber = (floor: Floor) => 'B' + String(floor.level).padStart(2, '0');
+const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', record: 'Record room', reserved: 'Reserved' } as const;
+const stairs = '<svg viewBox="0 0 84 164" aria-hidden="true" preserveAspectRatio="none"><path d="M5 155h12v-16h12v-16h12v-16h12V91h12V75h12m-72 63 67-83M7 115l63-78M8 146v-35m25 4V82m25 2V52m20 18V35M2 157h81"/><path d="M8 18h66m-52 0v13m39-13v13"/></svg>';
 
 function sceneLink(text: string, path: ScenePath, className = '') {
   const link = element('a', className, text);
@@ -30,15 +32,15 @@ export class Interior {
     this.stopPlayback?.();
     this.stopPlayback = null;
     this.building = building;
-    const floor = building.floors.find((item) => item.slug === path.floor);
+    const floor = building.floors.find((item) => item.slug === path.floor) ?? building.floors[0];
     const room = floor?.rooms.find((item) => item.slug === path.room);
     this.path = { building: building.id, floor: floor?.slug, room: room?.slug };
-    this.stage.dataset.interiorView = room?.kind ?? (floor ? 'floor' : 'lobby');
+    this.stage.dataset.interiorView = room?.kind ?? 'basement';
     this.stage.style.setProperty('--room-accent', building.accent);
     this.stage.querySelector('#interior-district')!.textContent = building.district === 'research' ? 'RESEARCH' : 'AFTER HOURS';
     this.stage.querySelector('#interior-name')!.textContent = building.name;
     const trail: { title: string; path: ScenePath }[] = [{ title: building.name, path: { building: building.id } }];
-    if (floor) trail.push({ title: floor.title, path: { building: building.id, floor: floor.slug } });
+    if (floor) trail.push({ title: floorNumber(floor) + ' ' + floor.title, path: { building: building.id, floor: floor.slug } });
     if (room) trail.push({ title: room.title, path: this.path });
     this.breadcrumb.replaceChildren(...trail.map((part, index) => {
       if (index === trail.length - 1) {
@@ -48,7 +50,7 @@ export class Interior {
       }
       return sceneLink(part.title, part.path);
     }));
-    this.floors.replaceChildren(...[...building.floors].reverse().map((item) => {
+    this.floors.replaceChildren(...building.floors.map((item) => {
       const link = sceneLink('', { building: building.id, floor: item.slug }, 'floor-link');
       link.append(element('span', 'floor-number', floorNumber(item)), element('span', '', item.title));
       if (floor === item) link.setAttribute('aria-current', 'location');
@@ -59,11 +61,10 @@ export class Interior {
     if (room && floor) {
       if (room.kind === 'timeline') this.showWall(room, floor);
       else if (room.kind === 'skills') this.showSkills(room);
+      else if (room.kind === 'reserved') this.showReserved(room);
       else renderRecord(building, this.content);
     } else if (floor) {
-      this.showFloor(building, floor);
-    } else {
-      this.showLobby(building);
+      this.showBasement(building, floor);
     }
     this.content.scrollTop = 0;
     if (focus) {
@@ -76,37 +77,72 @@ export class Interior {
     return this.path;
   }
 
-  private showLobby(building: CityRecord) {
-    const lobby = element('section', 'building-lobby');
-    const guide = element('div', 'interior-lead');
-    guide.append(element('p', 'eyebrow', 'BUILDING LOBBY'), element('h2', '', building.category), element('p', '', building.introduction));
-    const floors = element('div', 'lobby-floors');
-    for (const floor of [...building.floors].reverse()) {
-      const link = sceneLink('', { building: building.id, floor: floor.slug }, 'lobby-floor');
-      link.append(element('span', 'floor-number', floorNumber(floor)), element('strong', '', floor.title), element('span', 'floor-summary', floor.description), element('span', 'floor-arrow', '↗'));
-      floors.append(link);
-    }
-    lobby.append(guide, floors);
-    this.content.append(lobby);
+  floorInDirection(direction: -1 | 1) {
+    const building = this.building;
+    if (!building || !this.path || this.path.room) return null;
+    const index = building.floors.findIndex((floor) => floor.slug === this.path?.floor);
+    const next = building.floors[index + direction];
+    return next ? { building: building.id, floor: next.slug } : null;
   }
 
-  private showFloor(building: CityRecord, floor: Floor) {
-    const entrance = element('section', 'floor-entrance');
-    const guide = element('div', 'interior-lead');
-    guide.append(element('p', 'eyebrow', 'FLOOR ' + floorNumber(floor)), element('h2', '', floor.title), element('p', '', floor.description));
-    const doors = element('div', 'room-doors');
-    for (const room of floor.rooms) {
-      const link = sceneLink('', { building: building.id, floor: floor.slug, room: room.slug }, 'room-door');
-      link.append(
-        element('span', 'eyebrow', room.kind === 'timeline' ? 'PHOTO WALL' : room.kind === 'skills' ? 'WORKSHOP' : 'RECORD ROOM'),
-        element('strong', '', room.title),
-        element('span', 'door-description', room.description),
-        element('span', 'door-enter', 'Enter →'),
-      );
-      doors.append(link);
+  private showBasement(building: CityRecord, selected: Floor) {
+    const basement = element('section', 'basement');
+    const header = element('header', 'basement-header');
+    const title = element('div', '');
+    title.append(element('p', 'eyebrow', building.floors.length + (building.floors.length === 1 ? ' FLOOR' : ' FLOORS')), element('h2', '', 'Basement'));
+    const controls = element('div', 'basement-controls');
+    controls.append(element('span', '', 'Select floor'));
+    for (const [direction, arrow, label] of [[-1, '↑', 'Move up one floor'], [1, '↓', 'Move down one floor']] as const) {
+      const step = this.floorInDirection(direction);
+      const control = step ? sceneLink(arrow, step, 'basement-step') : element('span', 'basement-step', arrow);
+      control.setAttribute('aria-label', label);
+      if (!step) control.setAttribute('aria-disabled', 'true');
+      controls.append(control);
     }
-    entrance.append(guide, doors);
-    this.content.append(entrance);
+    header.append(title, controls);
+    const stack = element('div', 'basement-stack');
+    stack.setAttribute('aria-label', 'Basement cross section');
+    const start = Math.max(0, building.floors.indexOf(selected) - 1);
+    for (const floor of building.floors.slice(start, start + 2)) {
+      const level = element('section', 'basement-level');
+      level.dataset.floor = floor.slug;
+      level.dataset.selected = String(floor === selected);
+      level.dataset.reserved = String(!!floor.reserved);
+      const path = { building: building.id, floor: floor.slug };
+      const sign = sceneLink('', path, 'basement-sign');
+      sign.setAttribute('aria-label', 'Select floor ' + floorNumber(floor) + ' ' + floor.title);
+      if (floor === selected) sign.setAttribute('aria-current', 'location');
+      sign.append(element('span', '', floorNumber(floor)), element('strong', '', floor.title));
+      const fixtures = element('div', 'basement-doors');
+      for (const room of floor.rooms) {
+        const doorway = sceneLink('', { ...path, room: room.slug }, 'basement-door');
+        doorway.dataset.room = room.slug;
+        doorway.dataset.kind = room.kind;
+        doorway.setAttribute('aria-label', 'Enter room ' + room.title);
+        doorway.title = room.description;
+        const frame = element('span', 'basement-doorframe');
+        frame.setAttribute('aria-hidden', 'true');
+        frame.append(element('span', 'basement-lamp'), element('span', 'basement-handle'));
+        doorway.append(element('strong', '', room.title), element('small', '', roomLabels[room.kind]), frame);
+        fixtures.append(doorway);
+      }
+      const stairwell = element('div', 'basement-stairs');
+      stairwell.setAttribute('aria-hidden', 'true');
+      stairwell.innerHTML = stairs;
+      level.append(sign, fixtures, stairwell);
+      level.addEventListener('click', (event) => {
+        if (floor !== selected && event.target instanceof Element && !event.target.closest('a')) location.hash = sceneHash(path);
+      });
+      stack.append(level);
+    }
+    basement.append(header, stack);
+    this.content.append(basement);
+  }
+
+  private showReserved(room: Room) {
+    const view = element('section', 'interior-lead');
+    view.append(element('p', 'eyebrow', 'RESERVED'), element('h2', '', room.title), element('p', '', room.description));
+    this.content.append(view);
   }
 
   private showSkills(room: Room) {

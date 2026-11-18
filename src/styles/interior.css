@@ -15,6 +15,10 @@
 .night-city[data-view='interior'] .city-interior { opacity: 1; visibility: visible; }
 .interior-architecture { position: absolute; inset: 72px 0 0 23%; width: 77%; height: calc(100% - 72px); pointer-events: none; opacity: .65; }
 .city-interior[data-interior-view='timeline'] .interior-architecture { opacity: .27; }
+.city-interior[data-interior-view='basement'] {
+  background: radial-gradient(ellipse at 70% 16%, #19262b, transparent 58%), #0b1218;
+}
+.city-interior[data-interior-view='basement'] .interior-architecture { opacity: .2; }
 .interior-header {
   position: relative;
   display: grid;
@@ -52,33 +56,133 @@
 .interior-lead > h2, .wall-header h2 { font: 400 clamp(40px, 5.9vw, 94px)/1.02 var(--display); margin: 10px 0 14px; }
 .interior-lead > p:last-child, .wall-description { color: var(--muted); max-width: 54ch; }
 .interior-lead { padding-bottom: 24px; }
-.lobby-floors { display: grid; max-width: 790px; gap: 9px; margin-top: clamp(10px, 3vh, 33px); }
-.lobby-floor {
+.basement { max-width: 1100px; }
+.basement-header { display: flex; align-items: end; justify-content: space-between; gap: 10px; margin-bottom: 24px; }
+.basement-header .eyebrow { color: var(--room-accent); }
+.basement-header h2 { font: 400 clamp(31px, 4.5vw, 66px)/1.1 var(--display); margin-top: 6px; }
+.basement-controls { display: inline-flex; gap: 7px; align-items: center; color: var(--muted); font: 10px/1.5 var(--mono); padding-bottom: 3px; }
+.basement-controls > span:first-child { margin-right: 4px; }
+.basement-step { display: grid; place-items: center; width: 29px; height: 26px; border: 1px solid #4c6062; background: #152029; color: var(--ink); }
+.basement-step:hover { border-color: var(--room-accent); }
+.basement-step[aria-disabled] { opacity: .35; }
+.basement-stack { display: grid; border-inline: 1px solid #475657; border-top: 4px solid #425151; }
+.basement-level {
+  --hall-strength: .3;
+  position: relative;
   display: grid;
-  grid-template-columns: 30px minmax(120px, .75fr) 1.7fr 16px;
-  align-items: center;
-  gap: 15px;
-  padding: 16px 18px;
-  border: 1px solid #3b5058;
-  border-left: 2px solid #6d7d76;
-  background: linear-gradient(100deg, #23313a, #131c23);
+  grid-template-columns: clamp(115px, 14vw, 190px) minmax(0, 1fr) clamp(65px, 8vw, 110px);
+  align-items: stretch;
+  min-height: clamp(156px, 26vh, 246px);
+  border-top: 1px solid #485959;
+  border-bottom: 9px solid #293a3e;
+  background:
+    linear-gradient(179deg, #080e12b0 0%, transparent 45%),
+    repeating-linear-gradient(90deg, transparent 0 72px, #889f9d18 72px 73px),
+    linear-gradient(180deg, #1b2a2e 0%, #0c151b 88%);
+  box-shadow: inset 0 -2px #5c7074, inset 0 6px #060c13a6;
+  isolation: isolate;
 }
-.lobby-floor:hover, .room-door:hover { border-color: var(--room-accent); }
-.lobby-floor > strong { font: 400 29px/1.1 var(--display); }
-.floor-summary, .door-description { color: var(--muted); font-size: 12px; }
-.floor-arrow, .door-enter { color: var(--room-accent); font: 11px/1.5 var(--mono); }
-.room-doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 18px; max-width: 860px; margin-top: 22px; }
-.room-door {
+.basement-level[data-selected='true'] {
+  --hall-strength: .78;
+  border-top-color: #9a916d;
+  border-bottom-color: #455755;
+}
+.basement-level::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 53% -3%, #d1b47c72 0%, transparent 52%),
+    radial-gradient(ellipse at 41% 98%, #7890924f 0%, transparent 53%);
+  opacity: var(--hall-strength);
+  animation: basement-ambient 8s ease-in-out infinite alternate;
+}
+.basement-level:nth-child(2)::before { animation-delay: -4s; }
+.basement-level[data-reserved='true']::before { opacity: .16; animation: none; }
+.basement-sign {
+  align-self: center;
+  justify-self: start;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-left: clamp(6px, 1.25vw, 20px);
+  border-left: 2px solid #5b706e;
+  color: var(--muted);
+}
+.basement-sign > span { font: 16px/1 var(--mono); }
+.basement-sign > strong { font: 600 clamp(10px, 1.1vw, 15px)/1.4 var(--sans); }
+.basement-level[data-selected='true'] .basement-sign { border-color: var(--room-accent); color: #f4e4bc; }
+.basement-sign:hover { color: var(--ink); }
+.basement-doors {
   display: flex;
-  flex-direction: column;
-  min-height: 230px;
-  padding: 22px;
-  border: 1px solid #41575e;
-  background: radial-gradient(ellipse at 45% 0, #59615b55, transparent 70%), #16232c;
-  box-shadow: inset 0 0 0 5px #0d171b66;
+  justify-content: center;
+  align-items: end;
+  gap: clamp(10px, 3.2vw, 59px);
+  align-self: stretch;
+  padding: 10px 8px 1px;
+  overflow: auto hidden;
 }
-.room-door > strong { font: 400 32px/1.1 var(--display); margin: 23px 0 12px; }
-.room-door .door-enter { margin-top: auto; padding-top: 22px; }
+.basement-door {
+  flex: 0 0 clamp(75px, 10vw, 130px);
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  color: var(--ink);
+  text-align: center;
+}
+.basement-doorframe {
+  position: relative;
+  display: block;
+  width: clamp(55px, 6.6vw, 90px);
+  height: clamp(78px, 16vh, 145px);
+  margin-top: 11px;
+  border: 3px solid #4c5957;
+  outline: 1px solid #253c43;
+  background: linear-gradient(125deg, #293735, #101b20 71%);
+  box-shadow: inset 0 0 0 2px #0b1115, 0 6px 9px #0008;
+}
+.basement-door:hover .basement-doorframe, .basement-door:focus-visible .basement-doorframe { border-color: #b5a77d; }
+.basement-door[data-kind='reserved'] .basement-doorframe { border-color: #35454a; background: repeating-linear-gradient(180deg, #152129 0 6px, #28363c 6px 7px); }
+.basement-doorframe::after {
+  content: '';
+  position: absolute;
+  width: calc(100% + 13px);
+  left: -6px;
+  bottom: -4px;
+  height: 3px;
+  background: #5e6b63;
+}
+.basement-lamp {
+  position: absolute;
+  top: -7px;
+  left: 31%;
+  width: 38%;
+  height: 3px;
+  border-radius: 1px;
+  background: #c8b77f;
+  box-shadow: 0 1px 9px 3px #b9a57848;
+  animation: basement-lamp 6s ease-in-out infinite;
+}
+.basement-door:nth-child(2n) .basement-lamp { animation-delay: -2.5s; }
+.basement-level[data-selected='true'] .basement-lamp { background: #ffe2a1; box-shadow: 0 3px 16px 5px #d6ae6c70; }
+.basement-door[data-kind='reserved'] .basement-lamp { background: #819794; box-shadow: none; }
+.basement-handle { position: absolute; left: 75%; top: 60%; width: 12%; height: 2px; background: #84958a; }
+.basement-door > strong { font: 600 12px/1.3 var(--sans); }
+.basement-door > small { color: var(--muted); font: 8px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .075em; }
+.basement-stairs {
+  display: grid;
+  align-items: end;
+  border-left: 1px solid #3b5055;
+  padding: 4px 6px;
+  background: linear-gradient(90deg, #080f15, #1e2b30);
+}
+.basement-stairs > svg { width: 100%; height: min(100%, 160px); fill: none; stroke: #607978; stroke-width: 1; opacity: .72; }
+body[data-paused='true'] .basement-level::before,
+body[data-paused='true'] .basement-lamp { animation-play-state: paused; }
+@keyframes basement-ambient { to { opacity: calc(var(--hall-strength) * .6); } }
+@keyframes basement-lamp { 0%, 100% { opacity: .8; } 45% { opacity: 1; } 68% { opacity: .68; } }
 .city-interior[data-interior-view='timeline'] .interior-content { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .wall-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 15px; padding-bottom: 19px; border-bottom: 1px solid #364951; }
 .wall-header h2 { font-size: clamp(36px, 4.9vw, 75px); }
@@ -121,8 +225,8 @@
   .interior-actions { gap: 0; }
   .interior-actions > button { width: 28px; }
   .interior-layout { grid-template-columns: minmax(102px, 23%) minmax(0, 1fr); padding-inline: 18px; }
-  .lobby-floor { grid-template-columns: 23px 1fr 11px; }
-  .lobby-floor .floor-summary { grid-row: 2; grid-column: 2 / -1; }
-  .lobby-floor .floor-arrow { grid-row: 1; grid-column: 3; }
+  .basement-level { grid-template-columns: minmax(67px, 27%) minmax(0, 1fr); }
+  .basement-stairs { display: none; }
+  .basement-doors { justify-content: start; }
   .timeline-entry { grid-template-columns: 1fr; }
 }

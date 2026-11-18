@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { places, type CityPlace } from '../data/world.ts';
-import type { CityRecord, Floor, Room, TimelineEntry } from '../data/interiors.ts';
+import { constructionLabels, MAX_BASEMENT_FLOORS, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
 export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
@@ -63,24 +63,39 @@ function addSkillsWorkshop(db: DatabaseSync) {
   `).run();
 }
 
+function addCityLayout(db: DatabaseSync) {
+  db.exec(`
+    ALTER TABLE buildings ADD COLUMN stage TEXT NOT NULL DEFAULT 'planned'
+      CHECK (stage IN ('planned', 'construction', 'complete'));
+    ALTER TABLE buildings ADD COLUMN floor_count INTEGER NOT NULL DEFAULT 2
+      CHECK (floor_count BETWEEN 1 AND 99);
+    UPDATE buildings SET stage = 'construction' WHERE id IN ('interests', 'creations');
+    UPDATE buildings SET name = trim(substr(name, 5)) WHERE name LIKE 'The %' AND length(trim(substr(name, 5))) > 0;
+    UPDATE buildings SET cards = replace(cards, 'The Cabinet', 'Cabinet') WHERE id = 'interests';
+  `);
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
   const db = new DatabaseSync(join(directory, 'city.sqlite'));
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
-    if (db.prepare('PRAGMA user_version').get()?.user_version !== 2) {
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== 3) {
       db.exec('BEGIN IMMEDIATE');
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
       if (version === 0) {
         db.exec(schema);
         seed(db);
-      } else if (version !== 1 && version !== 2) {
+      } else if (version !== 1 && version !== 2 && version !== 3) {
         throw new Error('Unsupported city database schema version.');
       }
       if (version === 0 || version === 1) {
         addSkillsWorkshop(db);
-        db.exec('PRAGMA user_version = 2');
+      }
+      if (version === 0 || version === 1 || version === 2) {
+        addCityLayout(db);
+        db.exec('PRAGMA user_version = 3');
       }
       db.exec('COMMIT');
     }
@@ -91,26 +106,42 @@ function database() {
   }
 }
 
-type BuildingRow = Omit<CityPlace, 'number' | 'cards'> & { ordinal: number; cards: string };
+type BuildingRow = Omit<CityRecord, 'number' | 'cards' | 'floors'> & { ordinal: number; cards: string; floor_count: number };
 type FloorRow = Omit<Floor, 'rooms'> & { id: number; building_id: string };
 type RoomRow = Omit<Room, 'entries'> & { id: number; floor_id: number };
 type EntryRow = Omit<TimelineEntry, 'photos'> & { room_id: number };
 type PhotoRow = { entry_id: number; file_name: string; alt: string };
 
+function withReservedFloors(floors: Floor[], count: number) {
+  let level = Math.max(0, ...floors.map((floor) => floor.level));
+  const used = new Set(floors.map((floor) => floor.slug));
+  while (floors.length < count) {
+    level += 1;
+    let slug = 'reserve-' + level;
+    while (used.has(slug)) slug += '-floor';
+    used.add(slug);
+    floors.push({
+      level, slug, title: 'Reserved floor', description: 'Space set aside for a future room.', reserved: true,
+      rooms: [{ slug: 'reserved-room', title: 'Reserved room', description: 'This entrance is reserved for a future room.', kind: 'reserved', entries: [] }],
+    });
+  }
+  return floors;
+}
+
 export function readCity() {
   const db = database();
   try {
     db.exec('BEGIN');
-    const buildings = db.prepare('SELECT id, ordinal, district, name, category, label AS english, icon, accent, summary, introduction, cards FROM buildings ORDER BY ordinal').all() as unknown as BuildingRow[];
+    const buildings = db.prepare('SELECT id, ordinal, district, name, category, label AS english, icon, accent, summary, introduction, cards, stage, floor_count FROM buildings ORDER BY ordinal').all() as unknown as BuildingRow[];
     const floors = db.prepare('SELECT id, building_id, slug, level, title, description FROM floors ORDER BY level').all() as unknown as FloorRow[];
     const rooms = db.prepare('SELECT id, floor_id, slug, title, description, COALESCE(workspace, kind) AS kind FROM rooms ORDER BY position').all() as unknown as RoomRow[];
     const entries = db.prepare('SELECT id, room_id, occurred_on AS date, title, body AS text FROM timeline_entries ORDER BY occurred_on DESC, id DESC').all() as unknown as EntryRow[];
     const photos = db.prepare('SELECT entry_id, file_name, alt FROM photos ORDER BY position').all() as unknown as PhotoRow[];
-    const records: CityRecord[] = buildings.map(({ ordinal, cards, ...building }) => ({
+    const records: CityRecord[] = buildings.map(({ ordinal, cards, floor_count, ...building }) => ({
       ...building,
       number: String(ordinal).padStart(2, '0'),
       cards: JSON.parse(cards) as CityPlace['cards'],
-      floors: floors.filter((floor) => floor.building_id === building.id).map(({ id: floorId, building_id, ...floor }) => ({
+      floors: withReservedFloors(floors.filter((floor) => floor.building_id === building.id).map(({ id: floorId, building_id, ...floor }) => ({
         ...floor,
         rooms: rooms.filter((room) => room.floor_id === floorId).map(({ id: roomId, floor_id, ...room }) => ({
           ...room,
@@ -119,7 +150,7 @@ export function readCity() {
             photos: photos.filter((photo) => photo.entry_id === entry.id).map((photo) => ({ url: '/media/' + photo.file_name, alt: photo.alt })),
           })),
         })),
-      })),
+      })), floor_count),
     }));
     db.exec('COMMIT');
     const version = createHash('sha256').update(JSON.stringify(records)).digest('hex').slice(0, 12);
@@ -147,6 +178,24 @@ export function readPhoto(name: string) {
 export const MAX_PHOTO_SIZE = 8 * 1024 * 1024;
 export const MAX_PHOTOS = 3;
 export class ContentInputError extends Error {}
+
+export function saveBuildingLayout(building: string, floorCount: number, stage: string) {
+  if (!Number.isInteger(floorCount) || floorCount < 1 || floorCount > MAX_BASEMENT_FLOORS
+    || !Object.hasOwn(constructionLabels, stage)) {
+    throw new ContentInputError('Choose a valid floor count and construction stage.');
+  }
+  const db = database();
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    if (!db.prepare('SELECT id FROM buildings WHERE id = ?').get(building)) throw new ContentInputError('Building not found.');
+    const minimum = Number(db.prepare('SELECT COUNT(*) AS count FROM floors WHERE building_id = ?').get(building)?.count ?? 0);
+    if (floorCount < minimum) throw new ContentInputError('The building already has ' + minimum + ' configured floors.');
+    db.prepare('UPDATE buildings SET floor_count = ?, stage = ? WHERE id = ?').run(floorCount, stage, building);
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+}
 export interface NewEntry {
   room: string; date: string; title: string; text: string; alt: string; files: Uint8Array[];
 }

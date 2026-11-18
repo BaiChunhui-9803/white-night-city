@@ -6,6 +6,7 @@ import ModuleSidebar from '../components/ModuleSidebar.astro';
 import Icon from '../components/Icon.astro';
 import WorldMark from '../components/WorldMark.astro';
 import { readCity } from '../db/content';
+import { constructionLabels } from '../data/interiors';
 const { records: places, version } = readCity();
 const first = places.find((place) => place.id === 'about') ?? places[0];
 ---
@@ -22,7 +23,11 @@ const first = places.find((place) => place.id === 'about') ?? places[0];
     <ModuleSidebar places={places} />
     <div class="city-console">
       <section class="city-readout" aria-label="Selected building">
-        <div><p class="eyebrow"><span id="selected-number">{first.number} / {places.length}</span><span id="selected-district">{first.district === 'research' ? 'RESEARCH' : 'AFTER HOURS'}</span></p><h2 id="selected-name">{first.name}</h2><p id="selected-summary">{first.summary}</p></div>
+        <div>
+          <p class="eyebrow"><span id="selected-number">{first.number} / {places.length}</span><span id="selected-district">{first.district === 'research' ? 'RESEARCH' : 'AFTER HOURS'}</span><span id="selected-stage">{constructionLabels[first.stage]}</span></p>
+          <h2 id="selected-name">{first.name}</h2>
+          <p id="selected-summary">{first.summary}</p>
+        </div>
         <button class="text-link visit-button" type="button" id="inspect-location"><span class="keycap">E</span> Enter building <Icon name="arrow" size={15} /></button>
       </section>
       <div class="journey-readout" role="status" aria-live="polite" aria-atomic="true">

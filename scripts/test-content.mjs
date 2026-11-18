@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempDisposableSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { addTimelineEntry, readCity, readPhoto } from '../src/db/content.ts';
+import { addTimelineEntry, readCity, readPhoto, saveBuildingLayout } from '../src/db/content.ts';
 
 const scratch = resolve('work');
 mkdirSync(scratch, { recursive: true });
@@ -11,6 +11,10 @@ process.env.WNC_CONTENT_DIR = temporary.path;
 
 const initial = readCity();
 assert.equal(initial.records.length, 12);
+assert.ok(initial.records.every((building) => !/^the /i.test(building.name)));
+assert.deepEqual(initial.records.filter((building) => building.stage === 'construction').map((building) => building.id), ['interests', 'creations']);
+assert.equal(initial.records.filter((building) => building.stage === 'planned').length, 10);
+assert.equal(initial.records.find((building) => building.id === 'about').floors[1].rooms[0].kind, 'reserved');
 const cabinet = initial.records.find((building) => building.id === 'interests');
 assert.deepEqual(cabinet.floors.map((floor) => floor.level), [1, 2, 3]);
 assert.deepEqual(cabinet.floors[0].rooms.map((room) => room.slug), ['city-walks', 'further-afield']);
@@ -38,6 +42,16 @@ const file = rooms[0].entries[0].photos[0].url.slice('/media/'.length);
 assert.deepEqual(readPhoto(file)?.bytes, png);
 assert.equal(readPhoto(file)?.type, 'image/png');
 assert.equal(readPhoto('../city.sqlite'), null);
+
+saveBuildingLayout('interests', 5, 'construction');
+const enlarged = readCity().records.find((building) => building.id === 'interests');
+assert.equal(enlarged.floors.length, 5);
+assert.ok(enlarged.floors.slice(3).every((floor) => floor.reserved && floor.rooms[0].kind === 'reserved'));
+assert.throws(() => saveBuildingLayout('interests', 2, 'complete'), /3 configured floors/);
+saveBuildingLayout('interests', 3, 'construction');
+const restored = readCity().records.find((building) => building.id === 'interests');
+assert.equal(restored.floors.length, 3);
+assert.deepEqual(restored.floors[0].rooms[0].entries, rooms[0].entries, 'Resizing generated floors preserves the photo walls.');
 
 const db = new DatabaseSync(join(temporary.path, 'city.sqlite'));
 try {

@@ -27,6 +27,8 @@
   --mono: 'IBM Plex Mono', Consolas, monospace;
   --display: 'Cinzel', Georgia, serif;
   --display-weight: 500;
+  --sign: 'Geist', 'Segoe UI', sans-serif;
+  --sign-weight: 600;
 }
 * { box-sizing: border-box; }
 html { scrollbar-gutter: stable; scroll-behavior: smooth; }

@@ -1,6 +1,6 @@
 # White Night City / 白夜城
 
-当前版本为 **0.7.1 / Skills Workshop**。英文、桌面优先的个人主页。左侧六栋楼用于科研，右侧六栋楼用于个人内容。小猫带访客进楼，随后可按楼层和房间访问内容。
+当前版本为 **0.8.0**。英文、桌面优先的个人主页。左侧六处用于科研，右侧六处用于个人内容。小猫带访客到入口，随后可在地下楼层的剖面中探索房间。
 
 ## 本地运行
 
@@ -22,11 +22,13 @@ npm run preview
 
 `dist/` 是静态构建产物，包含页面、楼栋 JSON 和照片墙引用的图片。首次启动会在 `local-content/` 初始化 SQLite。数据库和照片随这个目录一起备份。
 
-标题使用 Cinzel。本地的 **Settings → Design fonts** 可以分别试换界面正文和等宽字体，默认是 Geist 与 IBM Plex Mono，选项记在当前浏览器中。**Settings → Photo studio** 可为「个人见闻」的房间上传照片、日期和配文。表单只在开发服务中开放。
+标题使用 Cinzel。本地的 **Settings → Design fonts** 可以分别试换楼名、界面正文和等宽字体，选项记在当前浏览器中。楼名有八种字体可选。**Settings → Building layout** 可以为每栋楼设置施工状态和层数，新增层预留一个房间，已有楼层和房间保留。
+
+照片墙在 **Cabinet → B01 Places → City walks**，也可在同栋楼的其他照片墙房间查看。**Settings → Photo studio** 用于上传照片、日期和配文。
 
 楼栋、楼层、房间和照片的关系见 [内容模型](docs/content-model.md)。
 
-本地开发版的 **The Studio → Skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill，也可以同步已保存的本机活动记录。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
+本地开发版的 **Studio → B02 Skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill，也可以同步已保存的本机活动记录。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
 
 ## 城市与房间
 
@@ -34,12 +36,14 @@ npm run preview
 
 | 科研 / Research | 生活 / After Hours |
 | --- | --- |
-| The Researcher / 学术身份 | The Observer / 个人简介 |
-| The Observatory / 研究方向 | The Journal / 生活日志 |
-| The Library / 论文成果 | The Bookshelf / 个人阅读 |
-| The Laboratory / 实验与科研项目 | The Cabinet / 个人见闻 |
-| The Notebook / 科研笔记 | The Studio / Skills 与私人创作 |
-| The Network / 学术资料与联系 | The Outpost / 个人联系 |
+| Researcher / 学术身份 | Observer / 个人简介 |
+| Observatory / 研究方向 | Journal / 生活日志 |
+| Library / 论文成果 | Bookshelf / 个人阅读 |
+| Laboratory / 实验与科研项目 | Cabinet / 个人见闻 |
+| Notebook / 科研笔记 | Studio / Skills 与私人创作 |
+| Network / 学术资料与联系 | Outpost / 个人联系 |
+
+Cabinet 和 Studio 以施工场地显示，其余暂为待建地块。状态为 Complete 的位置使用完整楼栋外观。
 
 真实履历、研究方向、论文和兴趣尚未提供，保留为可编辑的空位，不编造个人成果。白夜城本身属于个人创作。
 
@@ -47,7 +51,7 @@ npm run preview
 
 ## 桌面操作
 
-- 点击楼栋：小猫跑到门口，内容准备好后过渡到楼内大厅。点击楼层，选房间。
+- 点击楼栋或地块：小猫跑到入口，随后显示地下剖面。剖面同时显示相邻的两层；点击楼层或按 ↑ / ↓ 改变当前层，点击门洞进房间。
 - 楼栋外立面常驻名称。悬浮或用键盘聚焦时预取对应内容。
 - 左右方向键、A / D：选择楼栋；E：访问当前房间。
 - 连续点击其他楼栋：从小猫当前位置改道，只允许最后一次选择打开房间。
@@ -68,7 +72,7 @@ npm run preview
 | --- | --- | --- |
 | 前往房间 | 沿街跑动、目标门灯点亮 | 立即请求内容，或复用已预取的结果 |
 | 等待 | 在目标门口停留 | 请求尚未完成时继续等待，最多 12 秒超时 |
-| 入室 | 缩小淡出到门内，显现楼内大厅 | 只展示对应楼栋的楼层和房间 |
+| 入室 | 缩小淡出到门内，显示地下剖面 | 只展示对应楼栋的楼层和房间 |
 | 再次访问 | 仍保留短暂的真实行走路线 | 优先复用内存 / 会话缓存 |
 | 刷新楼栋 | 保持当前位置 | 绕过应用缓存及浏览器 HTTP 缓存发起请求 |
 | 加载失败 | 停在门口，提供重试和文字索引入口 | 失败响应不写入缓存 |
@@ -108,6 +112,7 @@ npm run preview
 - `v0.6.0`：斜切双区、大标题、字体试选、室内导航与 SQLite 照片墙。
 - `v0.7.0`：夜景舞台顶光、本机 Codex Skills Workshop 与活动图。
 - `v0.7.1`：楼栋常驻铭牌、Cinzel 标题、独立的界面与等宽字体。
+- `v0.8.0`：铭牌字体试选、施工外观、可配置的地下剖面和层间导航。
 
 旧视觉保留在 Git 标签中。私钥、API Key 和私人材料不放入本仓库。
 

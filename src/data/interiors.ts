@@ -1,5 +1,13 @@
 import type { CityPlace, PlaceId } from './world';
 
+export const constructionLabels = {
+  planned: 'Planned',
+  construction: 'Under construction',
+  complete: 'Complete',
+} as const;
+export type ConstructionStage = keyof typeof constructionLabels;
+export const MAX_BASEMENT_FLOORS = 99;
+
 export interface Photo {
   url: string;
   alt: string;
@@ -15,7 +23,7 @@ export interface Room {
   slug: string;
   title: string;
   description: string;
-  kind: 'record' | 'timeline' | 'skills';
+  kind: 'record' | 'timeline' | 'skills' | 'reserved';
   entries: TimelineEntry[];
 }
 export interface Floor {
@@ -24,9 +32,11 @@ export interface Floor {
   title: string;
   description: string;
   rooms: Room[];
+  reserved?: boolean;
 }
 export interface CityRecord extends CityPlace {
   floors: Floor[];
+  stage: ConstructionStage;
 }
 export interface ScenePath {
   building: PlaceId;

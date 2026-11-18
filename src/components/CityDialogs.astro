@@ -14,6 +14,7 @@ const { records: places } = readCity();
     <button type="button" id="motion-toggle"><span>Ambient motion</span><strong id="motion-label">ON</strong><Icon name="settings" size={14} /></button>
     {studio && <button type="button" id="open-font-design"><span>Design fonts</span><strong>LIVE PREVIEW</strong><Icon name="arrow" size={14} /></button>}
     {studio && <a href="/studio/"><span>Photo studio</span><Icon name="arrow" size={14} /></a>}
+    {studio && <a href="/studio/layout/"><span>Building layout</span><Icon name="arrow" size={14} /></a>}
   </div>
   <p class="eyebrow pause-section-label">CITY DIRECTORY</p>
   <nav class="record-index" aria-label="City buildings">
@@ -24,6 +25,17 @@ const { records: places } = readCity();
 {studio && <dialog id="font-design" class="font-design" aria-labelledby="font-design-title">
   <div class="font-design-heading"><div><p class="eyebrow">DESIGN PREVIEW</p><h2 id="font-design-title">Typography</h2></div><button type="button" class="icon-button" id="close-font-design" aria-label="Close typography preview"><Icon name="close" size={17} /></button></div>
   <dl class="font-fixed"><div><dt>Headings</dt><dd>Cinzel</dd></div></dl>
+  <label for="building-sign-font">Building names</label>
+  <select id="building-sign-font">
+    <option value="geist">Geist</option>
+    <option value="barlow">Barlow</option>
+    <option value="archivo-narrow">Archivo Narrow</option>
+    <option value="barlow-condensed">Barlow Condensed</option>
+    <option value="cinzel">Cinzel</option>
+    <option value="dm-serif-text">DM Serif Text</option>
+    <option value="fahkwang">Fahkwang</option>
+    <option value="ibm-plex-mono">IBM Plex Mono</option>
+  </select>
   <label for="interface-body-font">Interface text</label>
   <select id="interface-body-font">
     <option value="geist">Geist</option>

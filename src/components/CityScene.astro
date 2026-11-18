@@ -1,9 +1,9 @@
 ---
-import type { CityPlace } from '../data/world';
+import { constructionLabels, type CityRecord } from '../data/interiors';
 import { BLOCK_ROWS, CITY_HEIGHT, CITY_WIDTH, seamAt, sites } from '../lib/city-layout';
 import { buildingArtwork, cityDefs, skyArtwork } from '../lib/night-city-art';
 import CityCat from './CityCat.astro';
-interface Props { places: CityPlace[]; }
+interface Props { places: CityRecord[]; }
 const { places } = Astro.props;
 ---
 <svg id="city-scene" class="city-scene" viewBox={`0 0 ${CITY_WIDTH} ${CITY_HEIGHT}`} preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="group" aria-labelledby="city-map-title city-map-description" tabindex="-1">
@@ -31,10 +31,10 @@ const { places } = Astro.props;
           <a id={place.id} href={'/reading/#' + place.id}
             class:list={['city-building', { 'is-selected': place.id === 'about' }]}
             data-building={place.id} data-visit={place.id} data-name={place.name} data-number={place.number}
-            data-summary={place.summary} data-district={place.district}
+            data-summary={place.summary} data-district={place.district} data-stage={place.stage}
             aria-label={'Visit ' + place.name + ', ' + place.category}
             aria-current={place.id === 'about' ? 'location' : undefined} tabindex="0">
-            <title>{place.category}</title>
+            <title>{place.category} · {constructionLabels[place.stage]}</title>
             <defs><g id={'facade-' + place.id} set:html={buildingArtwork(site, place)} /></defs>
             <use href={'#facade-' + place.id} />
             <use href={'#facade-' + place.id} class="lit-facade" mask="url(#spotlight-reflection)" pointer-events="none" />

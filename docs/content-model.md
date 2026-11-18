@@ -4,7 +4,7 @@
 
 | 数据表 | 场景中的对应元素 | 维护内容 |
 | --- | --- | --- |
-| `buildings` | 地图上的楼栋和进入后的大厅 | 楼栋 ID、科研或个人分类、名称、说明、档案、顺序 |
+| `buildings` | 地图上的地块或楼栋和地下剖面 | 楼栋 ID、科研或个人分类、名称、说明、档案、顺序、施工状态和显示层数 |
 | `floors` | 楼内的楼层选择 | 所属楼栋、层数、名称、说明 |
 | `rooms` | 楼层中的门和房间 | 所在楼层、顺序、名称、展示类型 |
 | `timeline_entries` | 照片墙上的时间轴条目 | 所属房间、日期、标题和正文 |
@@ -12,11 +12,13 @@
 
 ## 第一个示例
 
-个人见闻采用现有楼栋 The Cabinet。Places 层有 City walks 和 Further afield 两个房间，Discoveries 层有 Small things 和 Exhibitions，Milestones 层有 Firsts。各房间都有自己独立的照片墙。其余楼栋已接入同一模型，先用 Records 层及 Archive 房间承载既有内容。
+个人见闻在 Cabinet。B01 Places 有 City walks 和 Further afield，B02 Discoveries 有 Small things 和 Exhibitions，B03 Milestones 有 Firsts。各房间都有自己独立的照片墙。其余楼栋已接入同一模型，先用 Records 层及 Archive 房间承载既有内容。
 
-场景内地址由稳定的标识组成。例如 `/#interests/places/city-walks` 可直达 The Cabinet、Places 层和 City walks 房间。更改显示名称不会影响路径。楼栋数据库 ID 同时与 `src/lib/city-layout.ts` 中的街道、门口坐标配对；移动楼栋时在地图配置里调整它的坐标。
+场景内地址由稳定的标识组成。例如 `/#interests/places/city-walks` 可直达 Cabinet 的 B01 Places 层和 City walks 房间。更改显示名称不会影响路径。楼栋数据库 ID 同时与 `src/lib/city-layout.ts` 中的街道、门口坐标配对；移动楼栋时在地图配置里调整它的坐标。
 
-The Studio 还包含 Skills 层与 Skills Workshop 房间。城市库只记录它的位置和展示方式。Skill 文件仍由 Codex 的本机目录提供，活动与归档索引保存在独立的 `skills.sqlite`。参见 [Skills Workshop 数据与用法](skills-workshop.md)。
+Studio 的 B02 Skills 有 Skills Workshop。城市库只记录它的位置和展示方式。Skill 文件仍由 Codex 的本机目录提供，活动与归档索引保存在独立的 `skills.sqlite`。参见 [Skills Workshop 数据与用法](skills-workshop.md)。
+
+本地 `/studio/layout/` 可调整施工状态和显示层数。层数至少覆盖数据库已有的楼层。额外楼层显示预留的房间入口，可减少这些额外层而不动原有内容。
 
 ## 本地维护和发布
 

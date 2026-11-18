@@ -1,4 +1,4 @@
-import type { CityPlace } from '../data/world';
+import type { CityRecord } from '../data/interiors';
 import { BLOCK_ROWS, CITY_HEIGHT, CITY_WIDTH, DOOR_STEP, SPOTLIGHT_Y, STREET_LINKS, beamLeftAt, seamAt, type BuildingSite } from './city-layout';
 
 const xml = (text: string) => text.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]!);
@@ -20,6 +20,9 @@ export const cityDefs = `
 <linearGradient id="city-dark-face" x2="0%" y2="100%"><stop stop-color="#22313f"/><stop offset="1" stop-color="#101922"/></linearGradient>
 <radialGradient id="sky-haze"><stop class="horizon-colour" stop-color="#587b89" stop-opacity=".26"/><stop offset="1" stop-color="#4a597a" stop-opacity="0"/></radialGradient>
 <radialGradient id="stage-pool"><stop stop-color="#fff1d3" stop-opacity=".51"/><stop offset="1" stop-color="#fdf8e6" stop-opacity="0"/></radialGradient>
+<pattern id="workzone-stripes" width="14" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-27)">
+  <rect width="14" height="8" fill="#deddd0"/><rect width="7" height="8" fill="#a7645c"/>
+</pattern>
 <linearGradient id="door-glow" x2="0%" y2="100%"><stop stop-color="#bbaa86" stop-opacity=".43"/><stop offset="1" stop-color="#bbaa86" stop-opacity="0"/></linearGradient>`;
 
 const stars = Array.from({ length: 132 }, (_, index) => {
@@ -75,12 +78,63 @@ function roofMark(site: BuildingSite, roof: number) {
   }
 }
 
-export function buildingArtwork(site: BuildingSite, place: CityPlace) {
+function nameplate(width: number, y: number, name: string) {
+  const nameLength = Math.max(1, Array.from(name).length);
+  const signWidth = Math.min(148, Math.max(width - 8, Math.ceil(nameLength * 8.6 + 16)));
+  const signFontSize = Math.min(14, (signWidth - 14) / (nameLength * .64));
+  return `<g class="building-nameplate" style="--nameplate-type:${signFontSize.toFixed(2)}px">
+    <rect x="${(width - signWidth) / 2}" y="${y}" width="${signWidth}" height="21" rx="1"/>
+    <text x="${width / 2}" y="${y + 11}" dominant-baseline="central">${xml(name)}</text>
+  </g>`;
+}
+
+function plotArt(site: BuildingSite, place: CityRecord) {
+  const { x, width, height, base } = site;
+  const marker = base - 73 - Math.floor((height - 102) * .15);
+  const middle = width / 2;
+  return `<g transform="translate(${x} 0)">
+    <path class="plot-ground" d="M-9 ${base + 4}l12-26h${width - 6}l12 26Z"/>
+    <path class="plot-marking" d="M-8 ${base + 5}l12-27h${width - 8}l12 27ZM8 ${base - 4}h${width - 16}M16 ${base - 12}h${width - 32}"/>
+    <path class="plot-survey" d="M5 ${base - 5}v-25m-4 6h8m${width - 18} 19v-25m-4 6h8M${middle} ${base - 5}V${marker + 15}"/>
+    <path class="plot-entry" d="M${middle - 9} ${base + 1}l4-10h10l4 10"/>
+    ${nameplate(width, marker, place.name)}
+    <text class="plot-status" x="${middle}" y="${marker + 33}">PLOT ${xml(place.number)}</text>
+  </g>`;
+}
+
+function worksiteArt(site: BuildingSite, place: CityRecord) {
+  const { x, width, height, base } = site;
+  const top = base - height + 9;
+  const middle = width / 2;
+  const left = 4, right = width - 4;
+  const floorGap = (base - top - 12) / 3;
+  const bracing = Array.from({ length: 3 }, (_, level) => {
+    const y = top + level * floorGap;
+    return `M${left} ${y}H${right}M${left} ${y}l${right - left} ${floorGap}m0 -${floorGap}l-${right - left} ${floorGap}`;
+  }).join(' ');
+  const barrier = (from: number) => `<path d="M${from + 3} ${base + 4}v-15m24 15v-15" class="barrier-post"/>
+    <rect x="${from}" y="${base - 13}" width="30" height="8" class="barrier-board"/>`;
+  return `<g transform="translate(${x} 0)">
+    <path class="worksite-slab" d="M-6 ${base + 4}l11-13h${width - 9}l10 13Z"/>
+    <path class="worksite-shell" d="M0 ${base}v-${height * .72}h${width * .57}v${height * .19}h${width * .33}V${base}Z"/>
+    <path class="worksite-rails" d="M${left} ${base}V${top - 17}M${right} ${base}V${top - 14}M${middle} ${base}V${top - 6}M${left - 7} ${top + 5}h${width + 6}"/>
+    <path class="worksite-braces" d="${bracing}"/>
+    <circle class="worksite-beacon" cx="${right}" cy="${top - 15}" r="3"/>
+    <path class="door-frame" d="M${middle - 10} ${base}v-24h20v24"/>
+    <rect class="door-light" x="${middle - 6}" y="${base - 19}" width="12" height="19"/>
+    ${nameplate(width, top + 8, place.name)}
+    <g transform="translate(${right + 3} ${base - 36})" class="worksite-warning">
+      <path d="M0 -11 11 8H-11Z"/><path d="M0 -4V1m0 3v.4"/>
+    </g>
+    ${barrier(-7)}${barrier(width - 23)}
+  </g>`;
+}
+
+export function buildingArtwork(site: BuildingSite, place: CityRecord) {
+  if (place.stage === 'planned') return plotArt(site, place);
+  if (place.stage === 'construction') return worksiteArt(site, place);
   const { width: w, height: h, base } = site;
   const roof = base - h;
-  const nameLength = Math.max(1, Array.from(place.name).length);
-  const signWidth = Math.min(148, Math.max(w - 8, Math.ceil(nameLength * 8.6 + 16)));
-  const signFontSize = Math.min(14, (signWidth - 14) / (nameLength * .64));
   const columns = site.style === 'library' ? 5 : site.style === 'studio' ? 3 : 4;
   const rows = Math.floor((h - 63) / 29);
   const windows = Array.from({ length: rows }, (_, row) => Array.from({ length: columns }, (_, col) => {
@@ -97,10 +151,7 @@ export function buildingArtwork(site: BuildingSite, place: CityPlace) {
     <path d="M0 ${roof}l17-10h${w}l-17 10Z" class="building-top"/>
     <g class="architect-line building-ribs"><path d="M8 ${roof + 12}v${h - 12}m${w - 16} 0V${roof + 12}M0 ${base - 11}h${w}"/>${pillars}</g>
     ${roofMark(site, roof)}
-    <g class="building-nameplate" style="--nameplate-type:${signFontSize.toFixed(2)}px">
-      <rect x="${(w - signWidth) / 2}" y="${roof + 5}" width="${signWidth}" height="21" rx="1"/>
-      <text x="${w / 2}" y="${roof + 16}" dominant-baseline="central">${xml(place.name)}</text>
-    </g>
+    ${nameplate(w, roof + 5, place.name)}
     <g>${windows}</g>
     <path d="M${w / 2 - 13} ${base}v-33h26v33" class="door-frame"/>
     <rect x="${w / 2 - 9}" y="${base - 28}" width="18" height="28" class="door-light"/>

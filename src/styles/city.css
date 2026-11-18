@@ -28,7 +28,8 @@
 .city-lettering-small { font: 14px/1 var(--mono); letter-spacing: .46em; }
 .city-console { position: absolute; inset: auto 9.5% 54px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24%; align-items: end; pointer-events: none; }
 .city-readout { border-left: 1px solid #72858d; padding-left: 15px; color: var(--ink); display: flex; justify-content: space-between; align-items: end; gap: 12px; }
-.city-readout .eyebrow { color: #a4b6bd; display: flex; gap: 15px; font-size: 8px; letter-spacing: .11em; }
+.city-readout .eyebrow { color: #a4b6bd; display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 8px; letter-spacing: .11em; }
+#selected-stage { color: #deca92; text-transform: uppercase; }
 .city-readout h2 { font: 400 31px/1.02 var(--display); margin-top: 5px; }
 #selected-summary { font-size: 11px; line-height: 1.5; color: #a4b6bd; margin-top: 4px; }
 .city-readout .visit-button { pointer-events: auto; color: #b9c8cb; font-size: 9px; white-space: nowrap; }
@@ -77,8 +78,24 @@
 .building-plaque > path { fill: var(--side); stroke: var(--edge); stroke-width: .6; }
 .building-plaque > text { fill: var(--building-label); text-anchor: middle; font: 8px/1 var(--mono); }
 .building-nameplate > rect { fill: var(--nameplate-surface); stroke: var(--edge); stroke-width: .7; }
-.building-nameplate > text { fill: var(--nameplate-text); text-anchor: middle; font: 600 var(--nameplate-type)/1 var(--sans); }
+.building-nameplate > text { fill: var(--nameplate-text); text-anchor: middle; font: var(--sign-weight) var(--nameplate-type)/1 var(--sign); }
 .city-building:is(:hover, :focus-visible, .is-selected) .building-nameplate > rect { stroke: var(--edge-active); }
+.plot-ground { fill: var(--side); opacity: .5; }
+.plot-marking { fill: none; stroke: var(--edge); stroke-width: 1; stroke-dasharray: 4 4; opacity: .72; }
+.plot-survey, .plot-entry { fill: none; stroke: var(--edge); stroke-width: 1; }
+.plot-status { fill: var(--building-label); text-anchor: middle; font: 8px/1 var(--mono); letter-spacing: .13em; }
+.city-building:is(:hover, :focus-visible, .is-destination) :is(.plot-marking, .plot-entry) { stroke: var(--edge-active); opacity: 1; }
+.worksite-slab { fill: var(--side); stroke: var(--edge); stroke-width: .7; }
+.worksite-shell { fill: var(--facade); stroke: var(--edge); stroke-width: .8; }
+.worksite-rails, .worksite-braces { fill: none; stroke: var(--edge-active); stroke-width: 1; }
+.worksite-braces { stroke: var(--edge); opacity: .85; }
+.worksite-warning path:first-child { fill: #e8be62; stroke: #302b20; stroke-width: 1; }
+.worksite-warning path:last-child { fill: none; stroke: #2a281f; stroke-width: 1.7; stroke-linecap: round; }
+.worksite-beacon { fill: #ffcf6c; opacity: .72; animation: worksite-glow 4.8s ease-in-out infinite; }
+[data-building='creations'] .worksite-beacon { animation-delay: -2s; }
+.barrier-post { stroke: var(--edge-active); stroke-width: 1.2; }
+.barrier-board { fill: url(#workzone-stripes); stroke: #8b8073; stroke-width: .75; }
+@keyframes worksite-glow { 0%, 100% { opacity: .5; } 45% { opacity: 1; } }
 .city-building:is(:hover, :focus-visible, .is-selected) .building-face { stroke: var(--edge-active); fill: var(--face-active); }
 .city-building:focus-visible .building-plaque > path { stroke: var(--edge-active); }
 .city-building:is(.is-destination, .is-entered) :is(.door-light, .door-spill) { opacity: .9; }
