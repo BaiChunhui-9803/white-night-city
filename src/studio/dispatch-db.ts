@@ -55,6 +55,20 @@ export function dispatchDatabase() {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS training_dates ON training_items(day);
     `);
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== 1) {
+      db.exec('BEGIN IMMEDIATE');
+      const version = db.prepare('PRAGMA user_version').get()?.user_version;
+      if (version === 0) {
+        db.exec(`
+          ALTER TABLE training_items ADD COLUMN started_ms INTEGER;
+          ALTER TABLE training_items ADD COLUMN ended_ms INTEGER;
+          PRAGMA user_version = 1;
+        `);
+      } else if (version !== 1) {
+        throw new Error('Unsupported Dispatch database schema version.');
+      }
+      db.exec('COMMIT');
+    }
     return db;
   } catch (error) {
     db.close();
@@ -184,29 +198,41 @@ export function cacheTraining(day: string, items: TrainingItem[], now = Date.now
     db.exec('BEGIN IMMEDIATE');
     db.prepare('INSERT INTO training_days VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET synced_ms = excluded.synced_ms').run(day, now);
     db.prepare('DELETE FROM training_items WHERE day = ?').run(day);
-    const insert = db.prepare('INSERT INTO training_items VALUES (?, ?, ?, ?, ?, ?, ?)');
-    for (const item of items) insert.run(item.id, day, item.title, item.kind, item.seconds, item.distance, item.distanceUnit);
+    const insert = db.prepare(`
+      INSERT INTO training_items (id, day, title, kind, seconds, distance, distance_unit, started_ms, ended_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const item of items) {
+      insert.run(item.id, day, item.title, item.kind, item.seconds, item.distance, item.distanceUnit, item.startedAt, item.endedAt);
+    }
     db.exec('COMMIT');
   } finally { db.close(); }
 }
 
+function readTrainingDays(db: DatabaseSync, dates: Dates) {
+  return new Map(db.prepare('SELECT day, synced_ms FROM training_days WHERE day BETWEEN ? AND ? ORDER BY day')
+    .all(dates.from, dates.to).map((row) => [String(row.day), Number(row.synced_ms)]));
+}
+
 export function lastTrainingDays(dates: Dates) {
   const db = dispatchDatabase();
-  try {
-    return new Map(db.prepare('SELECT day, synced_ms FROM training_days WHERE day BETWEEN ? AND ?')
-      .all(dates.from, dates.to).map((row) => [String(row.day), Number(row.synced_ms)]));
-  } finally { db.close(); }
+  try { return readTrainingDays(db, dates); }
+  finally { db.close(); }
 }
 
 export function trainingStats(dates: Dates, configured: boolean) {
   const db = dispatchDatabase();
   try {
-    const summary = db.prepare('SELECT MAX(synced_ms) AS last, COUNT(*) AS days FROM training_days WHERE day BETWEEN ? AND ?').get(dates.from, dates.to);
+    db.exec('BEGIN');
+    const checks = readTrainingDays(db, dates);
+    const last = Math.max(0, ...checks.values());
     const rows = db.prepare(`
-      SELECT id, day, title, kind, seconds, distance, distance_unit AS distanceUnit FROM training_items
-      WHERE day BETWEEN ? AND ? ORDER BY day DESC, title
+      SELECT id, day, title, kind, seconds, distance, distance_unit AS distanceUnit,
+        started_ms AS startedAt, ended_ms AS endedAt FROM training_items
+      WHERE day BETWEEN ? AND ? ORDER BY day DESC, started_ms DESC, title
     `).all(dates.from, dates.to) as unknown as TrainingItem[];
-    return { configured, items: rows, syncedAt: summary?.last ? new Date(Number(summary.last)).toISOString() : null, checkedDays: Number(summary?.days ?? 0) };
+    db.exec('COMMIT');
+    return { configured, items: rows, syncedAt: last ? new Date(last).toISOString() : null, checkedDays: checks.size, checkedDates: [...checks.keys()] };
   } finally { db.close(); }
 }
 

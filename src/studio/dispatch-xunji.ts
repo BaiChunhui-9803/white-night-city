@@ -41,6 +41,19 @@ function seconds(value: unknown) {
   return null;
 }
 
+function workoutTimestamp(value: unknown) {
+  const number = numeric(value);
+  if (number !== null && number > 0) {
+    const ms = Math.round(number >= 1e12 ? number : number * 1000);
+    return ms <= 8_640_000_000_000_000 ? ms : null;
+  }
+  if (typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) {
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
 function distance(data: Obj): { distance: number | null; distanceUnit: string | null } {
   if (numeric(data.distance_m) !== null) return { distance: numeric(data.distance_m), distanceUnit: 'm' };
   if (numeric(data.distance_km) !== null) return { distance: numeric(data.distance_km), distanceUnit: 'km' };
@@ -63,14 +76,15 @@ export function parseTraining(day: string, payload: unknown): TrainingItem[] {
       || /力量|健身|strength|gym/i.test(label) ? 'gym' : 'other';
     const metricGroups = movements.flatMap((item) => [item.metrics, ...collect(item.sets).map((set) => set.metrics)])
       .filter((item): item is Obj => !!item && typeof item === 'object');
-    const start = numeric(record.start), end = numeric(record.end);
-    const clock = start !== null && end !== null && end > start ? (end - start) / (end >= 1e12 ? 1000 : 1) : null;
+    const startedAt = workoutTimestamp(record.start), candidateEnd = workoutTimestamp(record.end);
+    const endedAt = startedAt !== null && candidateEnd !== null && candidateEnd < startedAt ? null : candidateEnd;
+    const clock = startedAt !== null && endedAt !== null ? (endedAt - startedAt) / 1000 : null;
     const recorded = seconds(record.duration_s) ?? metricGroups.map((item) => seconds(item.duration_s) ?? seconds(item.workoutTime)).find((value) => value !== null) ?? null;
     const length = metricGroups.map(distance).find((item) => item.distance !== null) ?? { distance: null, distanceUnit: null };
-    const identity = String(record.localid ?? [title, start, end, index].join('/'));
+    const identity = String(record.localid ?? [title, record.start, record.end, index].join('/'));
     return {
       id: createHash('sha256').update(day + '\0' + identity).digest('hex').slice(0, 32), day, title, kind,
-      seconds: clock ?? recorded, ...length,
+      startedAt, endedAt, seconds: clock ?? recorded, ...length,
     };
   });
 }

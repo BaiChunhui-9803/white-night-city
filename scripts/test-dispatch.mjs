@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempDisposableSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
-import { midnight, twoCalendarWeeks } from '../src/data/dispatch.ts';
+import { midnight, recentTrainingDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
 import { agendaItems, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingStats } from '../src/studio/dispatch-db.ts';
 import { rolloutParser, taskMetadata } from '../src/studio/dispatch-codex.ts';
 import { parseTraining } from '../src/studio/dispatch-xunji.ts';
@@ -10,8 +11,27 @@ const work = resolve('work');
 mkdirSync(work, { recursive: true });
 using space = mkdtempDisposableSync(join(work, 'test-dispatch-'));
 process.env.WNC_CONTENT_DIR = space.path;
+const legacyDb = new DatabaseSync(join(space.path, 'dispatch.sqlite'));
+legacyDb.exec(`
+  CREATE TABLE training_days (day TEXT PRIMARY KEY, synced_ms INTEGER NOT NULL) STRICT;
+  CREATE TABLE training_items (
+    id TEXT PRIMARY KEY, day TEXT NOT NULL REFERENCES training_days(day), title TEXT NOT NULL, kind TEXT NOT NULL,
+    seconds REAL, distance REAL, distance_unit TEXT
+  ) STRICT;
+  INSERT INTO training_days VALUES ('2026-11-17', 1);
+  INSERT INTO training_items VALUES ('legacy', '2026-11-17', 'Legacy session', 'gym', 600, NULL, NULL);
+`);
+legacyDb.close();
+const legacyDates = { from: '2026-11-17', to: '2026-11-17' };
+const { items: [legacy], checkedDates } = trainingStats(legacyDates, true);
+assert.deepEqual(checkedDates, ['2026-11-17']);
+assert.equal(legacy.seconds, 600);
+assert.equal(legacy.startedAt, null);
+assert.equal(legacy.endedAt, null);
+assert.equal(trainingTimeWindow(legacy), '—');
 assert.deepEqual(twoCalendarWeeks('2026-11-18'), { from: '2026-11-09', to: '2026-11-22' });
 assert.deepEqual(twoCalendarWeeks('2027-01-01'), { from: '2026-12-21', to: '2027-01-03' });
+assert.deepEqual(recentTrainingDates('2026-11-18'), { from: '2026-10-19', to: '2026-11-18' });
 const id = '01a1eb6e-4e8f-7d02-a459-636f8ddcd015';
 const turnId = '01a1eb6e-0001-7d02-a459-636f8ddcd015';
 const dates = { from: '2026-11-18', to: '2026-11-18' };
@@ -56,6 +76,14 @@ assert.equal(swimming[0].distanceUnit, 'm');
 assert.equal(swimming[0].kind, 'swimming');
 cacheTraining(dates.from, swimming);
 cacheTraining(dates.from, swimming);
-assert.equal(trainingStats(dates, true).items.length, 1);
+assert.deepEqual(trainingStats(dates, true).items.map((row) => ({ ...row })), swimming);
+const crossMidnight = parseTraining(dates.from, { res: { trains: [{
+  start: String((midnight(dates.from) + 23 * 3_600_000 + 30 * 60_000) / 1000), end: '2026-11-19T00:10:00+08:00',
+}] } })[0];
+assert.equal(crossMidnight.seconds, 2400);
+assert.equal(trainingTimeWindow(crossMidnight), '23:30:00 – 2026-11-19 00:10:00');
+const missingTime = parseTraining(dates.from, { res: { trains: [{ start: 'unknown', duration_s: 90 }] } })[0];
+assert.equal(missingTime.seconds, 90);
+assert.equal(missingTime.startedAt, null);
 assert.throws(() => parseTraining(dates.from, { error: 'invalid' }), /did not return records/);
 console.log('Dispatch tests passed: calendar weeks, deduplicated tokens, time-window clipping, task groups, shared agenda, and Xunji caching.');

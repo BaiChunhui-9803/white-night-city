@@ -1,8 +1,9 @@
 import '../styles/dispatch.css';
-import { addCalendarDays, categories, dateCount, portalDay, twoCalendarWeeks, type AgendaItem, type DispatchState, type TaskCategory } from '../data/dispatch';
+import { categories, dateCount, portalDay, recentTrainingDates, twoCalendarWeeks, type AgendaItem, type DispatchState, type TaskCategory } from '../data/dispatch';
 import { element } from '../scripts/render-record';
 import { showAgenda, type AgendaView } from './dispatch-agenda-ui';
 import { metricAmount, renderSunbursts } from './dispatch-sunburst';
+import { showTraining } from './dispatch-training-ui';
 
 const endpoint = '/studio/dispatch.json';
 type Panel = 'codex' | 'agenda' | 'training';
@@ -27,7 +28,7 @@ export function mountDispatch(board: HTMLElement) {
         <label>From <input name="from" type="date" required /></label>
         <label>To <input name="to" type="date" required /></label>
         <button type="submit" class="dispatch-button">Apply dates</button>
-        <button type="button" data-week class="dispatch-button">Two calendar weeks</button>
+        <button type="button" data-range-preset class="dispatch-button"></button>
       </form>
       <div class="dispatch-actions"></div>
     </div>
@@ -41,10 +42,12 @@ export function mountDispatch(board: HTMLElement) {
   const status = frame.querySelector<HTMLElement>('.dispatch-status')!;
   const fromInput = datesForm.elements.namedItem('from') as HTMLInputElement;
   const toInput = datesForm.elements.namedItem('to') as HTMLInputElement;
+  const preset = frame.querySelector<HTMLButtonElement>('[data-range-preset]')!;
   const lifetime = new AbortController();
-  let range = twoCalendarWeeks();
-  let month = portalDay().slice(0, 7);
-  let panel: Panel = 'codex';
+  const now = portalDay();
+  const ranges = { codex: twoCalendarWeeks(now), training: recentTrainingDates(now) };
+  let month = now.slice(0, 7);
+  let panel: Panel = new URLSearchParams(location.search).get('view') === 'training' ? 'training' : 'codex';
   let agendaMode: AgendaView = 'calendar';
   let editing: Partial<AgendaItem> | null = null;
   let state: DispatchState | null = null;
@@ -52,8 +55,14 @@ export function mountDispatch(board: HTMLElement) {
   let polling: ReturnType<typeof setInterval> | undefined;
   let automatic = false;
   try { automatic = localStorage.getItem('wnc-xunji-auto') === 'true'; } catch {}
-  fromInput.value = range.from;
-  toInput.value = range.to;
+
+  const rangeKey = () => panel === 'training' ? 'training' : 'codex';
+  function updateDateInputs() {
+    const range = ranges[rangeKey()];
+    fromInput.value = range.from;
+    toInput.value = range.to;
+    preset.textContent = panel === 'training' ? 'Last 31 days' : 'Two calendar weeks';
+  }
 
   function say(message: string, error = false) {
     if (lifetime.signal.aborted) return;
@@ -73,11 +82,12 @@ export function mountDispatch(board: HTMLElement) {
 
   async function load() {
     const ticket = ++sequence;
-    const query = new URLSearchParams({ ...range, month });
+    const query = new URLSearchParams({ ...ranges[rangeKey()], month });
     const current = await request<DispatchState>('?' + query.toString());
-    if (lifetime.signal.aborted || ticket !== sequence) return;
+    if (lifetime.signal.aborted || ticket !== sequence) return false;
     state = current;
     render();
+    return true;
   }
 
   async function act<T>(body: Record<string, unknown>, waiting: string, done: (result: T) => string, after?: () => void) {
@@ -87,8 +97,7 @@ export function mountDispatch(board: HTMLElement) {
     try {
       const result = await request<T>('', body);
       after?.();
-      await load();
-      say(done(result));
+      if (await load()) say(done(result));
     } catch (error) {
       say(error instanceof Error ? error.message : 'The local request failed.', true);
     } finally { pending = false; }
@@ -96,18 +105,18 @@ export function mountDispatch(board: HTMLElement) {
 
   function refresh(message: string) {
     say(message);
-    void load().then(() => say('Local data ready.')).catch((error: unknown) =>
+    void load().then((loaded) => { if (loaded) say('Date range uses Asia/Shanghai.'); }).catch((error: unknown) =>
       say(error instanceof Error ? error.message : 'Dispatch could not be loaded.', true));
   }
 
   function syncCodex() {
-    void act<{ files: number; turns: number; partial: boolean }>({ action: 'sync-codex', ...range },
+    void act<{ files: number; turns: number; partial: boolean }>({ action: 'sync-codex', ...ranges.codex },
       'Reading saved Codex sessions…',
       (result) => result.turns + ' turns read across ' + result.files + ' files' + (result.partial ? ' · Partial scan' : ''));
   }
 
   function syncTraining(today = false) {
-    void act<{ fetched: number; cached: number; failed: number; activityRecorded?: boolean | null }>({ action: 'sync-training', ...range, today },
+    void act<{ fetched: number; cached: number; failed: number; activityRecorded?: boolean | null }>({ action: 'sync-training', ...ranges.training, today },
       'Reading Xunji training dates…',
       (result) => result.fetched + ' days read · ' + result.cached + ' cached'
         + (result.failed ? ' · ' + result.failed + ' unavailable. Previous results kept.' : '')
@@ -182,60 +191,6 @@ export function mountDispatch(board: HTMLElement) {
     });
   }
 
-  function trainingPanel(data: DispatchState) {
-    const training = data.training;
-    const items = training.items;
-    const summary = element('div', 'dispatch-training-summary');
-    for (const [kind, name] of [['gym', 'Fitness'], ['swimming', 'Swimming']] as const) {
-      const group = items.filter((item) => item.kind === kind);
-      const seconds = group.reduce((sum, item) => sum + (item.seconds ?? 0), 0);
-      const card = element('div', 'dispatch-training-card');
-      card.dataset.kind = kind;
-      card.append(element('h4', '', name), element('strong', '', String(group.length)),
-        element('span', '', 'sessions' + (seconds ? ' · ' + metricAmount('milliseconds', seconds * 1000) : '')));
-      summary.append(card);
-    }
-    content.append(summary);
-    const trend = element('div', 'dispatch-training-trend');
-    const days = Array.from({ length: dateCount(data.dates) }, (_, i) => {
-      const day = addCalendarDays(data.dates.from, i);
-      const matching = items.filter((row) => row.day === day);
-      return { day, gym: matching.filter((item) => item.kind === 'gym').length, swimming: matching.filter((item) => item.kind === 'swimming').length };
-    });
-    const max = Math.max(1, ...days.map((item) => item.gym + item.swimming));
-    for (const day of days) {
-      const column = element('div', 'dispatch-training-day');
-      column.title = day.day + ' · ' + day.gym + ' fitness · ' + day.swimming + ' swimming';
-      column.setAttribute('aria-label', column.title);
-      for (const kind of ['gym', 'swimming'] as const) {
-        const bar = element('i', '');
-        bar.dataset.kind = kind;
-        bar.style.height = (day[kind] / max * 100) + '%';
-        column.append(bar);
-      }
-      if (days.length <= 16 || day.day === data.dates.from || day.day === data.dates.to) column.append(element('small', '', day.day.slice(5)));
-      trend.append(column);
-    }
-    content.append(trend);
-    const info = element('p', 'dispatch-muted', !training.configured ? 'Configure a Xunji training credential on this computer.'
-      : training.checkedDays ? training.checkedDays + ' days checked' + (!items.length ? ' · No training records returned.' : '') : 'Sync training to read your Xunji records.');
-    const skill = element('a', 'text-link', 'Open Xunji skill ↗');
-    skill.href = '/?skill=xunji-all-skills#creations/skills/codex';
-    info.append(' ', skill);
-    content.append(info);
-    if (items.length) {
-      const records = element('div', 'dispatch-training-list');
-      for (const item of items) {
-        const row = element('div', '');
-        const distance = item.distance === null ? '' : String(item.distance) + ' ' + (item.distanceUnit ?? '(source units)');
-        row.append(element('time', '', item.day), element('strong', '', item.title), element('small', '',
-          [item.kind === 'gym' ? 'Fitness' : item.kind === 'swimming' ? 'Swimming' : 'Other', item.seconds !== null && metricAmount('milliseconds', item.seconds * 1000), distance].filter(Boolean).join(' · ')));
-        records.append(row);
-      }
-      content.append(records);
-    }
-  }
-
   function render() {
     if (lifetime.signal.aborted) return;
     toolbar.hidden = panel === 'agenda';
@@ -263,12 +218,17 @@ export function mountDispatch(board: HTMLElement) {
     if (!state) return;
     if (panel === 'codex') codexPanel(state);
     else if (panel === 'agenda') agendaPanel(state);
-    else trainingPanel(state);
+    else showTraining(content, state);
   }
 
   frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]').forEach((button) => button.addEventListener('click', () => {
-    panel = button.dataset.panel as Panel;
+    const selected = button.dataset.panel as Panel;
+    if (selected === panel) return;
+    panel = selected;
+    state = null;
+    updateDateInputs();
     render();
+    refresh('Loading ' + button.textContent?.toLowerCase() + '…');
   }));
   datesForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -276,17 +236,17 @@ export function mountDispatch(board: HTMLElement) {
       say('Choose a date range of up to 366 days.', true);
       return;
     }
-    range = { from: fromInput.value, to: toInput.value };
+    ranges[rangeKey()] = { from: fromInput.value, to: toInput.value };
     refresh('Loading date range…');
   });
-  frame.querySelector('[data-week]')?.addEventListener('click', () => {
-    range = twoCalendarWeeks();
-    fromInput.value = range.from;
-    toInput.value = range.to;
-    refresh('Loading the previous and current calendar weeks…');
+  preset.addEventListener('click', () => {
+    ranges[rangeKey()] = panel === 'training' ? recentTrainingDates() : twoCalendarWeeks();
+    updateDateInputs();
+    refresh('Loading date range…');
   });
+  updateDateInputs();
   render();
-  void load().then(() => { say('Date range uses Asia/Shanghai.'); scheduleTraining(); })
+  void load().then((loaded) => { if (loaded) { say('Date range uses Asia/Shanghai.'); scheduleTraining(); } })
     .catch((error: unknown) => say(error instanceof Error ? error.message : 'Dispatch could not be loaded.', true));
   return () => { lifetime.abort(); clearInterval(polling); };
 }
