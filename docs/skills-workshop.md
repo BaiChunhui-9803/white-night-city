@@ -12,7 +12,7 @@
 | --- | --- |
 | Skill file read | 成功的结构化读取，或可从完成命令和实际输出互相印证的 PowerShell 字面路径读取 |
 | Attached skill | 会话中已保存的结构化 Skill 附件。文本里提到名字不会计数 |
-| Verified execution | 受控工作流的实际执行回执。目前接在训记训练读取上，含成功、部分成功或失败 |
+| Verified execution | 受控工作流的实际执行回执。训记记录读取结果，自发自收邮件记录客户端确认的发送成功 |
 
 同一个 Skill 在同一回合可以有多条证据。矩形树图在当前来源和日期范围内按 Skill 与回合合并。没有会话回合的受控执行各计一次。用 Evidence 切到 Verified executions 可单独查看真实执行回执。
 
@@ -29,3 +29,7 @@
 ## 训记验证
 
 Dispatch 的 Xunji 同步在发出实际训练读取请求后写回执，命中缓存而没有请求时跳过执行计数。在本地项目内运行 `npm run skills:check-xunji` 可验证当天的只读接口。脚本使用现有本地训练凭据，并在能读到当前 Codex 回合时关联会话和回合。Activity 可验证接口回执和 Codex 读取证据是否归为同一次。
+
+## 邮件回执
+
+用户级 `email-to-self` 由 Library 自动发现。邮件客户端确认发送后，Skill 在项目目录运行 `node scripts/record-email-to-self.mjs --sent`。回执保存记录时间、成功结果和可关联的 Codex 会话及回合。邮件地址、主题、正文和附件留在邮件客户端。

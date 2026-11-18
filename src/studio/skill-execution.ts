@@ -4,8 +4,8 @@ import { installedSkills } from './codex-skills.ts';
 import { activityDay, recordSkillExecution } from './skills-db.ts';
 import type { SkillOutcome } from './skill-types.ts';
 
-export function saveXunjiExecution(outcome: SkillOutcome, context?: SkillInvocationContext, now = new Date()) {
-  const skill = installedSkills().find(({ summary }) => summary.name === 'xunji-all-skills')?.summary;
+function saveExecution(name: string, method: string, outcome: SkillOutcome, context: SkillInvocationContext | undefined, now: Date) {
+  const skill = installedSkills().find(({ summary }) => summary.name === name)?.summary;
   if (!skill) return false;
   const id = createHash('sha256').update(randomUUID()).digest('hex');
   const thread = context?.threadId ?? null;
@@ -14,7 +14,15 @@ export function saveXunjiExecution(outcome: SkillOutcome, context?: SkillInvocat
     id, skillId: skill.id, skillName: skill.name, date: activityDay(now), at: now.getTime(),
     threadId: thread, turnId: turn, signal: 'skill-executed', outcome,
     group: thread && turn ? skillTurnGroup(turn, skill.id) : id,
-    method: thread ? 'xunji-codex-read' : 'xunji-dispatch-read',
+    method,
   });
   return true;
+}
+
+export function saveXunjiExecution(outcome: SkillOutcome, context?: SkillInvocationContext, now = new Date()) {
+  return saveExecution('xunji-all-skills', context?.threadId ? 'xunji-codex-read' : 'xunji-dispatch-read', outcome, context, now);
+}
+
+export function saveEmailToSelfExecution(context: SkillInvocationContext, now = new Date()) {
+  return saveExecution('email-to-self', 'mailmaster-self-send', 'success', context, now);
 }

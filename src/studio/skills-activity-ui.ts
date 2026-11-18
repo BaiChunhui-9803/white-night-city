@@ -11,6 +11,7 @@ const methodLabels: Record<string, string> = {
   'legacy-read': 'Earlier local scan',
   'xunji-codex-read': 'Xunji read-only check in Codex',
   'xunji-dispatch-read': 'Dispatch Xunji read',
+  'mailmaster-self-send': 'MailMaster self-delivery',
 };
 type Group = ActivityReport['ranking'][number];
 type Cell = { skill: Group; x: number; y: number; width: number; height: number };
@@ -148,7 +149,9 @@ function showLogs(report: ActivityReport, ui: ActivityControls) {
       thread.title = event.threadId;
       conversation.append(thread);
     } else {
-      conversation.append(element('span', '', event.signal === 'skill-executed' ? 'Dispatch dashboard' : 'Unavailable'));
+      const origin = event.method === 'xunji-dispatch-read' ? 'Dispatch dashboard'
+        : event.method === 'mailmaster-self-send' ? 'MailMaster' : 'Unavailable';
+      conversation.append(element('span', '', origin));
     }
     if (event.turnId) {
       const turn = element('small', '', 'Turn ' + event.turnId.slice(-8));

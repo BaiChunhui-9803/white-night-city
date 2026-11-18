@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { archiveSkill, catalogue, createSkill, readSkill, restoreSkill, saveSkill } from '../src/studio/codex-skills.ts';
 import { skillTurnGroup, syncActivity } from '../src/studio/codex-activity.ts';
 import { activityDay, activityReport, skillsDatabase } from '../src/studio/skills-db.ts';
-import { saveXunjiExecution } from '../src/studio/skill-execution.ts';
+import { saveEmailToSelfExecution, saveXunjiExecution } from '../src/studio/skill-execution.ts';
 
 const work = resolve('work');
 mkdirSync(work, { recursive: true });
@@ -114,4 +114,19 @@ const allXunji = activityReport(7, now, 'all', xunjiId);
 assert.equal(allXunji.ranking.find((item) => item.id === xunjiId).count, 1, 'Two evidence sources do not duplicate a linked turn.');
 assert.equal(allXunji.log.total, 2);
 assert.ok(allXunji.log.rows.every((row) => row.threadId === threadId && row.turnId === 'xunji-check'));
+
+const emailId = createSkill(markdown.replace('fixture-reading', 'email-to-self'));
+const emailFile = join(userRoot, 'email-to-self', 'SKILL.md');
+appendFileSync(log, turn('mail-check') + read(emailFile));
+assert.equal((await syncActivity(now)).added, 1);
+assert.equal(saveEmailToSelfExecution({ threadId, turnId: 'mail-check' }, now), true);
+const email = activityReport(7, now, 'all', emailId);
+assert.equal(email.ranking.find((item) => item.id === emailId).count, 1);
+assert.equal(email.log.total, 2);
+const receipt = email.log.rows.find((row) => row.signal === 'skill-executed');
+assert.equal(receipt.method, 'mailmaster-self-send');
+assert.equal(receipt.outcome, 'success');
+assert.equal(receipt.at, now.getTime());
+assert.equal(receipt.threadId, threadId);
+assert.equal(receipt.turnId, 'mail-check');
 console.log('Skills tests passed: CRUD, archive, restart-safe capture, historical enrichment, PowerShell corroboration, and linked execution receipts.');
