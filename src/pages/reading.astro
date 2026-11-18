@@ -2,10 +2,11 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
 import SectionContent from '../components/SectionContent.astro';
-import { places } from '../data/world';
+import { readCity } from '../db/content';
+const { records: places } = readCity();
 const districts = [
-  { id: 'research', title: 'RESEARCH / NORTH BANK', description: 'Questions, evidence, experiments, and the written record.' },
-  { id: 'personal', title: 'AFTER HOURS / SOUTH BANK', description: 'Ordinary days, reading, interests, and things made for their own sake.' },
+  { id: 'research', title: 'RESEARCH', description: 'Questions, evidence, experiments, and the written record.' },
+  { id: 'personal', title: 'AFTER HOURS', description: 'Ordinary days, reading, interests, and things made for their own sake.' },
 ] as const;
 ---
 <BaseLayout title="The Index — White Night City" page="reading">

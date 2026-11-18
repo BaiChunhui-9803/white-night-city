@@ -1,0 +1,47 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { readCity } from '../db/content';
+const { records } = readCity();
+const walls = records.flatMap((building) => building.floors.flatMap((floor) => floor.rooms
+  .filter((room) => room.kind === 'timeline')
+  .map((room) => ({ path: [building.id, floor.slug, room.slug].join('/'), label: [building.category, floor.title, room.title].join(' / '), count: room.entries.length }))));
+const saved = walls.find((wall) => wall.path === Astro.url.searchParams.get('saved'));
+const error = Astro.url.searchParams.get('error');
+---
+<BaseLayout title="Photo studio · White Night City" page="article">
+  <section class="photo-studio page-width">
+    <header>
+      <p class="eyebrow">LOCAL CONTENT</p>
+      <h1>Photo studio</h1>
+      <p>Add a dated entry to a room’s photo wall.</p>
+    </header>
+    {saved && <p role="status" class="studio-status">Entry saved. <a href={'/#' + saved.path}>Open {saved.label}</a></p>}
+    {error && <p role="alert" class="studio-status">{error === 'size' ? 'Choose up to three photos of 8 MB each.' : error === 'invalid' ? 'Check the wall, date, title, and photo format (JPEG, PNG, or WebP).' : 'The entry could not be saved. Try again.'}</p>}
+    <form action="/studio/photos" method="post" enctype="multipart/form-data">
+      <div class="studio-row">
+        <label>Photo wall<select name="room" required>{walls.map((wall) => <option value={wall.path} selected={saved?.path === wall.path}>{wall.label} ({wall.count})</option>)}</select></label>
+        <label>Date<input name="date" type="date" required /></label>
+      </div>
+      <label>Title<input name="title" required maxlength="100" /></label>
+      <label>Story<textarea name="text" rows="4" maxlength="2000"></textarea></label>
+      <label>Photos<input name="photos" type="file" accept="image/jpeg,image/png,image/webp" required multiple /><small>Up to 3 photos, 8 MB each. JPEG, PNG, or WebP.</small></label>
+      <label>Photo description<input name="alt" maxlength="180" /></label>
+      <button class="bracket-button" type="submit">Save to photo wall</button>
+    </form>
+  </section>
+</BaseLayout>
+<style>
+  .photo-studio { max-width: 790px; padding-top: 52px; }
+  .photo-studio h1 { font: 400 65px/1.11 var(--display); margin: 12px 0; }
+  .photo-studio header p:last-child { color: var(--muted); }
+  .studio-status { padding: 12px 16px; margin-top: 20px; border-left: 2px solid var(--accent); background: var(--surface); }
+  .studio-status a { text-decoration: underline; text-underline-offset: 3px; }
+  form { display: grid; gap: 18px; margin-top: 29px; padding: 24px; background: var(--surface); border: 1px solid var(--line); }
+  .studio-row { display: flex; flex-wrap: wrap; gap: 18px; }
+  .studio-row > label:first-child { flex: 1 1 270px; }
+  label { display: grid; gap: 7px; font-size: 12px; color: var(--muted); }
+  select, input, textarea { width: 100%; padding: 10px; color: var(--ink); background: var(--page); border: 1px solid var(--line); font: 13px/1.5 var(--sans); }
+  textarea { resize: vertical; }
+  small { font-size: 11px; }
+  button { justify-self: start; }
+</style>

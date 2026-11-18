@@ -1,20 +1,25 @@
 import assert from 'node:assert/strict';
 import { places } from '../src/data/world.ts';
-import { sites, doorAt, CAT_START, routeToDoor, routeLength, pointOnRoute } from '../src/lib/city-layout.ts';
+import { sites, doorAt, CAT_START, DOOR_STEP, STREET_LINKS, seamAt, routeToDoor, routeLength, pointOnRoute } from '../src/lib/city-layout.ts';
 import { RecordStore } from '../src/scripts/record-store.ts';
 
 assert.equal(places.length, 12);
 assert.equal(new Set(sites.map((site) => site.id)).size, 12);
 assert.deepEqual(new Set(sites.map((site) => site.id)), new Set(places.map((place) => place.id)));
+for (const site of sites) {
+  const place = places.find((item) => item.id === site.id);
+  assert.equal(site.x > seamAt(site.base - site.height - 75), place.district === 'personal');
+  if (place.district === 'research') assert.ok(site.x + site.width + 17 < seamAt(site.base));
+}
 for (const origin of [CAT_START, ...sites.map(doorAt)]) {
   for (const site of sites) {
     const door = doorAt(site), route = routeToDoor(origin, door);
     assert.deepEqual(route[0], origin);
-    assert.deepEqual(route.at(-1), { x: door.x, y: door.y + 30 });
+    assert.deepEqual(route.at(-1), { x: door.x, y: door.y + DOOR_STEP });
     for (let i = 1; i < route.length; i++) {
       const a = route[i - 1], b = route[i];
       assert.ok(a.x === b.x || a.y === b.y, 'The cat follows the streets, never a diagonal through a building.');
-      if (Math.abs(a.y - b.y) > 30) assert.ok([310, 1470].includes(a.x), 'Only end passages connect the two streets.');
+      if (Math.abs(a.y - b.y) > DOOR_STEP) assert.ok(STREET_LINKS.includes(a.x), 'Only mapped passages connect the two streets.');
     }
     const length = routeLength(route);
     assert.deepEqual(pointOnRoute(route, length + 1), route.at(-1));

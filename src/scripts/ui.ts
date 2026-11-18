@@ -1,17 +1,19 @@
 import { CatController } from './cat-controller';
-import { RecordStore, type RecordResult } from './record-store';
-import { renderRecord } from './render-record';
+import { Interior } from './interior';
+import { RecordStore } from './record-store';
+import { sceneHash, type CityRecord, type ScenePath } from '../data/interiors';
 import { sites } from '../lib/city-layout';
 
 const root = document.documentElement;
 const body = document.body;
 const city = document.querySelector<HTMLElement>('#night-city');
+const exterior = document.querySelector<HTMLElement>('#city-exterior');
+const stage = document.querySelector<HTMLElement>('#city-interior');
 const scene = document.querySelector<SVGSVGElement>('#city-scene');
 const events = new AbortController();
 const options = { signal: events.signal };
 const menu = document.querySelector<HTMLDialogElement>('#directory-dialog');
-const record = document.querySelector<HTMLDialogElement>('#place-dialog');
-const content = document.querySelector<HTMLElement>('#record-content');
+const fontPanel = document.querySelector<HTMLDialogElement>('#font-design');
 const sidebar = document.querySelector<HTMLElement>('#module-sidebar');
 const sidebarToggle = document.querySelector<HTMLButtonElement>('#module-toggle');
 const scrim = document.querySelector<HTMLButtonElement>('#sidebar-scrim');
@@ -20,20 +22,24 @@ const fallback = document.querySelector<HTMLAnchorElement>('#journey-fallback');
 const buildings = [...document.querySelectorAll<SVGAElement>('[data-building]')];
 const reducePreference = matchMedia('(prefers-reduced-motion: reduce)');
 const reduced = () => root.dataset.motion === 'reduced' || reducePreference.matches;
-let storage: Storage | null = null;
-try { storage = sessionStorage; } catch {}
-const store = new RecordStore(city?.dataset.recordVersion ?? '', { storage });
+
 const catElement = document.querySelector<SVGGElement>('#city-cat');
 const cat = catElement ? new CatController(catElement, reduced) : null;
+const interior = stage ? new Interior(stage, reduced) : null;
+let storage: Storage | null = null;
+try { storage = sessionStorage; } catch {}
+const store = new RecordStore(city?.dataset.recordVersion ?? '', { storage, live: import.meta.env.DEV });
 let selectedId = 'about';
-let openedId = '';
 let serial = 0;
 let journey: AbortController | null = null;
-let lastTrigger: HTMLElement | SVGAElement | null = null;
+let lastTrigger: Element | null = null;
 let menuTrigger: HTMLElement | null = null;
 let toastTimer: ReturnType<typeof setTimeout>;
-root.dataset.theme = 'night';
 
+function setText(id: string, value: string) {
+  const element = document.getElementById(id);
+  if (element) element.textContent = value;
+}
 function notify(message: string) {
   const toast = document.querySelector<HTMLElement>('#toast');
   if (!toast) return;
@@ -42,21 +48,23 @@ function notify(message: string) {
   toast.classList.add('visible');
   toastTimer = setTimeout(() => toast.classList.remove('visible'), 2400);
 }
-function setText(id: string, value: string) { const element = document.getElementById(id); if (element) element.textContent = value; }
 function status(state: string, message: string, detail: string) {
   if (!city) return;
   city.dataset.journey = state;
   setText('journey-status', message);
   setText('journey-detail', detail);
   if (retry) retry.hidden = state !== 'error';
-  if (fallback) { fallback.hidden = state !== 'error'; fallback.href = `/reading/#${selectedId}`; }
+  if (fallback) {
+    fallback.hidden = state !== 'error';
+    fallback.href = '/reading/#' + selectedId;
+  }
 }
 function selectBuilding(id: string) {
   const building = buildings.find((item) => item.dataset.building === id);
   if (!building) return;
   selectedId = id;
   setText('selected-name', building.dataset.name ?? '');
-  setText('selected-number', `${building.dataset.number} / 12`);
+  setText('selected-number', building.dataset.number + ' / ' + buildings.length);
   setText('selected-summary', building.dataset.summary ?? '');
   setText('selected-district', building.dataset.district === 'research' ? 'RESEARCH' : 'AFTER HOURS');
   document.querySelectorAll<HTMLElement | SVGAElement>('[data-visit]').forEach((element) => {
@@ -67,17 +75,19 @@ function selectBuilding(id: string) {
   });
   document.querySelectorAll<HTMLElement>('[data-compass]').forEach((element) => element.classList.toggle('is-selected', element.dataset.compass === id));
 }
-function clearDoors() { buildings.forEach((building) => building.classList.remove('is-destination', 'is-entered')); }
+function clearDoors() {
+  buildings.forEach((building) => building.classList.remove('is-destination', 'is-entered'));
+}
 function cancelJourney(message = 'Back on the street.') {
   serial++;
   journey?.abort();
   journey = null;
+  if (!interior?.path && parsePath()) resetAddress();
   cat?.cancel();
   clearDoors();
-  content?.setAttribute('aria-busy', 'false');
-  status('idle', message, 'Choose another window.');
+  status('idle', message, 'Choose another building.');
 }
-function setSidebar(open: boolean, focusMap = false) {
+function setSidebar(open: boolean) {
   if (!sidebar) return;
   body.dataset.sidebar = open ? 'open' : 'closed';
   sidebar.inert = !open;
@@ -89,75 +99,110 @@ function setSidebar(open: boolean, focusMap = false) {
     const active = sidebar.querySelector<HTMLElement>('[aria-current]') ?? sidebar.querySelector<HTMLElement>('button');
     active?.focus({ preventScroll: true });
     active?.scrollIntoView({ block: 'nearest' });
-  } else if (focusMap) scene?.focus({ preventScroll: true });
+  }
+}
+function setView(view: 'city' | 'interior') {
+  if (!city || !exterior || !stage) return;
+  city.dataset.view = view;
+  const inside = view === 'interior';
+  exterior.inert = inside;
+  stage.inert = !inside;
+  stage.setAttribute('aria-hidden', String(!inside));
+}
+function returnToCity(focus = true) {
+  if (!interior?.building) return;
+  interior.clear();
+  setView('city');
+  status('idle', 'Back on the street.', 'Choose another building.');
+  clearDoors();
+  void cat?.leave();
+  if (focus) {
+    const trigger = lastTrigger;
+    if ((trigger instanceof HTMLElement || trigger instanceof SVGElement) && trigger.isConnected && !trigger.closest('[inert], dialog')) {
+      trigger.focus({ preventScroll: true });
+    } else {
+      scene?.focus({ preventScroll: true });
+    }
+  }
+}
+function resetAddress() {
+  history.replaceState(null, '', location.pathname + location.search);
+}
+function parsePath(): ScenePath | null {
+  const [id, floor, room, extra] = location.hash.slice(1).split('/');
+  const building = sites.find((item) => item.id === (id === 'updates' ? 'journal' : id));
+  if (!building || extra !== undefined) return null;
+  return { building: building.id, floor, room };
+}
+function renderInside(building: CityRecord, path: ScenePath, focus = true) {
+  setView('interior');
+  const page = interior?.show(building, path, focus);
+  if (page && sceneHash(page) !== location.hash) history.replaceState(null, '', sceneHash(page));
+}
+function visitBuilding(id: string, refresh = false) {
+  const site = sites.find((item) => item.id === id);
+  if (site) void visit({ building: site.id }, refresh);
 }
 
-async function visit(id: string, refresh = false) {
-  const site = sites.find((item) => item.id === id);
-  if (!city || !site || !cat || !record || !content) return;
+async function visit(path: ScenePath, refresh = false, fromAddress = false) {
+  const site = sites.find((item) => item.id === path.building);
+  const building = buildings.find((item) => item.dataset.building === path.building);
+  if (!city || !site || !building || !cat || !interior) return;
+  if (interior.building?.id === path.building && !refresh) {
+    menu?.close();
+    setSidebar(false);
+    if (!fromAddress && location.hash !== sceneHash(path)) history.pushState(null, '', sceneHash(path));
+    renderInside(interior.building, path);
+    return;
+  }
+  if (interior.building) returnToCity(false);
   const ticket = ++serial;
   journey?.abort();
   cat.cancel();
   journey = new AbortController();
   const signal = journey.signal;
   const current = () => ticket === serial && !signal.aborted && !events.signal.aborted;
-  lastTrigger = document.activeElement as HTMLElement | SVGAElement | null;
-  selectBuilding(id);
+  lastTrigger = document.activeElement;
+  selectBuilding(path.building);
   clearDoors();
-  const building = buildings.find((item) => item.dataset.building === id)!;
   building.classList.add('is-destination');
-  status('travelling', 'On my way.', `${building.dataset.name} is waiting.`);
-  if (record.open) record.close();
+  status('travelling', 'On my way.', building.dataset.name + ' is up ahead.');
   menu?.close();
   setSidebar(false);
-  content.setAttribute('aria-busy', 'true');
-  let loaded = false;
-  // The real content request and the street journey start together. Only this ticket can open a room.
-  const load = store.load(id, refresh).then((value) => { loaded = true; return { ok: true as const, value }; }, (error: unknown) => {
-    if (import.meta.env.DEV) console.warn('Room request failed.', error);
-    return { ok: false as const };
-  });
+  let settled = false;
+  const load = store.load(path.building, refresh)
+    .then((result) => { settled = true; return result; })
+    .catch((error: unknown) => {
+      settled = true;
+      if (import.meta.env.DEV) console.warn('Building request failed.', error);
+      return null;
+    });
   const walk = cat.travelTo(site, signal).then((arrived) => {
-    if (arrived && current() && !loaded) status('waiting', 'Waiting at the door.', 'The room will open when it is ready.');
+    if (arrived && current() && !settled) status('waiting', 'Waiting at the door.', 'The building will open when its contents are ready.');
     return arrived;
   });
   const [arrived, result] = await Promise.all([walk, load]);
   if (!current() || !arrived) return;
-  if (!result.ok) {
-    content.setAttribute('aria-busy', 'false');
-    status('error', 'This room is unavailable.', 'Try again, or use the text index.');
+  if (!result?.record.floors?.length) {
+    status('error', 'This building is unavailable.', 'Try again, or use the text index.');
     return;
   }
   status('entering', 'Come in.', 'The light is on.');
   const entered = await cat.enter(site, signal);
   if (!current() || !entered) return;
-  showRecord(result.value);
-}
-function showRecord(result: RecordResult) {
-  if (!record || !content || !city) return;
-  const data = result.record;
-  renderRecord(data, content);
-  content.scrollTop = 0;
-  content.setAttribute('aria-busy', 'false');
-  setText('active-place-name', data.name);
-  setText('active-place-number', data.number);
-  setText('active-place-summary', data.summary);
-  setText('dialog-emblem', data.number);
-  setText('record-realm', data.district === 'research' ? 'RESEARCH QUARTER' : 'AFTER HOURS');
-  record.style.setProperty('--place-accent', data.accent);
+  journey = null;
+  building.classList.add('is-entered');
   city.dataset.loadSource = result.source;
-  buildings.find((item) => item.dataset.building === data.id)?.classList.add('is-entered');
-  openedId = data.id;
-  status('inside', `Inside ${data.name}.`, 'A room of your own.');
-  history.replaceState(null, '', `#${data.id}`);
-  record.showModal();
+  status('inside', 'Inside ' + result.record.name + '.', '');
+  if (!fromAddress) history.pushState(null, '', sceneHash(path));
+  renderInside(result.record as CityRecord, path);
 }
 
 for (const link of document.querySelectorAll<HTMLElement | SVGAElement>('[data-visit]')) {
   link.addEventListener('click', (event) => {
     if (event instanceof MouseEvent && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0)) return;
     event.preventDefault();
-    void visit(link.dataset.visit ?? 'about');
+    visitBuilding(link.dataset.visit ?? 'about');
   }, options);
   const prefetch = () => {
     if (!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) store.prefetch(link.dataset.visit ?? 'about');
@@ -166,38 +211,66 @@ for (const link of document.querySelectorAll<HTMLElement | SVGAElement>('[data-v
   link.addEventListener('focus', prefetch, options);
 }
 sidebarToggle?.addEventListener('click', () => setSidebar(body.dataset.sidebar !== 'open'), options);
-document.querySelector('#close-module-sidebar')?.addEventListener('click', () => { setSidebar(false); sidebarToggle?.focus(); }, options);
-scrim?.addEventListener('click', () => { setSidebar(false); sidebarToggle?.focus(); }, options);
-document.querySelector('#inspect-location')?.addEventListener('click', () => { void visit(selectedId); }, options);
-retry?.addEventListener('click', () => { void visit(selectedId, true); }, options);
-document.querySelector('#refresh-record')?.addEventListener('click', () => { void visit(openedId, true); }, options);
-document.querySelectorAll('[data-close-place]').forEach((button) => button.addEventListener('click', () => record?.close(), options));
-record?.addEventListener('close', () => {
-  if (buildings.some((item) => `#${item.dataset.building}` === location.hash)) history.replaceState(null, '', location.pathname + location.search);
-  if (city?.dataset.journey !== 'inside') return;
-  status('idle', 'Back on the street.', 'Another door, another thought.');
-  clearDoors();
-  void cat?.leave();
-  if (lastTrigger?.isConnected && !lastTrigger.closest('[inert]') && !lastTrigger.closest('dialog')) lastTrigger.focus({ preventScroll: true });
-  else scene?.focus({ preventScroll: true });
+for (const selector of ['#close-module-sidebar', '#sidebar-scrim']) {
+  document.querySelector(selector)?.addEventListener('click', () => { setSidebar(false); sidebarToggle?.focus(); }, options);
+}
+document.querySelector('#inspect-location')?.addEventListener('click', () => visitBuilding(selectedId), options);
+retry?.addEventListener('click', () => {
+  const path = parsePath();
+  if (path && path.building === selectedId) void visit(path, true, true);
+  else visitBuilding(selectedId, true);
+}, options);
+document.querySelector('#city-exit')?.addEventListener('click', (event) => {
+  if (event instanceof MouseEvent && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0)) return;
+  event.preventDefault();
+  resetAddress();
+  returnToCity();
+}, options);
+document.querySelector('#copy-place-link')?.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(location.href); notify('Location link copied.'); }
+  catch { notify('Copy the link from your browser address bar.'); }
+}, options);
+const refreshButton = document.querySelector<HTMLButtonElement>('#refresh-building');
+refreshButton?.addEventListener('click', async () => {
+  if (!interior?.path) return;
+  const id = interior.path.building;
+  refreshButton.disabled = true;
+  setText('interior-status', 'Refreshing building contents.');
+  try {
+    const { record } = await store.load(id, true);
+    if (interior.path?.building !== id) return;
+    if (!record.floors?.length) throw new Error('Missing floors.');
+    renderInside(record as CityRecord, interior.path, false);
+    notify('Building contents refreshed.');
+    setText('interior-status', 'Building contents refreshed.');
+  } catch {
+    if (interior.path?.building === id) notify('Refresh was unavailable. Try again or reload the page.');
+    setText('interior-status', 'Refresh was unavailable.');
+  } finally {
+    refreshButton.disabled = false;
+  }
 }, options);
 
 function openMenu(trigger?: HTMLElement) {
-  if (!menu) return;
+  if (!menu || menu.open) return;
+  if (fontPanel?.open) fontPanel.close();
   if (city && ['travelling', 'waiting', 'entering', 'error'].includes(city.dataset.journey ?? '')) cancelJourney('The walk can wait.');
   setSidebar(false);
   menuTrigger = trigger ?? document.activeElement as HTMLElement | null;
-  setText('directory-title', city ? 'Paused' : 'Options');
   body.dataset.paused = 'true';
   menu.showModal();
 }
 document.querySelectorAll<HTMLElement>('[data-open-directory]').forEach((button) => button.addEventListener('click', () => openMenu(button), options));
-document.querySelector('#close-directory')?.addEventListener('click', () => menu?.close(), options);
-document.querySelector('#resume-world')?.addEventListener('click', () => menu?.close(), options);
-menu?.addEventListener('close', () => { body.dataset.paused = 'false'; if (city?.dataset.journey === 'idle') menuTrigger?.focus({ preventScroll: true }); }, options);
-for (const dialog of [menu, record]) dialog?.addEventListener('click', (event) => {
-  const box = dialog.getBoundingClientRect();
-  if (event.target === dialog && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom)) dialog.close();
+for (const selector of ['#close-directory', '#resume-world']) {
+  document.querySelector(selector)?.addEventListener('click', () => menu?.close(), options);
+}
+menu?.addEventListener('close', () => {
+  body.dataset.paused = 'false';
+  if (!fontPanel?.open && !journey) menuTrigger?.focus({ preventScroll: true });
+}, options);
+menu?.addEventListener('click', (event) => {
+  const box = menu.getBoundingClientRect();
+  if (event.target === menu && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom)) menu.close();
 }, options);
 
 const motionButton = document.querySelector<HTMLButtonElement>('#motion-toggle');
@@ -212,45 +285,72 @@ motionButton?.addEventListener('click', () => {
 }, options);
 reducePreference.addEventListener('change', syncMotion, options);
 syncMotion();
+if (import.meta.env.DEV && menu && fontPanel) {
+  void import('./font-design').then(({ setupFontDesign }) => {
+    if (!events.signal.aborted) setupFontDesign(menu, fontPanel, events.signal);
+  });
+}
 
 if (city) {
-  setSidebar(false);
+  const syncHash = () => {
+    const path = parsePath();
+    if (path) void visit(path, false, true);
+    else if (interior?.building) returnToCity();
+    else if (journey) cancelJourney();
+  };
+  window.addEventListener('hashchange', syncHash, options);
+  syncHash();
   document.addEventListener('keydown', (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey || record?.open || menu?.open || (event.target as Element).closest('input,textarea,[contenteditable="true"]')) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || menu?.open || (event.target as Element).closest('input,textarea,select,[contenteditable="true"]')) return;
     const key = event.key.toLowerCase();
+    if (interior?.path) {
+      if (key !== 'escape') return;
+      event.preventDefault();
+      const { building, floor, room } = interior.path;
+      if (room || floor) location.hash = sceneHash({ building, floor: room ? floor : undefined });
+      else { resetAddress(); returnToCity(); }
+      return;
+    }
     if (body.dataset.sidebar === 'open') {
-      if (key === 'escape' || key === 'm') { event.preventDefault(); setSidebar(false); sidebarToggle?.focus(); }
-      else if (key === 'tab' && sidebar) {
-        const focusable = [...sidebar.querySelectorAll<HTMLElement>('button,a')];
-        if (event.shiftKey && document.activeElement === focusable[0]) { event.preventDefault(); focusable.at(-1)?.focus(); }
-        else if (!event.shiftKey && document.activeElement === focusable.at(-1)) { event.preventDefault(); focusable[0]?.focus(); }
+      if (key === 'escape' || key === 'm') {
+        event.preventDefault();
+        setSidebar(false);
+        sidebarToggle?.focus();
+      } else if (key === 'tab' && sidebar) {
+        const items = [...sidebar.querySelectorAll<HTMLElement>('button,a')];
+        if (event.shiftKey && document.activeElement === items[0]) { event.preventDefault(); items.at(-1)?.focus(); }
+        else if (!event.shiftKey && document.activeElement === items.at(-1)) { event.preventDefault(); items[0]?.focus(); }
       }
       return;
     }
     if (key === 'escape') {
       event.preventDefault();
-      if (['travelling', 'waiting', 'entering', 'error'].includes(city.dataset.journey ?? '')) cancelJourney('Route cancelled.');
-      else openMenu();
-    } else if (key === 'm') { event.preventDefault(); setSidebar(true); }
-    else if (['arrowright', 'arrowleft', 'd', 'a'].includes(key)) {
+      if (['travelling', 'waiting', 'entering', 'error'].includes(city.dataset.journey ?? '')) {
+        cancelJourney('Route cancelled.');
+      } else {
+        openMenu();
+      }
+    } else if (key === 'm') {
       event.preventDefault();
-      if (['travelling', 'waiting', 'entering', 'error'].includes(city.dataset.journey ?? '')) cancelJourney();
+      setSidebar(true);
+    } else if (['arrowright', 'arrowleft', 'd', 'a'].includes(key)) {
+      event.preventDefault();
+      if (journey) cancelJourney();
       const index = sites.findIndex((item) => item.id === selectedId);
       const next = sites[(index + (key === 'arrowright' || key === 'd' ? 1 : -1) + sites.length) % sites.length];
       selectBuilding(next.id);
       store.prefetch(next.id);
-    } else if (key === 'e' || key === 'enter' && event.target === scene) { event.preventDefault(); void visit(selectedId); }
+    } else if (key === 'e' || key === 'enter' && event.target === scene) {
+      event.preventDefault();
+      visitBuilding(selectedId);
+    }
   }, options);
-  const syncHash = () => {
-    const id = location.hash.slice(1) === 'updates' ? 'journal' : location.hash.slice(1);
-    if (sites.some((item) => item.id === id)) { if (!record?.open || openedId !== id) void visit(id); }
-    else { if (record?.open) record.close(); else if (city.dataset.journey !== 'idle') cancelJourney(); }
-  };
-  syncHash();
-  window.addEventListener('hashchange', syncHash, options);
 }
-document.querySelector('#copy-place-link')?.addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(location.href); notify('Room link copied.'); }
-  catch { notify('Copy the link from your browser address bar.'); }
-}, options);
-if (import.meta.hot) import.meta.hot.dispose(() => { events.abort(); journey?.abort(); cat?.destroy(); clearTimeout(toastTimer); });
+
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  events.abort();
+  journey?.abort();
+  cat?.destroy();
+  interior?.clear();
+  clearTimeout(toastTimer);
+});

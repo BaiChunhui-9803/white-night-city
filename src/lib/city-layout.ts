@@ -6,30 +6,45 @@ export interface BuildingSite {
   style: 'house' | 'lantern' | 'library' | 'gallery' | 'studio' | 'station' | 'tower' | 'dome' | 'lab' | 'notebook' | 'relay';
 }
 
+export const CITY_WIDTH = 1600;
+export const CITY_HEIGHT = 900;
+const seamSlope = 1 / 3;
+export const seamAt = (y: number) => CITY_WIDTH / 2 + (CITY_HEIGHT / 2 - y) * seamSlope;
+export const SEAM_ANGLE = 90 + Math.atan(seamSlope) * 180 / Math.PI;
+
+export const BLOCK_ROWS = [533, 706] as const;
+export const DOOR_STEP = 25;
+export const STREET_LINKS = [102, 797, 1491] as const;
+export const streetForY = (y: number) => y < (BLOCK_ROWS[0] + BLOCK_ROWS[1]) / 2 + DOOR_STEP ? BLOCK_ROWS[0] : BLOCK_ROWS[1];
+
 export const sites: BuildingSite[] = [
-  { id: 'about', x: 350, base: 720, width: 102, height: 148, style: 'house' },
-  { id: 'journal', x: 520, base: 720, width: 114, height: 181, style: 'lantern' },
-  { id: 'books', x: 703, base: 720, width: 122, height: 144, style: 'library' },
-  { id: 'interests', x: 890, base: 720, width: 108, height: 203, style: 'gallery' },
-  { id: 'creations', x: 1080, base: 720, width: 121, height: 162, style: 'studio' },
-  { id: 'links', x: 1285, base: 720, width: 118, height: 130, style: 'station' },
-  { id: 'research', x: 454, base: 520, width: 108, height: 207, style: 'tower' },
-  { id: 'questions', x: 630, base: 520, width: 107, height: 251, style: 'dome' },
-  { id: 'publications', x: 807, base: 520, width: 125, height: 182, style: 'library' },
-  { id: 'projects', x: 996, base: 520, width: 118, height: 229, style: 'lab' },
-  { id: 'notes', x: 1178, base: 520, width: 88, height: 175, style: 'notebook' },
-  { id: 'academic', x: 1333, base: 520, width: 99, height: 220, style: 'relay' },
+  { id: 'about', x: 956, base: BLOCK_ROWS[0], width: 111, height: 132, style: 'house' },
+  { id: 'journal', x: 1134, base: BLOCK_ROWS[0], width: 108, height: 157, style: 'lantern' },
+  { id: 'books', x: 1319, base: BLOCK_ROWS[0], width: 116, height: 108, style: 'library' },
+  { id: 'interests', x: 912, base: BLOCK_ROWS[1], width: 116, height: 144, style: 'gallery' },
+  { id: 'creations', x: 1100, base: BLOCK_ROWS[1], width: 125, height: 111, style: 'studio' },
+  { id: 'links', x: 1298, base: BLOCK_ROWS[1], width: 122, height: 102, style: 'station' },
+  { id: 'research', x: 181, base: BLOCK_ROWS[0], width: 108, height: 153, style: 'tower' },
+  { id: 'questions', x: 354, base: BLOCK_ROWS[0], width: 105, height: 159, style: 'dome' },
+  { id: 'publications', x: 526, base: BLOCK_ROWS[0], width: 121, height: 129, style: 'library' },
+  { id: 'projects', x: 153, base: BLOCK_ROWS[1], width: 121, height: 118, style: 'lab' },
+  { id: 'notes', x: 325, base: BLOCK_ROWS[1], width: 101, height: 139, style: 'notebook' },
+  { id: 'academic', x: 494, base: BLOCK_ROWS[1], width: 106, height: 114, style: 'relay' },
 ];
 export const doorAt = (site: BuildingSite): Point => ({ x: site.x + site.width * .5, y: site.base });
-export const CAT_START: Point = { x: 480, y: 750 };
+export const CAT_START: Point = { x: 844, y: BLOCK_ROWS[1] + DOOR_STEP };
 
-// Both streets connect at their ends. Crossing between rows stays outside the buildings.
+// The avenues between blocks and at their ends are the only connections between streets.
 export function routeToDoor(start: Point, door: Point): Point[] {
-  const fromStreet = start.y < 650 ? 550 : 750;
-  const toStreet = door.y < 650 ? 550 : 750;
+  const fromStreet = streetForY(start.y) + DOOR_STEP;
+  const toStreet = streetForY(door.y) + DOOR_STEP;
+  if (start.y > BLOCK_ROWS[0] + DOOR_STEP && start.y < BLOCK_ROWS[1] + DOOR_STEP && STREET_LINKS.some((x) => x === start.x)) {
+    return [{ ...start }, { x: start.x, y: toStreet }, { x: door.x, y: toStreet }];
+  }
   const points = [{ ...start }, { x: start.x, y: fromStreet }];
   if (fromStreet !== toStreet) {
-    const crossing = [310, 1470].sort((a, b) => Math.abs(start.x - a) + Math.abs(door.x - a) - Math.abs(start.x - b) - Math.abs(door.x - b))[0];
+    const distanceVia = (x: number) => Math.abs(start.x - x) + Math.abs(door.x - x);
+    const crossing = STREET_LINKS.reduce((best, x) => distanceVia(x) < distanceVia(best) ? x : best);
     points.push({ x: crossing, y: fromStreet }, { x: crossing, y: toStreet });
   }
   points.push({ x: door.x, y: toStreet });

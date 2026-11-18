@@ -1,0 +1,26 @@
+.font-design {
+  position: fixed;
+  inset: 76px clamp(14px, 3.2vw, 52px) auto auto;
+  margin: 0;
+  z-index: 60;
+  width: min(272px, calc(100vw - 28px));
+  padding: 21px;
+  border-color: #49606a;
+  background: #111b23f5;
+  box-shadow: 0 15px 50px #03080d55;
+}
+.font-design-heading { display: flex; justify-content: space-between; align-items: start; }
+.font-design-heading .eyebrow { font-size: 9px; }
+.font-design h2 { font: 400 32px/1.2 var(--display); margin-bottom: 9px; }
+.font-design .icon-button { margin: -9px -9px 0 0; }
+.font-design label { display: block; margin: 13px 0 5px; font-size: 12px; color: var(--muted); }
+.font-design select {
+  width: 100%;
+  padding: 9px 7px;
+  background: var(--page);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font: 12px/1.4 var(--sans);
+}
+#reset-font-design { margin-top: 18px; font-size: 10px; }
+@media (max-width: 900px) { .font-design { inset: auto 14px 38px auto; } }

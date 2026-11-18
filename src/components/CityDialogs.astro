@@ -1,21 +1,43 @@
 ---
-import { places } from '../data/world';
+import { readCity } from '../db/content';
 import Icon from './Icon.astro';
-import WorldMark from './WorldMark.astro';
-interface Props { interactive?: boolean; }
-const { interactive = false } = Astro.props;
+interface Props { interactive?: boolean; studio?: boolean; }
+const { interactive = false, studio = import.meta.env.DEV } = Astro.props;
+const { records: places } = readCity();
 ---
-{interactive && <dialog id="place-dialog" class="record-dialog" aria-labelledby="active-place-name">
-  <div class="record-shell">
-    <aside class="record-aside"><a href="/" class="record-brand"><WorldMark size={29} /><span>WHITE NIGHT / CITY</span></a><p class="eyebrow">ROOM RECORD <span id="active-place-number">01</span></p><div class="record-symbol" id="dialog-emblem">01</div><h2 id="active-place-name">The Observer</h2><p id="active-place-summary">The person beyond the work.</p><div class="record-aside-foot"><span class="small-cross">+</span> <span id="record-realm">AFTER HOURS</span><br /><span>THE LIGHT IS ON.</span></div></aside>
-    <div class="record-main"><button class="icon-button record-close" type="button" data-close-place aria-label="Close record"><Icon name="close" /></button><div class="record-scroll" id="record-content" aria-busy="false"></div><div class="record-bottom"><button type="button" class="text-link" data-close-place><span class="keycap">ESC</span> Back to city</button><button type="button" class="text-link" id="refresh-record"><Icon name="reset" size={13} /> Refresh record</button><button type="button" class="text-link" id="copy-place-link"><Icon name="copy" size={13} /> Copy link</button></div></div>
-  </div>
-</dialog>}
 <dialog id="directory-dialog" class="pause-dialog" aria-labelledby="directory-title">
-  <div class="pause-heading"><div><p class="eyebrow">WHITE NIGHT / CITY</p><h2 id="directory-title">Paused</h2></div><button class="icon-button" type="button" id="close-directory" aria-label="Close menu"><Icon name="close" /></button></div>
-  <div class="pause-settings"><button type="button" id="motion-toggle"><span>Ambient motion</span><strong id="motion-label">ON</strong><Icon name="settings" size={14} /></button></div>
-  <p class="eyebrow pause-section-label">ROOM DIRECTORY</p>
-  <nav class="record-index" aria-label="World records">{places.map((place) => <a href={`/reading/#${place.id}`} data-visit={interactive ? place.id : undefined}><span>{place.number}</span><strong>{place.category}</strong><Icon name="arrow" size={14} /></a>)}</nav>
-  <div class="pause-bottom"><button type="button" id="resume-world" class="bracket-button"><span>Return</span><Icon name="play" size={13} /></button><a href="/reading/" class="text-link">Text index <Icon name="external" size={12} /></a></div>
+  <div class="pause-heading">
+    <div><p class="eyebrow">WHITE NIGHT CITY</p><h2 id="directory-title">Settings</h2></div>
+    <button class="icon-button" type="button" id="close-directory" aria-label="Close settings"><Icon name="close" /></button>
+  </div>
+  <div class="pause-settings">
+    <button type="button" id="motion-toggle"><span>Ambient motion</span><strong id="motion-label">ON</strong><Icon name="settings" size={14} /></button>
+    {studio && <button type="button" id="open-font-design"><span>Design fonts</span><strong>LIVE PREVIEW</strong><Icon name="arrow" size={14} /></button>}
+    {studio && <a href="/studio/"><span>Photo studio</span><Icon name="arrow" size={14} /></a>}
+  </div>
+  <p class="eyebrow pause-section-label">CITY DIRECTORY</p>
+  <nav class="record-index" aria-label="City buildings">
+    {places.map((place) => <a href={'/reading/#' + place.id} data-visit={interactive ? place.id : undefined}><span>{place.number}</span><strong>{place.category}</strong><Icon name="arrow" size={14} /></a>)}
+  </nav>
+  <div class="pause-bottom"><button type="button" id="resume-world" class="bracket-button">Return <Icon name="play" size={13} /></button><a href="/reading/" class="text-link">Text index <Icon name="external" size={12} /></a></div>
 </dialog>
+{studio && <dialog id="font-design" class="font-design" aria-labelledby="font-design-title">
+  <div class="font-design-heading"><div><p class="eyebrow">DESIGN PREVIEW</p><h2 id="font-design-title">Typography</h2></div><button type="button" class="icon-button" id="close-font-design" aria-label="Close typography preview"><Icon name="close" size={17} /></button></div>
+  <label for="heading-font">Headings</label>
+  <select id="heading-font">
+    <option value="instrument-serif">Instrument Serif</option>
+    <option value="cinzel">Cinzel</option>
+    <option value="barlow-condensed">Barlow Condensed</option>
+    <option value="fahkwang">Fahkwang</option>
+    <option value="archivo-black">Archivo Black</option>
+    <option value="geist">Geist</option>
+  </select>
+  <label for="interface-font">Interface</label>
+  <select id="interface-font">
+    <option value="geist">Geist / IBM Plex Mono</option>
+    <option value="barlow">Barlow / Space Mono</option>
+    <option value="plex">IBM Plex Mono</option>
+  </select>
+  <button type="button" class="text-link" id="reset-font-design"><Icon name="reset" size={13} /> Reset to project defaults</button>
+</dialog>}
 <div class="toast" role="status" aria-live="polite" id="toast"></div>

@@ -1,22 +1,44 @@
 ---
-import { places } from '../data/world';
-import { sites } from '../lib/city-layout';
+import type { CityPlace } from '../data/world';
+import { BLOCK_ROWS, CITY_HEIGHT, CITY_WIDTH, seamAt, sites } from '../lib/city-layout';
 import { buildingArtwork, cityDefs, skyArtwork } from '../lib/night-city-art';
 import CityCat from './CityCat.astro';
+interface Props { places: CityPlace[]; }
+const { places } = Astro.props;
 ---
-<svg id="city-scene" class="city-scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="group" aria-labelledby="city-map-title city-map-description" tabindex="-1">
+<svg id="city-scene" class="city-scene" viewBox={`0 0 ${CITY_WIDTH} ${CITY_HEIGHT}`} preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="group" aria-labelledby="city-map-title city-map-description" tabindex="-1">
   <title id="city-map-title">White Night City</title>
-  <desc id="city-map-description">Twelve buildings in one night city. Choose a building and follow the cat to its door.</desc>
+  <desc id="city-map-description">Research buildings are on the left and personal buildings are on the right. Choose a building and follow the cat to its door.</desc>
   <defs set:html={cityDefs} />
-  <g set:html={skyArtwork} />
-  {([520, 720]).map((base) => <>
-    <g class:list={['building-row', base === 520 ? 'research-row' : 'personal-row']}>
+  <defs>
+    <g id="city-lettering" class="city-lettering">
+      <text x={seamAt(141)} y="174">WHITE</text>
+      <text x={seamAt(258)} y="295">NIGHT</text>
+      <text x={seamAt(329)} y="332" class="city-lettering-small">CITY</text>
+    </g>
+  </defs>
+  <g set:html={skyArtwork} aria-hidden="true" pointer-events="none" />
+  <g aria-hidden="true" pointer-events="none">
+    <use href="#city-lettering" fill="#111920" clip-path="url(#city-light)" />
+    <use href="#city-lettering" fill="#f0eee5" clip-path="url(#city-dark)" />
+  </g>
+  {BLOCK_ROWS.map((base, row) => <>
+    <g class="building-row">
       {sites.filter((site) => site.base === base).map((site) => {
-        const place = places.find((item) => item.id === site.id)!;
-        return <a href={`/reading/#${place.id}`} class:list={['city-building', { 'is-selected': place.id === 'about' }]} data-building={place.id} data-visit={place.id} data-name={place.name} data-number={place.number} data-category={place.category} data-summary={place.summary} data-district={place.district} aria-label={`Visit ${place.name}, ${place.category}`} aria-current={place.id === 'about' ? 'location' : undefined} tabindex="0"><g set:html={buildingArtwork(site, place)} /></a>;
+        const place = places.find((item) => item.id === site.id);
+        if (!place) return null;
+        return (
+          <a id={place.id} href={'/reading/#' + place.id}
+            class:list={['city-building', { 'is-selected': place.id === 'about' }]}
+            data-building={place.id} data-visit={place.id} data-name={place.name} data-number={place.number}
+            data-summary={place.summary} data-district={place.district}
+            aria-label={'Visit ' + place.name + ', ' + place.category}
+            aria-current={place.id === 'about' ? 'location' : undefined} tabindex="0">
+            <g set:html={buildingArtwork(site, place)} />
+          </a>
+        );
       })}
     </g>
-    <g id={base === 520 ? 'cat-rear-layer' : 'cat-front-layer'}>{base === 720 && <CityCat />}</g>
+    <g id={row === 0 ? 'cat-rear-layer' : 'cat-front-layer'}>{row === 1 && <CityCat />}</g>
   </>)}
-  <g pointer-events="none"><rect y="835" width="1600" height="65" fill="url(#city-fade)" /></g>
 </svg>

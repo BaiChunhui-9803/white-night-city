@@ -1,26 +1,39 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import CityScene from '../components/CityScene.astro';
+import CityInterior from '../components/CityInterior.astro';
 import ModuleSidebar from '../components/ModuleSidebar.astro';
 import Icon from '../components/Icon.astro';
 import WorldMark from '../components/WorldMark.astro';
-import { places } from '../data/world';
-import { recordsVersion } from '../lib/record-version';
+import { readCity } from '../db/content';
+import { SEAM_ANGLE } from '../lib/city-layout';
+const { records: places, version } = readCity();
+const first = places.find((place) => place.id === 'about') ?? places[0];
 ---
 <BaseLayout>
-  <section class="night-city" id="night-city" data-record-version={recordsVersion} data-journey="idle" aria-label="White Night City interactive world">
-    <div class="city-map"><CityScene /></div>
+  <section class="night-city" id="night-city" data-record-version={version} data-journey="idle" data-view="city" style={`--seam-angle:${SEAM_ANGLE}deg`} aria-labelledby="world-title">
+    <h1 class="sr-only" id="world-title">White Night City</h1>
+    <div id="city-exterior" class="city-exterior">
+    <div class="city-map"><CityScene places={places} /></div>
     <header class="game-hud">
-      <a class="world-brand" href="/" aria-label="White Night City home"><WorldMark size={32} /><span>WHITE NIGHT<span>A PERSONAL WORLD</span></span></a>
+      <a class="world-brand" href="/" aria-label="White Night City home"><WorldMark size={31} /><span>WHITE NIGHT CITY</span></a>
       <div class="world-compass" aria-hidden="true"><span>W</span>{places.map((place) => <i data-compass={place.id} class:list={{ 'is-selected': place.id === 'about' }}>{place.number}</i>)}<span>E</span></div>
-      <div class="hud-controls"><span class="night-indicator"><i></i> PERPETUAL NIGHT</span><span class="hud-separator"></span><button class="icon-button" type="button" data-open-directory aria-label="Open pause menu"><Icon name="settings" size={18} /></button></div>
+      <button class="city-settings" type="button" data-open-directory aria-label="Open settings"><Icon name="settings" size={17} /><span>Settings</span></button>
     </header>
-    <section class="city-intro" aria-labelledby="world-title"><p class="eyebrow"><span>+</span> EST. 2026 / WN—CITY</p><h1 id="world-title">WHITE<br /><span>NIGHT</span></h1><p class="city-wordmark">C I T Y</p><div class="intro-rule"></div><p class="city-tagline">Some windows<br />are still awake.</p><p class="city-instruction">Choose a building.<br />The cat knows the way.</p></section>
-    <ModuleSidebar />
-    <section class="city-readout" aria-label="Selected building"><p class="eyebrow"><span id="selected-number">01 / 12</span><span id="selected-district">AFTER HOURS</span></p><h2 id="selected-name">The Observer</h2><p id="selected-summary">The person beyond the work.</p><button class="text-link visit-button" type="button" id="inspect-location"><span class="keycap">E</span> VISIT ROOM <Icon name="arrow" size={16} /></button></section>
-    <div class="journey-readout" role="status" aria-live="polite" aria-atomic="true"><span class="journey-mark" aria-hidden="true"></span><div><p id="journey-status">The city is quiet.</p><p id="journey-detail">A small companion. Twelve open doors.</p><button type="button" class="text-link" id="retry-visit" hidden>Try this door again <Icon name="reset" size={12} /></button><a class="text-link" id="journey-fallback" href="/reading/" hidden>Open the text index <Icon name="external" size={12} /></a></div></div>
-    <div class="city-coordinate" aria-hidden="true"><span>WN / 00:00</span><i></i><span>ALL LIGHTS LEAD SOMEWHERE.</span></div>
-    <footer class="game-footer"><span class="edition">WNC <i></i> NOCTURNE / V.05</span><div class="city-key-hints"><span><kbd>←</kbd><kbd>→</kbd> SELECT</span><span><kbd>E</kbd> VISIT</span><span><kbd>M</kbd> INDEX</span><span><kbd>ESC</kbd> PAUSE</span></div><a href="/reading/" class="text-index-link">TEXT INDEX <Icon name="external" size={11} /></a></footer>
+    <ModuleSidebar places={places} />
+    <div class="city-console">
+      <section class="city-readout" aria-label="Selected building">
+        <div><p class="eyebrow"><span id="selected-number">{first.number} / {places.length}</span><span id="selected-district">{first.district === 'research' ? 'RESEARCH' : 'AFTER HOURS'}</span></p><h2 id="selected-name">{first.name}</h2><p id="selected-summary">{first.summary}</p></div>
+        <button class="text-link visit-button" type="button" id="inspect-location"><span class="keycap">E</span> Enter building <Icon name="arrow" size={15} /></button>
+      </section>
+      <div class="journey-readout" role="status" aria-live="polite" aria-atomic="true">
+        <span class="journey-mark" aria-hidden="true"></span>
+        <div><p id="journey-status">Choose a building.</p><p id="journey-detail">The cat will lead you to its door.</p><button type="button" class="text-link" id="retry-visit" hidden>Try this door again <Icon name="reset" size={12} /></button><a class="text-link" id="journey-fallback" href="/reading/" hidden>Open the text index <Icon name="external" size={12} /></a></div>
+      </div>
+    </div>
+    <footer class="game-footer"><div class="city-key-hints"><span><kbd>←</kbd><kbd>→</kbd> Select</span><span><kbd>M</kbd> Index</span><span><kbd>Esc</kbd> Settings</span></div><a href="/reading/" class="text-index-link">Text index <Icon name="external" size={11} /></a></footer>
     <noscript><div class="noscript-note">The city walk needs JavaScript. <a href="/reading/">Read all twelve records in the text index.</a></div></noscript>
+    </div>
+    <CityInterior />
   </section>
 </BaseLayout>

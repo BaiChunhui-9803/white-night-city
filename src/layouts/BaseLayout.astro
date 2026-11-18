@@ -1,6 +1,11 @@
 ---
+import '@fontsource/instrument-serif/latin-400.css';
+import '@fontsource/geist/latin-400.css';
+import '@fontsource/geist/latin-600.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
 import '../styles/world.css';
 import '../styles/city.css';
+import '../styles/interior.css';
 import Icon from '../components/Icon.astro';
 import WorldMark from '../components/WorldMark.astro';
 import CityDialogs from '../components/CityDialogs.astro';
@@ -9,7 +14,7 @@ interface Props { title?: string; description?: string; page?: 'city' | 'reading
 const { title = 'White Night City', description = profile.description, page = 'city' } = Astro.props;
 ---
 <!doctype html>
-<html lang="en" data-theme="night" data-motion="full">
+<html lang="en" data-motion="full">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -25,7 +30,7 @@ const { title = 'White Night City', description = profile.description, page = 'c
       } catch {}
     </script>
   </head>
-  <body data-page={page} data-mode={page === 'city' ? 'world' : undefined} data-sidebar="closed">
+  <body data-page={page} data-sidebar="closed">
     <a class="skip-link" href="#main-content">Skip to content</a>
     {page !== 'city' && <header class="document-header"><a class="document-brand" href="/" aria-label="White Night City home"><WorldMark size={30} /><span>WHITE NIGHT<span>CITY / PERSONAL WORLD</span></span></a><div class="document-header-actions"><button type="button" class="icon-button" data-open-directory aria-label="Open options"><Icon name="settings" size={18} /></button><a href="/" class="text-link">Return to the city <Icon name="arrow" size={16} /></a></div></header>}
     <main id="main-content"><slot /></main>

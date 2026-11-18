@@ -1,4 +1,4 @@
-import { CAT_START, doorAt, pointOnRoute, routeLength, routeToDoor, type BuildingSite, type Point } from '../lib/city-layout';
+import { BLOCK_ROWS, CAT_START, DOOR_STEP, doorAt, pointOnRoute, routeLength, routeToDoor, seamAt, streetForY, type BuildingSite, type Point } from '../lib/city-layout';
 
 export class CatController {
   private cat: SVGGElement;
@@ -22,7 +22,9 @@ export class CatController {
     if (Math.abs(dx) > .01) this.facing.setAttribute('transform', `scale(${dx < 0 ? -1 : 1} 1)`);
     this.position = { ...point };
     this.cat.setAttribute('transform', `translate(${point.x.toFixed(2)} ${point.y.toFixed(2)})`);
-    const layer = document.getElementById(point.y < 650 ? 'cat-rear-layer' : 'cat-front-layer');
+    const side = point.x < seamAt(point.y) ? 'light' : 'dark';
+    if (this.cat.dataset.side !== side) this.cat.dataset.side = side;
+    const layer = document.getElementById(streetForY(point.y) === BLOCK_ROWS[0] ? 'cat-rear-layer' : 'cat-front-layer');
     if (layer && this.cat.parentElement !== layer) layer.append(this.cat);
   }
   private reveal() {
@@ -89,7 +91,7 @@ export class CatController {
     this.reveal();
     const start = { ...this.position }, door = doorAt(this.room);
     this.cat.dataset.state = 'running';
-    await this.animate(260, (progress) => this.paint({ x: door.x, y: start.y + (door.y + 30 - start.y) * progress }));
+    await this.animate(260, (progress) => this.paint({ x: door.x, y: start.y + (door.y + DOOR_STEP - start.y) * progress }));
   }
   cancel() { this.stopAnimation?.(); this.reveal(); this.cat.dataset.state = 'idle'; }
   destroy() { this.stopAnimation?.(); }

@@ -1,8 +1,10 @@
 import type { CityPlace } from '../data/world';
+import type { Floor } from '../data/interiors';
 
-export interface RecordResult { record: CityPlace; source: 'network' | 'memory' | 'session'; }
-interface Entry { storedAt: number; record: CityPlace; }
-interface StoreOptions { fetcher?: typeof fetch; storage?: Storage | null; now?: () => number; ttl?: number; }
+type BuildingPayload = CityPlace & { floors?: Floor[] };
+export interface RecordResult { record: BuildingPayload; source: 'network' | 'memory' | 'session'; }
+interface Entry { storedAt: number; record: BuildingPayload; }
+interface StoreOptions { fetcher?: typeof fetch; storage?: Storage | null; now?: () => number; ttl?: number; live?: boolean; }
 
 function isRecord(value: unknown, id: string): value is CityPlace {
   if (!value || typeof value !== 'object') return false;
@@ -20,6 +22,7 @@ export class RecordStore {
   private storage: Storage | null;
   private now: () => number;
   private ttl: number;
+  private live: boolean;
   private memory = new Map<string, Entry>();
   private pending = new Map<string, Promise<RecordResult>>();
   private generations = new Map<string, number>();
@@ -30,6 +33,7 @@ export class RecordStore {
     this.storage = options.storage ?? null;
     this.now = options.now ?? Date.now;
     this.ttl = options.ttl ?? 5 * 60 * 1000;
+    this.live = options.live ?? false;
   }
   private key(id: string) { return `wnc:record:${this.version}:${id}`; }
   private fresh(entry: Entry | undefined, id: string): entry is Entry {
@@ -53,13 +57,23 @@ export class RecordStore {
       if (pending) return pending;
     }
     const generation = (this.generations.get(id) ?? 0) + 1;
+    const requestedVersion = this.version;
     this.generations.set(id, generation);
     const request: Promise<RecordResult> = this.fetcher(`/records/${encodeURIComponent(id)}.json?v=${encodeURIComponent(this.version)}`, {
       cache: refresh ? 'reload' : 'default', signal: AbortSignal.timeout(12000),
     }).then(async (response) => {
       if (!response.ok) throw new Error(`Room unavailable (${response.status}).`);
       const payload = await response.json();
-      if (payload.version !== this.version || !isRecord(payload.record, id)) throw new Error('The room record is incomplete or has changed.');
+      if (payload.version !== this.version) {
+        if (this.live && this.version === requestedVersion && this.generations.get(id) === generation
+          && typeof payload.version === 'string' && /^[a-f0-9]{12}$/.test(payload.version) && isRecord(payload.record, id)) {
+          this.version = payload.version;
+          this.memory.clear();
+        } else {
+          throw new Error('The building contents have changed. Reload the city to see the latest entries.');
+        }
+      }
+      if (!isRecord(payload.record, id)) throw new Error('The building record is incomplete.');
       // A slow prefetch must not replace the result of a newer explicit refresh.
       if (this.generations.get(id) === generation) {
         const entry = { record: payload.record, storedAt: this.now() };

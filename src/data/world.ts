@@ -40,11 +40,11 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'interests', number: '04', district: 'personal', name: 'The Cabinet', english: 'CURIOSITIES', category: 'Interests & curiosities', icon: 'branch', accent: '#b4b0a3',
-    summary: 'Things followed without an assignment.',
-    introduction: 'A cabinet for personal interests: subjects, objects, places, or tools that hold attention outside research. Its contents will be defined by the things I actually choose to put here.',
+    id: 'interests', number: '04', district: 'personal', name: 'The Cabinet', english: 'ENCOUNTERS', category: 'Encounters', icon: 'branch', accent: '#bdaf8a',
+    summary: 'Places, discoveries, and personal milestones.',
+    introduction: 'A collection of things seen, noticed, and done. Each room keeps its own timeline.',
     cards: [
-      { label: 'COLLECTION OPEN', title: 'Follow the interesting thing.', text: 'Specific interests and collections have not yet been added. Each future entry can hold a short note, a link, or a small collection.', tags: ['Personal interests'] },
+      { label: 'PHOTO WALLS', title: 'Encounters', text: 'Explore the floors of The Cabinet to find personal photos and the stories that go with them.', href: '/#interests', linkText: 'Enter The Cabinet' },
     ],
   },
   {

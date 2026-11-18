@@ -1,38 +1,59 @@
 import type { CityPlace } from '../data/world';
-import type { BuildingSite } from './city-layout';
+import { BLOCK_ROWS, CITY_HEIGHT, CITY_WIDTH, DOOR_STEP, STREET_LINKS, seamAt, type BuildingSite } from './city-layout';
 
 const xml = (text: string) => text.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]!);
 
-export const cityDefs = `
-<linearGradient id="night-sky" x2="0" y2="1"><stop stop-color="#070c12"/><stop offset=".58" class="horizon-colour" stop-color="#172735"/><stop offset="1" stop-color="#101b24"/></linearGradient>
-<radialGradient id="sky-haze"><stop stop-color="#53616e" stop-opacity=".19"/><stop offset="1" stop-color="#273442" stop-opacity="0"/></radialGradient>
-<radialGradient id="sky-violet"><stop stop-color="#6a576f" stop-opacity=".12"/><stop offset="1" stop-color="#302b3f" stop-opacity="0"/></radialGradient>
-<linearGradient id="street-floor" x2="0" y2="1"><stop stop-color="#14232c"/><stop offset="1" stop-color="#080f16"/></linearGradient>
-<linearGradient id="city-fade" x2="0" y2="1"><stop stop-color="#070c12" stop-opacity="0"/><stop offset="1" stop-color="#070c12"/></linearGradient>
-<linearGradient id="door-glow" x2="0" y2="1"><stop stop-color="#bbaa86" stop-opacity=".3"/><stop offset="1" stop-color="#bbaa86" stop-opacity="0"/></linearGradient>`;
+const seamTop = seamAt(0);
+const seamBottom = seamAt(CITY_HEIGHT);
+const [rearStreet, frontStreet] = BLOCK_ROWS.map((y) => y + DOOR_STEP);
 
-const stars = Array.from({ length: 78 }, (_, index) => {
-  const x = (index * 179 + 31) % 1540 + 30;
-  const y = (index * 61 + 39) % 371 + 52;
-  return `<circle class="city-star" cx="${x}" cy="${y}" r="${index % 11 === 0 ? 1.45 : .65}" style="--star-delay:-${index % 19}s;--star-period:${11 + index % 13}s"/>`;
+export const cityDefs = `
+<clipPath id="city-light"><path d="M0 0H${seamTop}L${seamBottom} ${CITY_HEIGHT}H0Z"/></clipPath>
+<clipPath id="city-dark"><path d="M${seamTop} 0H${CITY_WIDTH}V${CITY_HEIGHT}H${seamBottom}Z"/></clipPath>
+<linearGradient id="city-light-face" x2="0%" y2="100%"><stop stop-color="#c1cbc7"/><stop offset="1" stop-color="#adbab9"/></linearGradient>
+<linearGradient id="city-dark-face" x2="0%" y2="100%"><stop stop-color="#22313f"/><stop offset="1" stop-color="#101922"/></linearGradient>
+<radialGradient id="sky-haze"><stop class="horizon-colour" stop-color="#587b89" stop-opacity=".26"/><stop offset="1" stop-color="#4a597a" stop-opacity="0"/></radialGradient>
+<radialGradient id="sky-silver"><stop stop-color="#c1d1ce" stop-opacity=".75"/><stop offset="1" stop-color="#9daeb0" stop-opacity="0"/></radialGradient>
+<radialGradient id="stage-pool"><stop stop-color="#fdf8e6" stop-opacity=".78"/><stop offset="1" stop-color="#fdf8e6" stop-opacity="0"/></radialGradient>
+<linearGradient id="door-glow" x2="0%" y2="100%"><stop stop-color="#bbaa86" stop-opacity=".43"/><stop offset="1" stop-color="#bbaa86" stop-opacity="0"/></linearGradient>`;
+
+const stars = Array.from({ length: 96 }, (_, index) => {
+  const x = (index * 179 + 31) % 790 + 804;
+  const y = (index * 61 + 39) % 410 + 22;
+  return `<circle class="city-star" cx="${x}" cy="${y}" r="${index % 11 === 0 ? 1.6 : .78}" style="--star-delay:-${index % 19}s;--star-period:${11 + index % 13}s"/>`;
 }).join('');
-const skyline = Array.from({ length: 55 }, (_, index) => {
-  const x = 260 + index * 25;
-  const height = 20 + (index * 37 + 27) % 120;
-  return `<path d="M${x} 510V${510 - height}h${12 + index % 4 * 4}V510Z"/>`;
+const skyline = Array.from({ length: 61 }, (_, index) => {
+  const x = index * 26 + 10;
+  const height = 21 + (index * 37 + 27) % 88;
+  return `<path d="M${x} 530v-${height}h${12 + index % 4 * 4}v${height}Z"/>`;
 }).join('');
+const streets = `
+  <path d="M73 ${rearStreet - 7}H1527M73 ${rearStreet + 7}H1527M62 ${frontStreet - 7}H1538M62 ${frontStreet + 7}H1538" fill="none" stroke="currentColor" stroke-width=".7" opacity=".4"/>
+  <path d="M76 ${rearStreet}H1524M68 ${frontStreet}H1532" stroke="currentColor" stroke-dasharray="3 9" opacity=".31"/>
+  <path d="${STREET_LINKS.map((x) => `M${x - 8} ${rearStreet + 8}V${frontStreet - 8}m16 0V${rearStreet + 8}`).join(' ')}" fill="none" stroke="currentColor" stroke-width=".7" opacity=".38"/>
+  <path d="M124 761H1476m-1496 17h1640M313 745l-104 155m243-155-47 155m599-155 47 155m272-155 116 155" fill="none" stroke="currentColor" stroke-width=".7" opacity=".14"/>`;
+
 export const skyArtwork = `
-<rect width="1600" height="900" fill="url(#night-sky)"/>
-<g class="sky-wash"><ellipse cx="995" cy="405" rx="720" ry="310" fill="url(#sky-haze)"/><ellipse cx="722" cy="282" rx="520" ry="270" fill="url(#sky-violet)"/></g>
-<g fill="#a4b9c4">${stars}</g>
-<g fill="none" stroke="#70818c" stroke-width=".6" opacity=".28"><path d="M1172 124l63 23 46-42m-46 42 24 59"/><circle cx="1172" cy="124" r="2"/><circle cx="1235" cy="147" r="2.5"/><circle cx="1281" cy="105" r="1.5"/></g>
-<g class="distant-skyline" fill="#24323e" opacity=".38">${skyline}</g>
-<path d="M0 662 235 630 325 540H1480l120 86v274H0Z" fill="url(#street-floor)"/>
-<g fill="none" stroke="#5d7889" stroke-width=".65"><path d="M310 550H1470M310 557H1470" opacity=".24"/><path d="M230 750H1530m-1300 8H1530" opacity=".3"/><path d="M310 550v200m1160-200v200" opacity=".22"/><path d="M225 790h1305m-1348 29h1400M330 865H1500" opacity=".13"/><path d="m270 770-75 130m1300-130 76 130M500 789l-21 111m310-111-8 111m309-111 8 111" opacity=".09"/></g>
-<g fill="#657b85" opacity=".12"><path d="m306 629 8 0v5h-8Zm0 13h8v5h-8Zm0 13h8v5h-8Zm0 13h8v5h-8Zm1160-39h8v5h-8Zm0 13h8v5h-8Zm0 13h8v5h-8Zm0 13h8v5h-8Z"/></g>
-<g class="district-lettering" fill="#748b99"><text x="449" y="577">N O R T H   B A N K   /   R E S E A R C H</text><text x="1113" y="789">S O U T H   B A N K   /   A F T E R   H O U R S</text></g>
-<g fill="none" stroke="#738693" opacity=".23" stroke-width=".7"><path d="M1490 540v-97m-12 0h24m-12-24v24M331 740v-99m-12 0h24m-12-21v21"/><path d="M382 529q103-25 192 0m600 0q128-25 266-9" opacity=".5"/></g>
-<g class="street-lamp" fill="#b5bbac"><path d="M1485 439h10v4h-10ZM326 637h10v4h-10Z"/></g>`;
+<g clip-path="url(#city-light)">
+  <ellipse cx="409" cy="458" rx="520" ry="327" class="sky-wash" fill="url(#sky-silver)"/>
+  <ellipse cx="404" cy="679" rx="315" ry="112" fill="url(#stage-pool)"/>
+  <g fill="#637b7a" opacity=".14">${skyline}</g>
+  <g fill="none" stroke="#6b807d" stroke-width=".65" opacity=".27"><path d="M93 156h164m-82-29v58m-32 0h64M121 214h78m-39-39v77M470 156h84m-42-21v42"/><circle cx="175" cy="156" r="23"/><circle cx="175" cy="156" r="41" stroke-dasharray="2 4"/></g>
+  <g color="#4a6165">${streets}</g>
+</g>
+<g clip-path="url(#city-dark)">
+  <ellipse cx="1210" cy="424" rx="543" ry="379" class="sky-wash" fill="url(#sky-haze)"/>
+  <g fill="#c5dae7">${stars}</g>
+  <g fill="none" stroke="#879ba9" stroke-width=".7" opacity=".32"><path d="m1220 157 74-25 53 30 70-35m-70 35 37 49"/><circle cx="1220" cy="157" r="1.6"/><circle cx="1294" cy="132" r="2.2"/><circle cx="1347" cy="162" r="2.5"/><circle cx="1417" cy="127" r="1.7"/><circle cx="1384" cy="211" r="1.6"/></g>
+  <g fill="#628096" opacity=".12">${skyline}</g>
+  <g color="#8299a6">${streets}</g>
+</g>
+<path d="M${seamTop - 11} 0 ${seamBottom - 11} ${CITY_HEIGHT}" stroke="#415d63" stroke-width=".7" opacity=".22"/>
+<path d="M${seamTop + 11} 0 ${seamBottom + 11} ${CITY_HEIGHT}" stroke="#acbec2" stroke-width=".7" opacity=".21"/>
+<g class="district-lettering">
+  <path d="M153 303h38" stroke="#546c70" opacity=".66"/><text x="153" y="326" fill="#394e54">RESEARCH</text>
+  <path d="M1400 303h38" stroke="#b6afa1" opacity=".62"/><text x="1438" y="326" text-anchor="end" fill="#b8c5cc">AFTER HOURS</text>
+</g>`;
 
 function roofMark(site: BuildingSite, roof: number) {
   const c = site.width / 2;
@@ -63,7 +84,7 @@ export function buildingArtwork(site: BuildingSite, place: CityPlace) {
   }).join('')).join('');
   const pillars = site.style === 'library' ? Array.from({ length: 4 }, (_, i) => `<path d="M${18 + i * (w - 30) / 4} ${roof + 16}v${h - 27}"/>`).join('') : '';
   return `<g transform="translate(${site.x} 0)">
-    <ellipse cx="${w / 2 + 7}" cy="${base + 7}" rx="${w * .7}" ry="10" fill="#050b10" opacity=".6"/>
+    <ellipse cx="${w / 2 + 7}" cy="${base + 5}" rx="${w * .65}" ry="8" class="building-shadow"/>
     <path d="M0 ${base}V${roof}h${w}v${h}Z" class="building-face"/>
     <path d="M${w} ${roof}l17-10v${h}l-17 10Z" class="building-side"/>
     <path d="M0 ${roof}l17-10h${w}l-17 10Z" class="building-top"/>
@@ -74,7 +95,7 @@ export function buildingArtwork(site: BuildingSite, place: CityPlace) {
     <rect x="${w / 2 - 9}" y="${base - 28}" width="18" height="28" class="door-light"/>
     <path d="M${w / 2} ${base - 27}v27m5-12v3" class="door-seam"/>
     <path d="M${w / 2 - 9} ${base + 1}h18l15 30h-48Z" fill="url(#door-glow)" class="door-spill"/>
-    <path d="M-9 ${base + 1}h${w + 36}m-30 5h-80" class="architect-line foundation"/>
+    <path d="M-8 ${base + 1}h${w + 35}m-22 5h-${w * .7}" class="architect-line foundation"/>
     <g class="building-plaque"><path d="M${w - 5} ${base - 32}h22v18h-22Z"/><text x="${w + 6}" y="${base - 19}">${place.number}</text></g>
     <g class="building-tag" transform="translate(${w / 2} ${roof - (site.style === 'dome' ? 77 : site.style === 'relay' ? 102 : 51)})"><path d="M-4 8h8m-4-4v8"/><text y="-12">${xml(place.category.toUpperCase())}</text></g>
   </g>`;

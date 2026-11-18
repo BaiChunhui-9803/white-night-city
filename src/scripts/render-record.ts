@@ -1,6 +1,6 @@
 import type { CityPlace } from '../data/world';
 
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string) {
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string) {
   const node = document.createElement(tag);
   node.className = className;
   if (text) node.textContent = text;

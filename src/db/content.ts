@@ -1,0 +1,183 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { places, type CityPlace } from '../data/world.ts';
+import type { CityRecord, Floor, Room, TimelineEntry } from '../data/interiors.ts';
+import { schema } from './schema.ts';
+
+const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
+const mediaDirectory = () => join(contentDirectory(), 'photos');
+const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
+
+type FloorSeed = Omit<Floor, 'rooms'> & { rooms: Omit<Room, 'entries'>[] };
+const timeline = (slug: string, title: string, description: string): Omit<Room, 'entries'> => ({ slug, title, description, kind: 'timeline' });
+const encounters: FloorSeed[] = [
+  { slug: 'places', level: 1, title: 'Places', description: 'The places that stayed with me.', rooms: [
+    timeline('city-walks', 'City walks', 'Streets, corners, and other places seen on foot.'),
+    timeline('further-afield', 'Further afield', 'Notes and photographs from farther away.'),
+  ] },
+  { slug: 'discoveries', level: 2, title: 'Discoveries', description: 'Things encountered in ordinary days.', rooms: [
+    timeline('small-things', 'Small things', 'A wall for details that could have gone unnoticed.'),
+    timeline('exhibitions', 'Exhibitions', 'Objects, shows, and rooms worth remembering.'),
+  ] },
+  { slug: 'milestones', level: 3, title: 'Milestones', description: 'Personal achievements and memorable firsts.', rooms: [
+    timeline('firsts', 'Firsts', 'A record of milestones, in the order they happened.'),
+  ] },
+];
+
+function seed(db: DatabaseSync) {
+  const insertBuilding = db.prepare('INSERT INTO buildings VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  const insertFloor = db.prepare('INSERT INTO floors (building_id,slug,level,title,description) VALUES (?,?,?,?,?)');
+  const insertRoom = db.prepare('INSERT INTO rooms (floor_id,slug,position,title,description,kind) VALUES (?,?,?,?,?,?)');
+  for (const place of places) {
+    insertBuilding.run(place.id, Number(place.number), place.district, place.name, place.category, place.english, place.icon,
+      place.accent, place.summary, place.introduction, JSON.stringify(place.cards));
+    const floors: FloorSeed[] = place.id === 'interests' ? encounters : [{
+      slug: 'records', level: 1, title: 'Records', description: place.summary,
+      rooms: [{ slug: 'archive', title: place.category, description: place.summary, kind: 'record' }],
+    }];
+    for (const floor of floors) {
+      const { lastInsertRowid } = insertFloor.run(place.id, floor.slug, floor.level, floor.title, floor.description);
+      floor.rooms.forEach((room, index) => insertRoom.run(lastInsertRowid, room.slug, index, room.title, room.description, room.kind));
+    }
+  }
+}
+
+function database() {
+  const directory = contentDirectory();
+  mkdirSync(directory, { recursive: true });
+  const db = new DatabaseSync(join(directory, 'city.sqlite'));
+  try {
+    db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== 1) {
+      db.exec('BEGIN IMMEDIATE');
+      const version = db.prepare('PRAGMA user_version').get()?.user_version;
+      if (version === 0) {
+        db.exec(schema);
+        seed(db);
+        db.exec('PRAGMA user_version = 1');
+      } else if (version !== 1) {
+        throw new Error('Unsupported city database schema version.');
+      }
+      db.exec('COMMIT');
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+type BuildingRow = Omit<CityPlace, 'number' | 'cards'> & { ordinal: number; cards: string };
+type FloorRow = Omit<Floor, 'rooms'> & { id: number; building_id: string };
+type RoomRow = Omit<Room, 'entries'> & { id: number; floor_id: number };
+type EntryRow = Omit<TimelineEntry, 'photos'> & { room_id: number };
+type PhotoRow = { entry_id: number; file_name: string; alt: string };
+
+export function readCity() {
+  const db = database();
+  try {
+    db.exec('BEGIN');
+    const buildings = db.prepare('SELECT id, ordinal, district, name, category, label AS english, icon, accent, summary, introduction, cards FROM buildings ORDER BY ordinal').all() as unknown as BuildingRow[];
+    const floors = db.prepare('SELECT id, building_id, slug, level, title, description FROM floors ORDER BY level').all() as unknown as FloorRow[];
+    const rooms = db.prepare('SELECT id, floor_id, slug, title, description, kind FROM rooms ORDER BY position').all() as unknown as RoomRow[];
+    const entries = db.prepare('SELECT id, room_id, occurred_on AS date, title, body AS text FROM timeline_entries ORDER BY occurred_on DESC, id DESC').all() as unknown as EntryRow[];
+    const photos = db.prepare('SELECT entry_id, file_name, alt FROM photos ORDER BY position').all() as unknown as PhotoRow[];
+    const records: CityRecord[] = buildings.map(({ ordinal, cards, ...building }) => ({
+      ...building,
+      number: String(ordinal).padStart(2, '0'),
+      cards: JSON.parse(cards) as CityPlace['cards'],
+      floors: floors.filter((floor) => floor.building_id === building.id).map(({ id: floorId, building_id, ...floor }) => ({
+        ...floor,
+        rooms: rooms.filter((room) => room.floor_id === floorId).map(({ id: roomId, floor_id, ...room }) => ({
+          ...room,
+          entries: entries.filter((entry) => entry.room_id === roomId).map(({ room_id, ...entry }) => ({
+            ...entry,
+            photos: photos.filter((photo) => photo.entry_id === entry.id).map((photo) => ({ url: '/media/' + photo.file_name, alt: photo.alt })),
+          })),
+        })),
+      })),
+    }));
+    db.exec('COMMIT');
+    const version = createHash('sha256').update(JSON.stringify(records)).digest('hex').slice(0, 12);
+    return { records, version };
+  } finally {
+    db.close();
+  }
+}
+
+export function readPhoto(name: string) {
+  if (!mediaName.test(name)) return null;
+  const db = database();
+  try {
+    const photo = db.prepare('SELECT mime_type FROM photos WHERE file_name = ?').get(name);
+    if (!photo) return null;
+    return { bytes: readFileSync(join(mediaDirectory(), name)), type: String(photo.mime_type) };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  } finally {
+    db.close();
+  }
+}
+
+export const MAX_PHOTO_SIZE = 8 * 1024 * 1024;
+export const MAX_PHOTOS = 3;
+export class ContentInputError extends Error {}
+export interface NewEntry {
+  room: string; date: string; title: string; text: string; alt: string; files: Uint8Array[];
+}
+function imageType(bytes: Uint8Array) {
+  const buffer = Buffer.from(bytes);
+  if (buffer.subarray(0, 3).toString('hex') === 'ffd8ff') return { ext: 'jpg', type: 'image/jpeg' };
+  if (buffer.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return { ext: 'png', type: 'image/png' };
+  if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return { ext: 'webp', type: 'image/webp' };
+  throw new ContentInputError('Use JPEG, PNG, or WebP photographs.');
+}
+
+export function addTimelineEntry(input: NewEntry) {
+  const [building, floor, room, extra] = input.room.split('/');
+  if (!building || !floor || !room || extra !== undefined) throw new ContentInputError('Choose a photo wall.');
+  const date = new Date(input.date + 'T00:00:00Z');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || !Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== input.date) {
+    throw new ContentInputError('Enter a valid date.');
+  }
+  if (!input.title.trim() || input.title.length > 100 || input.text.length > 2000 || input.alt.length > 180) {
+    throw new ContentInputError('A title is required. Please keep titles, descriptions, and captions within their limits.');
+  }
+  if (!input.files.length || input.files.length > MAX_PHOTOS || input.files.some((file) => !file.length || file.length > MAX_PHOTO_SIZE)) {
+    throw new ContentInputError('Choose up to three photographs, each no larger than 8 MB.');
+  }
+  const files = input.files.map((bytes) => {
+    const { type, ext } = imageType(bytes);
+    return { name: randomUUID() + '.' + ext, type, bytes };
+  });
+  const db = database();
+  const written: string[] = [];
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const target = db.prepare('SELECT r.id FROM rooms r JOIN floors f ON f.id = r.floor_id WHERE f.building_id = ? AND f.slug = ? AND r.slug = ? AND r.kind = ?')
+      .get(building, floor, room, 'timeline');
+    if (typeof target?.id !== 'number') throw new ContentInputError('That photo wall is unavailable.');
+    mkdirSync(mediaDirectory(), { recursive: true });
+    const { lastInsertRowid } = db.prepare('INSERT INTO timeline_entries (room_id, occurred_on, title, body) VALUES (?,?,?,?)')
+      .run(target.id, input.date, input.title.trim(), input.text.trim());
+    const insert = db.prepare('INSERT INTO photos (entry_id,file_name,mime_type,alt,position) VALUES (?,?,?,?,?)');
+    files.forEach((file, index) => {
+      const path = join(mediaDirectory(), file.name);
+      writeFileSync(path, file.bytes, { flag: 'wx' });
+      written.push(path);
+      insert.run(lastInsertRowid, file.name, file.type, input.alt.trim() || input.title.trim(), index);
+    });
+    db.exec('COMMIT');
+  } catch (error) {
+    for (const path of written) {
+      try { unlinkSync(path); } catch { /* Preserve the original failure. */ }
+    }
+    throw error;
+  } finally {
+    db.close();
+  }
+  return input.room;
+}
