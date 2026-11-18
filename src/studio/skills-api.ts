@@ -2,6 +2,8 @@ import type { APIContext, APIRoute } from 'astro';
 import { archiveSkill, catalogue, createSkill, readSkill, restoreSkill, saveSkill, WorkshopError } from './codex-skills.ts';
 import { activityReport } from './skills-db.ts';
 import { syncActivity } from './codex-activity.ts';
+import { readTaskIndex, safeThreadTitle } from './codex-index.ts';
+import { skillEvidenceSignals, type SkillActivitySource } from './skill-types.ts';
 
 export const prerender = false;
 const localHost = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -30,7 +32,20 @@ export const GET: APIRoute = (context) => {
   const params = context.url.searchParams;
   try {
     if (params.has('id')) return json({ skill: readSkill(params.get('id')) });
-    return json({ provider: 'Codex', skills: catalogue(), activity: activityReport(params.get('range') === '7' ? 7 : 30) });
+    const candidate = params.get('source') ?? '';
+    const source = Object.hasOwn(skillEvidenceSignals, candidate) ? candidate as SkillActivitySource : 'all';
+    const id = params.get('skill') ?? '';
+    const page = Math.max(1, Math.floor(Number(params.get('page')) || 1));
+    const activity = activityReport(params.get('range') === '7' ? 7 : 30, new Date(), source,
+      /^[a-f0-9]{40}$/.test(id) ? id : '', page);
+    if (activity.log.rows.some((row) => !!row.threadId)) {
+      const { titles } = readTaskIndex();
+      for (const row of activity.log.rows) {
+        row.threadTitle = row.threadId ? safeThreadTitle(titles.get(row.threadId)?.title ?? '') || null : null;
+      }
+    }
+    if (params.get('activity') === '1') return json(activity);
+    return json({ provider: 'Codex', skills: catalogue(), activity });
   } catch (error) { return errorResponse(error); }
 };
 

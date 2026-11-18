@@ -1,58 +1,149 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, lstatSync, readdirSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { closeSync, createReadStream, lstatSync, openSync, readSync, readdirSync } from 'node:fs';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { codexHome, pathKey, trackedSkillPaths } from './codex-skills.ts';
 import { activityDay, readOffsets, writeEvidence, type LogOffset, type SkillEvidence } from './skills-db.ts';
 import type { SkillSummary } from './skill-types.ts';
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const MAX_SYNC_BYTES = 512 * 1024 * 1024;
-const MAX_LINE_BYTES = 256 * 1024;
+const MAX_LINE_BYTES = 1024 * 1024;
 const MAX_FILES = 200;
 
 interface LogFile { path: string; key: string; size: number; modified: number; }
-interface EventPayload {
-  type?: string;
-  turn_id?: unknown;
-  item?: {
-    type?: string;
-    status?: string;
-    exit_code?: number;
-    cwd?: unknown;
-    parsed_cmd?: { type?: string; path?: unknown }[];
-  };
+type Obj = Record<string, unknown>;
+const object = (value: unknown): Obj => value && typeof value === 'object' ? value as Obj : {};
+const text = (value: unknown) => typeof value === 'string' ? value : '';
+const turnId = (value: unknown) => /^[A-Za-z0-9_-]{1,128}$/.test(text(value)) ? text(value) : null;
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+export const validThreadId = (value: unknown) => uuid.test(text(value)) ? text(value).toLowerCase() : null;
+const filenameThread = (path: string) => validThreadId(basename(path).match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?=\.jsonl$)/i)?.[0]);
+export const skillTurnGroup = (turn: string, skill: string) => digest(digest(turn) + '\0' + skill);
+
+interface CaptureContext { thread: string | null; turn: string | null; }
+export type SkillInvocationContext = { threadId: string | null; turnId: string | null };
+
+function knownFile(path: unknown, cwd: unknown, known: ReadonlyMap<string, SkillSummary>) {
+  if (!/(?:^|[\\/])SKILL\.md$/i.test(text(path))) return undefined;
+  const fullPath = isAbsolute(text(path)) ? resolve(text(path))
+    : isAbsolute(text(cwd)) ? resolve(text(cwd), text(path)) : '';
+  return fullPath ? known.get(pathKey(fullPath)) : undefined;
 }
 
-// Codex's local JSONL is version-dependent. Only a successful structured file read counts.
-// Tool text, prompts, selection candidates, file writes, and skill discovery never count.
-export function parseEvidenceLine(line: string, currentTurn: string | null, known: ReadonlyMap<string, SkillSummary>, since: Date) {
-  const entries: SkillEvidence[] = [];
-  if (!/"(?:task_started|task_complete|turn_aborted|item_completed)"/.test(line)) return { turn: currentTurn, entries };
-  let record: { type?: string; payload?: EventPayload; timestamp?: string };
-  try { record = JSON.parse(line); } catch { return { turn: currentTurn, entries }; }
-  if (record?.type !== 'event_msg') return { turn: currentTurn, entries };
-  const payload = record.payload;
-  if (payload?.type === 'task_started') {
-    return { turn: typeof payload.turn_id === 'string' && payload.turn_id ? digest(payload.turn_id) : null, entries };
+function namesInOutput(output: unknown) {
+  const names = new Set<string>();
+  const frontMatter = /^---[ \t]*\r?\n([\s\S]{0,4096}?)^---[ \t]*\r?$/gm;
+  for (const block of text(output).matchAll(frontMatter)) {
+    const name = /^[ \t]*name:[ \t]*(['"]?)([^\r\n'"#]+)\1[ \t]*$/m.exec(block[1])?.[2].trim();
+    if (name) names.add(name);
   }
-  if (payload?.type === 'task_complete' || payload?.type === 'turn_aborted') return { turn: null, entries };
-  const item = payload?.item;
-  if (payload?.type !== 'item_completed' || !currentTurn || item?.type !== 'CommandExecution'
-    || item.status !== 'completed' || item.exit_code !== 0 || !Array.isArray(item.parsed_cmd) || typeof record.timestamp !== 'string') {
-    return { turn: currentTurn, entries };
+  return names;
+}
+
+// Only static Get-Content paths with matching frontmatter in the completed tool output are used.
+// A copied code example, arbitrary text in the prompt, or an unresolved PowerShell variable is not evidence.
+function confirmedPowerShellReads(command: unknown, cwd: unknown, output: unknown, known: ReadonlyMap<string, SkillSummary>) {
+  const parts = Array.isArray(command) ? command.map(text) : [text(command)];
+  const arg = parts.findIndex((value) => /^(?:-command|-c)$/i.test(value));
+  const script = (arg < 0 ? parts : parts.slice(arg + 1)).join('\n');
+  if (!/\bGet-Content\b/i.test(script)) return [];
+  const matchedNames = namesInOutput(output);
+  const skills = new Map<string, SkillSummary>();
+  let hereEnd = '';
+  let quote = '';
+  // Split statements outside of PowerShell quotes and here-strings.
+  for (const line of script.split(/\r?\n/)) {
+    if (hereEnd) {
+      if (line.trim() === hereEnd) hereEnd = '';
+      continue;
+    }
+    const beganInQuote = !!quote;
+    const statements: string[] = [];
+    let place = 0;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '\x60' && quote !== "'") { i++; continue; }
+      if (quote) {
+        if (ch === quote && line[i + 1] === quote) { i++; continue; }
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) break;
+      if (ch === '@' && /['"]\s*$/.test(line.slice(i + 1))) { hereEnd = line[i + 1] + '@'; break; }
+      if (ch === "'" || ch === '"') quote = ch;
+      if (ch === ';') {
+        if (!beganInQuote || place > 0) statements.push(line.slice(place, i));
+        place = i + 1;
+      }
+    }
+    if (!quote && (!beganInQuote || place > 0)) statements.push(line.slice(place));
+    for (const value of statements) {
+      const path = /^\s*Get-Content\s+(?:(?:-LiteralPath|-Path)\s+)?(?:'([^']+)'|"([^"$\x60]+)"|([^\s$();|\x60]+))(?=\s|[|;]|$)/i.exec(value);
+      const skill = path && knownFile(path[1] ?? path[2] ?? path[3], cwd, known);
+      if (skill && matchedNames.has(skill.name)) skills.set(skill.id, skill);
+    }
   }
-  const timestamp = new Date(record.timestamp);
-  if (!Number.isFinite(timestamp.getTime()) || timestamp < since) return { turn: currentTurn, entries };
-  for (const command of item.parsed_cmd) {
-    if (command?.type !== 'read' || typeof command.path !== 'string' || !/[/\\]SKILL\.md$|^SKILL\.md$/i.test(command.path)) continue;
-    const fullPath = isAbsolute(command.path) ? resolve(command.path)
-      : typeof item.cwd === 'string' && isAbsolute(item.cwd) ? resolve(item.cwd, command.path) : null;
-    const skill = fullPath ? known.get(pathKey(fullPath)) : undefined;
-    if (skill) entries.push({
-      id: digest(currentTurn + '\0' + skill.id), skillId: skill.id, skillName: skill.name, date: activityDay(timestamp),
+  return [...skills.values()];
+}
+
+function parseLine(line: string, context: CaptureContext) {
+  if (!/"(?:session_meta|task_started|task_complete|turn_aborted|item_completed)"/.test(line)) return null;
+  let record: Obj;
+  try { record = object(JSON.parse(line)); } catch { return null; }
+  const payload = object(record.payload);
+  if (record.type === 'session_meta') {
+    context.thread = validThreadId(payload.id) ?? validThreadId(payload.session_id) ?? context.thread;
+    return null;
+  }
+  if (record.type !== 'event_msg') return null;
+  if (payload.type === 'task_started') {
+    context.turn = turnId(payload.turn_id);
+    return null;
+  }
+  if (payload.type === 'task_complete' || payload.type === 'turn_aborted') {
+    if (!payload.turn_id || payload.turn_id === context.turn) context.turn = null;
+    return null;
+  }
+  return payload.type === 'item_completed' ? { record, payload, item: object(payload.item) } : null;
+}
+
+export function parseEvidenceLine(line: string, context: CaptureContext, known: ReadonlyMap<string, SkillSummary>, since: Date) {
+  const matches: SkillEvidence[] = [];
+  const event = parseLine(line, context);
+  if (!event) return matches;
+  const { record, payload, item } = event;
+  const turn = turnId(payload.turn_id) ?? context.turn;
+  const at = typeof payload.completed_at_ms === 'number' ? payload.completed_at_ms : Date.parse(text(record.timestamp));
+  if (!turn || !Number.isSafeInteger(at) || at > 8_640_000_000_000_000 || at < since.getTime()) return matches;
+  const thread = validThreadId(payload.thread_id) ?? context.thread;
+  function append(skill: SkillSummary, signal: SkillEvidence['signal'], method: string) {
+    const group = skillTurnGroup(turn!, skill.id);
+    matches.push({
+      id: signal === 'skill-file-read' ? group : digest(group + '\0' + signal),
+      group, signal, method, skillId: skill.id, skillName: skill.name, at, date: activityDay(new Date(at)),
+      threadId: thread, turnId: turn, outcome: null,
     });
   }
-  return { turn: currentTurn, entries };
+  if (item.type === 'UserMessage' && Array.isArray(item.content)) {
+    for (const entry of item.content) {
+      const value = object(entry);
+      const skill = value.type === 'skill' ? knownFile(value.path, '', known) : undefined;
+      if (skill && (!value.name || value.name === skill.name)) append(skill, 'skill-selected', 'typed-skill');
+    }
+  } else if (item.type === 'CommandExecution' && item.status === 'completed' && item.exit_code === 0) {
+    const verified = new Set<string>();
+    for (const entry of Array.isArray(item.parsed_cmd) ? item.parsed_cmd : []) {
+      const value = object(entry);
+      const skill = value.type === 'read' ? knownFile(value.path, item.cwd, known) : undefined;
+      if (!skill || verified.has(skill.id)) continue;
+      verified.add(skill.id);
+      append(skill, 'skill-file-read', 'structured-read');
+    }
+    for (const skill of confirmedPowerShellReads(item.command, item.cwd, item.aggregated_output, known)) {
+      if (!verified.has(skill.id)) append(skill, 'skill-file-read', 'powershell-read');
+    }
+  }
+  return matches;
 }
 
 export function logsSince(since: Date) {
@@ -123,6 +214,17 @@ export async function scanFile(file: LogFile, previous: LogOffset | undefined, l
   return { cursor: { key: file.key, offset, turn }, bytes: end - start, limited: end < file.size };
 }
 
+function tailDigest(path: string, offset: number) {
+  if (!offset) return null;
+  const start = Math.max(0, offset - 512);
+  const buffer = Buffer.alloc(offset - start);
+  const descriptor = openSync(path, 'r');
+  try {
+    const bytes = readSync(descriptor, buffer, 0, buffer.length, start);
+    return bytes === buffer.length ? createHash('sha256').update(buffer).digest('hex') : null;
+  } finally { closeSync(descriptor); }
+}
+
 async function importActivity(now: Date) {
   const since = new Date(now);
   since.setDate(since.getDate() - 29);
@@ -136,14 +238,22 @@ async function importActivity(now: Date) {
     if (!budget) { limited = true; break; }
     checked++;
     try {
-      const result = await scanFile(file, offsets.get(file.key), budget, (line, turn) => {
-        const match = parseEvidenceLine(line, turn, known, since);
-        for (const hit of match.entries) evidence.set(hit.id, hit);
-        return match.turn;
+      const previous = offsets.get(file.key);
+      const modified = Math.trunc(file.modified);
+      if (previous && previous.offset === file.size && previous.modified === modified) continue;
+      const usable = previous && previous.offset <= file.size
+        && (!previous.offset || previous.tail === tailDigest(file.path, previous.offset)) ? previous : undefined;
+      const context: CaptureContext = { thread: usable?.thread ?? filenameThread(file.path), turn: usable?.turn ?? null };
+      const result = await scanFile(file, usable, budget, (line) => {
+        for (const hit of parseEvidenceLine(line, context, known, since)) {
+          const existing = evidence.get(hit.id);
+          if (!existing || existing.at > hit.at) evidence.set(hit.id, hit);
+        }
+        return null;
       });
       budget -= result.bytes;
       limited ||= result.limited;
-      changes.push(result.cursor);
+      changes.push({ ...result.cursor, thread: context.thread, turn: context.turn, modified, tail: tailDigest(file.path, result.cursor.offset) });
     } catch { limited = true; }
   }
   return { added: writeEvidence([...evidence.values()], changes, checked, limited, now), files: checked, limited };
@@ -153,4 +263,34 @@ let pending: ReturnType<typeof importActivity> | undefined;
 export function syncActivity(now = new Date()) {
   pending ??= importActivity(now).finally(() => { pending = undefined; });
   return pending;
+}
+
+export async function activeSkillContext(thread = validThreadId(process.env.CODEX_THREAD_ID)): Promise<SkillInvocationContext> {
+  if (!thread) return { threadId: null, turnId: null };
+  const { files } = logsSince(new Date(Date.now() - 7 * 86400_000));
+  const file = files.find((candidate) => filenameThread(candidate.path) === thread);
+  if (!file) return { threadId: thread, turnId: null };
+  const context: CaptureContext = { thread, turn: null };
+  try {
+    // The current turn normally appears near the end of the rollout. The bounded tail leaves older prompts untouched.
+    const offset = Math.max(0, file.size - 64 * 1024 * 1024);
+    await scanFile(file, { key: file.key, offset, turn: null }, file.size, (line) => {
+      parseLine(line, context);
+      return null;
+    });
+  } catch {
+    return { threadId: thread, turnId: null };
+  }
+  return { threadId: thread, turnId: context.turn };
+}
+
+export function startSkillCollector(options: { keepAlive?: boolean; onError?: () => void; onSync?: () => void } = {}) {
+  let stopped = false;
+  const tick = () => {
+    if (!stopped) void syncActivity().then(() => options.onSync?.()).catch(() => options.onError?.());
+  };
+  const timer = setInterval(tick, 30_000);
+  if (!options.keepAlive) timer.unref();
+  tick();
+  return () => { stopped = true; clearInterval(timer); };
 }

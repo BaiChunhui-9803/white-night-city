@@ -3,6 +3,15 @@ import { defineConfig } from 'astro/config';
 const cityContent = {
   name: 'white-night-content',
   hooks: {
+    'astro:server:setup': ({ server, logger }) => {
+      if (process.env.WNC_SKILL_AUTOCOLLECT === '0' || !server.httpServer) return;
+      let stop;
+      let closed = false;
+      server.httpServer.once('close', () => { closed = true; stop?.(); });
+      void import('./src/studio/codex-activity.ts').then(({ startSkillCollector }) => {
+        if (!closed) stop = startSkillCollector({ onError: () => logger.warn('The local skill activity scan did not finish.') });
+      }).catch(() => logger.warn('The local skill activity collector could not start.'));
+    },
     'astro:config:setup': ({ command, injectRoute }) => {
       const dev = command === 'dev';
       injectRoute({ pattern: '/media/[name]', entrypoint: './src/db/media.ts', prerender: !dev });

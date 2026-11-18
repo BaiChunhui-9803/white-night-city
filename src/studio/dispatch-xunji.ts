@@ -5,6 +5,8 @@ import { gunzipSync } from 'node:zlib';
 import { contentDirectory } from '../db/content.ts';
 import { addCalendarDays, dateCount, portalDay, type Dates, type TrainingItem } from '../data/dispatch.ts';
 import { cacheTraining, DispatchInputError, lastTrainingDays } from './dispatch-db.ts';
+import { saveXunjiExecution } from './skill-execution.ts';
+import type { SkillInvocationContext } from './codex-activity.ts';
 
 const endpoint = 'https://trains.xunjiapp.cn/api_trains_for_llm_v2';
 const remoteCooldown = 30_000;
@@ -74,8 +76,9 @@ export function parseTraining(day: string, payload: unknown): TrainingItem[] {
 }
 
 async function fetchDay(day: string, key: string) {
-  if (inflight.has(day)) return inflight.get(day)!;
-  if (Date.now() - (lastAttempt.get(day) ?? 0) < remoteCooldown) return false;
+  const existing = inflight.get(day);
+  if (existing) return { succeeded: await existing, executed: false };
+  if (Date.now() - (lastAttempt.get(day) ?? 0) < remoteCooldown) return { succeeded: false, executed: false };
   lastAttempt.set(day, Date.now());
   const request = (async () => {
     try {
@@ -94,24 +97,31 @@ async function fetchDay(day: string, key: string) {
     } catch { return false; }
   })().finally(() => { inflight.delete(day); });
   inflight.set(day, request);
-  return request;
+  return { succeeded: await request, executed: true };
 }
 
-export async function syncXunji(dates: Dates, onlyToday = false) {
+export async function syncXunji(dates: Dates, onlyToday = false, context?: SkillInvocationContext) {
   const key = trainingKey();
   if (!key) throw new DispatchInputError('No local Xunji training credential is configured.');
   const today = portalDay();
   const range = onlyToday ? { from: today, to: today } : { from: dates.from, to: dates.to > today ? today : dates.to };
   const count = dateCount(range);
-  if (count < 1) return { fetched: 0, cached: 0, failed: 0 };
+  if (count < 1) return { fetched: 0, cached: 0, failed: 0, activityRecorded: null };
   if (count > 31) throw new DispatchInputError('Choose at most 31 days for one Xunji sync.');
   const stamps = lastTrainingDays(range);
   const days = Array.from({ length: count }, (_, i) => addCalendarDays(range.from, i));
   const pending = days.filter((day) => Date.now() - (stamps.get(day) ?? 0) >= (onlyToday ? 285_000 : remoteCooldown));
-  let fetched = 0;
+  let fetched = 0, executed = 0, confirmed = 0;
   for (let i = 0; i < pending.length; i += 3) {
     const outcome = await Promise.all(pending.slice(i, i + 3).map((day) => fetchDay(day, key)));
-    fetched += outcome.filter(Boolean).length;
+    fetched += outcome.filter((result) => result.succeeded).length;
+    executed += outcome.filter((result) => result.executed).length;
+    confirmed += outcome.filter((result) => result.executed && result.succeeded).length;
   }
-  return { fetched, cached: days.length - pending.length, failed: pending.length - fetched };
+  let activityRecorded: boolean | null = null;
+  if (executed) {
+    try { activityRecorded = saveXunjiExecution(confirmed === executed ? 'success' : confirmed ? 'partial' : 'failed', context); }
+    catch { activityRecorded = false; }
+  }
+  return { fetched, cached: days.length - pending.length, failed: pending.length - fetched, activityRecorded };
 }

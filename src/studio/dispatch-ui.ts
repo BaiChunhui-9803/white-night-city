@@ -107,10 +107,11 @@ export function mountDispatch(board: HTMLElement) {
   }
 
   function syncTraining(today = false) {
-    void act<{ fetched: number; cached: number; failed: number }>({ action: 'sync-training', ...range, today },
+    void act<{ fetched: number; cached: number; failed: number; activityRecorded?: boolean | null }>({ action: 'sync-training', ...range, today },
       'Reading Xunji training dates…',
       (result) => result.fetched + ' days read · ' + result.cached + ' cached'
-        + (result.failed ? ' · ' + result.failed + ' unavailable. Previous results kept.' : ''));
+        + (result.failed ? ' · ' + result.failed + ' unavailable. Previous results kept.' : '')
+        + (result.activityRecorded === false ? ' · Activity receipt unavailable.' : ''));
   }
 
   function scheduleTraining() {

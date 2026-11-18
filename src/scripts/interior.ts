@@ -27,7 +27,7 @@ export class Interior {
   private floors: HTMLElement;
   private reduced: () => boolean;
   private stopPlayback: (() => void) | null = null;
-  private closeBoard: (() => void) | null = null;
+  private closeRoom: (() => void) | null = null;
   building: CityRecord | null = null;
   path: ScenePath | null = null;
 
@@ -41,8 +41,8 @@ export class Interior {
   show(building: CityRecord, path: ScenePath, focus = true): ScenePath {
     this.stopPlayback?.();
     this.stopPlayback = null;
-    this.closeBoard?.();
-    this.closeBoard = null;
+    this.closeRoom?.();
+    this.closeRoom = null;
     this.building = building;
     const floor = building.floors.find((item) => item.slug === path.floor) ?? building.floors[0];
     const room = floor?.rooms.find((item) => item.slug === path.room);
@@ -100,7 +100,7 @@ export class Interior {
     this.content.append(board);
     if (import.meta.env.DEV) {
       void import('../studio/dispatch-ui').then(({ mountDispatch }) => {
-        if (board.isConnected && this.building === building) this.closeBoard = mountDispatch(board);
+        if (board.isConnected && this.building === building) this.closeRoom = mountDispatch(board);
       }).catch(() => { if (board.isConnected) board.append(element('p', '', 'The board could not load. Refresh to try again.')); });
     } else {
       board.append(element('p', 'section-lead', 'A board for working time, upcoming plans, and training records.'));
@@ -186,7 +186,7 @@ export class Interior {
     this.content.append(view);
     if (import.meta.env.DEV) {
       void import('../studio/skills-ui').then(({ mountSkillsWorkshop }) => {
-        if (view.isConnected) mountSkillsWorkshop(view);
+        if (view.isConnected && this.path?.room === room.slug) this.closeRoom = mountSkillsWorkshop(view);
       }).catch(() => { if (view.isConnected) view.append(element('p', '', 'The workshop could not load. Refresh to try again.')); });
     } else {
       intro.append(element('p', '', 'A workshop for maintaining a local skill library and reviewing its activity.'));
@@ -275,8 +275,8 @@ export class Interior {
   clear() {
     this.stopPlayback?.();
     this.stopPlayback = null;
-    this.closeBoard?.();
-    this.closeBoard = null;
+    this.closeRoom?.();
+    this.closeRoom = null;
     this.path = null;
     this.building = null;
   }

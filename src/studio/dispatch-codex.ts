@@ -1,7 +1,5 @@
-import { readdirSync } from 'node:fs';
-import { join, basename } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { codexHome } from './codex-skills.ts';
+import { basename } from 'node:path';
+import { readTaskIndex, safeThreadTitle } from './codex-index.ts';
 import { logsSince, scanFile } from './codex-activity.ts';
 import { storeCodex, type TurnMetric } from './dispatch-db.ts';
 import { dayMilliseconds, midnight, type Dates, type TaskCategory } from '../data/dispatch.ts';
@@ -127,34 +125,6 @@ export function rolloutParser(fallback: string) {
   };
 }
 
-function readTaskIndex() {
-  const titles = new Map<string, { title: string; cwd: string }>();
-  const parents = new Map<string, string>();
-  let db: DatabaseSync | undefined;
-  try {
-    const source = readdirSync(codexHome(), { withFileTypes: true })
-      .filter((file) => file.isFile() && /^state_\d+\.sqlite$/.test(file.name))
-      .sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }))[0];
-    if (!source) return { titles, parents };
-    db = new DatabaseSync(join(codexHome(), source.name), { readOnly: true });
-    const columns = db.prepare('PRAGMA table_info(threads)').all().map((row) => row.name);
-    const title = columns.includes('name') ? "COALESCE(NULLIF(name, ''), title)" : 'title';
-    for (const row of db.prepare('SELECT id, ' + title + ' AS title, cwd FROM threads').all()) {
-      const id = idOf(row.id);
-      if (id) titles.set(id, { title: String(row.title ?? ''), cwd: String(row.cwd ?? '') });
-    }
-    if (db.prepare("SELECT name FROM sqlite_master WHERE name = 'thread_spawn_edges'").get()) {
-      for (const row of db.prepare('SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges').all()) {
-        const parent = idOf(row.parent_thread_id), child = idOf(row.child_thread_id);
-        if (parent && child) parents.set(child, parent);
-      }
-    }
-  } catch {
-    // Rollouts still supply metrics if the optional title index is unavailable.
-  } finally { db?.close(); }
-  return { titles, parents };
-}
-
 function parentTask(id: string, parents: Map<string, string>) {
   const seen = new Set<string>();
   let current = id;
@@ -167,10 +137,7 @@ function parentTask(id: string, parents: Map<string, string>) {
 
 export function taskMetadata(id: string, source?: { title: string; cwd: string }): { title: string; category: TaskCategory } {
   if (exampleGroups[id]) return exampleGroups[id];
-  const title = (source?.title ?? '').split(/\r?\n/, 1)[0]
-    .replace(/https?:\/\/\S+/gi, '[link]')
-    .replace(/(?:sk-|AIza)[A-Za-z0-9_-]{12,}|[A-Za-z0-9_-]{30,}/g, '[redacted]')
-    .trim().slice(0, 86) || ('Codex task ' + id.slice(-6));
+  const title = safeThreadTitle(source?.title ?? '') || ('Codex task ' + id.slice(-6));
   const clue = title + ' ' + (source?.cwd ?? '');
   const category = /mini[\s_-]*game|mini\s*游戏|小游戏|问题集平台/i.test(clue) ? 'minigame'
     : /课题|科研|论文|消融|文献|manuscript|paper\b|ablation|research/i.test(clue) ? 'research' : 'misc';

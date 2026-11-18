@@ -1,71 +1,18 @@
 import '../styles/skills-workshop.css';
 import { element } from '../scripts/render-record';
 import type { ActivityReport, SkillDocument, WorkshopState } from './skill-types';
+import { drawActivity } from './skills-activity-ui';
 
 const endpoint = '/studio/skills.json';
 const template = '---\nname: my-skill\ndescription: Describe when Codex should use this skill.\n---\n\n# My skill\n\n';
 
-async function request<T>(query = '', body?: Record<string, unknown>) {
-  const response = await fetch(endpoint + query, body ? {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  } : undefined);
+async function request<T>(query: string, body: Record<string, unknown> | undefined, signal: AbortSignal) {
+  const response = await fetch(endpoint + query, {
+    signal, ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+  });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? 'The workshop request failed.');
   return data as T;
-}
-
-function drawActivity(target: HTMLElement, report: ActivityReport, select: (id: string) => void) {
-  target.replaceChildren();
-  const totals = element('div', 'skill-activity-totals');
-  for (const [value, label] of [[report.total, 'Observed reads'], [report.activeSkills, 'Skills observed']]) {
-    const cell = element('div', '');
-    cell.append(element('strong', '', String(value)), element('span', '', String(label)));
-    totals.append(cell);
-  }
-  const period = element('div', 'skill-period');
-  period.append(element('span', '', report.start + ' – ' + report.end));
-  if (report.lastSync) {
-    period.append(element('small', '', [
-      report.lastSync.files + ' saved session files checked',
-      report.lastSync.limited ? 'partial scan' : '',
-      'synced ' + new Date(report.lastSync.at).toLocaleString(),
-    ].filter(Boolean).join(' · ')));
-  }
-  totals.append(period);
-  const chart = element('div', 'skill-chart');
-  chart.style.setProperty('--columns', String(report.days.length));
-  chart.setAttribute('role', 'list');
-  chart.setAttribute('aria-label', 'Daily observed reads');
-  const maximum = Math.max(1, ...report.days.map((day) => day.count));
-  for (const day of report.days) {
-    const bar = element('div', 'skill-chart-day');
-    bar.setAttribute('role', 'listitem');
-    bar.setAttribute('aria-label', day.date + ': ' + day.count + ' observed reads');
-    bar.title = day.date + ' · ' + day.count + ' observed reads';
-    bar.dataset.empty = String(day.count === 0);
-    bar.style.setProperty('--bar-height', String(day.count / maximum * 100) + '%');
-    const label = report.days.length === 7 || day.date.endsWith('-01') || day.date === report.start || day.date === report.end;
-    bar.append(element('i', ''), element('span', '', label ? day.date.slice(5) : ''));
-    chart.append(bar);
-  }
-  const ranking = element('div', 'skill-usage-ranking');
-  ranking.append(element('h3', '', 'Most observed'));
-  if (!report.ranking.length) {
-    ranking.append(element('p', 'skills-muted', report.lastSync ? 'No supported skill reads were found in this period.' : 'Sync saved sessions to see activity.'));
-  } else {
-    const list = element('ol', '');
-    for (const hit of report.ranking.slice(0, 10)) {
-      const row = element('li', '');
-      const name = element('button', 'text-link', hit.name);
-      name.type = 'button';
-      name.addEventListener('click', () => select(hit.id));
-      row.style.setProperty('--ratio', String(hit.count / report.ranking[0].count * 100) + '%');
-      row.append(name, element('span', '', String(hit.count)));
-      list.append(row);
-    }
-    ranking.append(list);
-  }
-  target.append(totals, chart, ranking);
 }
 
 export function mountSkillsWorkshop(view: HTMLElement) {
@@ -94,10 +41,16 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     <section class="workshop-activity" hidden>
       <div class="activity-tools">
         <label>Period <select><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option></select></label>
+        <label>Evidence <select id="skill-evidence-source">
+          <option value="all">All sources</option>
+          <option value="skill-file-read">File reads</option>
+          <option value="skill-selected">Attached skills</option>
+          <option value="skill-executed">Verified executions</option>
+        </select></label>
         <button type="button" class="workshop-action" data-sync>Sync local activity</button>
       </div>
       <div class="workshop-report"></div>
-      <p class="activity-explainer">One count per skill and turn when a successful <code>SKILL.md</code> read appears in a saved Codex session. Skills loaded without a recorded read may be absent.
+      <p class="activity-explainer">The treemap groups evidence by skill and turn. The log shows each source separately. A read or attachment records how the skill was observed. Verified executions require an instrumented action.
         <a href="https://help.openai.com/en/articles/20001478-reviewing-work-and-codex-usage-and-using-personal-analytics-in-chatgpt-desktop" target="_blank" rel="noopener noreferrer">Official skill activity ↗</a></p>
     </section>`;
   view.append(panel);
@@ -110,6 +63,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   const list = panel.querySelector<HTMLElement>('.workshop-skill-list')!;
   const editor = panel.querySelector<HTMLElement>('.workshop-editor')!;
   const range = panel.querySelector<HTMLSelectElement>('.activity-tools select')!;
+  const source = panel.querySelector<HTMLSelectElement>('#skill-evidence-source')!;
   const newButton = panel.querySelector<HTMLButtonElement>('[data-new-skill]')!;
   const syncButton = panel.querySelector<HTMLButtonElement>('[data-sync]')!;
   let state: WorkshopState | null = null;
@@ -117,9 +71,13 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   let selection = 0;
   let updateSequence = 0;
   let saving = false;
+  let skillFilter = '';
+  let page = 1;
+  const lifetime = new AbortController();
+  const send = <T>(query = '', body?: Record<string, unknown>) => request<T>(query, body, lifetime.signal);
 
   function say(message: string, error = false) {
-    if (!view.isConnected) return;
+    if (!view.isConnected || lifetime.signal.aborted) return;
     status.textContent = message;
     status.dataset.error = String(error);
   }
@@ -146,21 +104,51 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     for (const button of panel.querySelectorAll<HTMLButtonElement>('.workshop-tabs [data-panel]')) {
       button.setAttribute('aria-pressed', String(button.dataset.panel === which));
     }
+    if (which === 'activity') refreshActivity();
+  }
+
+  function activityQuery() { return new URLSearchParams({ range: range.value, source: source.value, skill: skillFilter, page: String(page) }); }
+
+  function renderActivity(data: ActivityReport) {
+    page = data.log.page;
+    drawActivity(report, data, {
+      skill: skillFilter,
+      choose(id) { skillFilter = id; page = 1; refreshActivity(); },
+      page(wanted) { page = wanted; refreshActivity(); },
+      viewSkill(id) {
+        const skill = state?.skills.find((item) => item.id === id);
+        if (!skill) { say('This skill file is no longer in the local library.'); return; }
+        archiveFilter.checked = skill.archived;
+        search.value = '';
+        tab('library');
+        void selectSkill(id);
+      },
+    });
   }
 
   async function loadState() {
     const ticket = ++updateSequence;
-    const next = await request<WorkshopState>('?range=' + range.value);
-    if (!view.isConnected || ticket !== updateSequence) return;
+    const next = await send<WorkshopState>('?' + activityQuery());
+    if (!view.isConnected || lifetime.signal.aborted || ticket !== updateSequence) return;
     state = next;
     renderList();
-    drawActivity(report, next.activity, (id) => {
-      const skill = next.skills.find((item) => item.id === id);
-      if (!skill) { say('This skill file is no longer in the local library.'); return; }
-      archiveFilter.checked = skill.archived;
-      search.value = '';
-      tab('library');
-      void selectSkill(id);
+    renderActivity(next.activity);
+  }
+
+  async function loadActivity() {
+    if (!state) return;
+    const ticket = ++updateSequence;
+    const query = activityQuery();
+    query.set('activity', '1');
+    const next = await send<ActivityReport>('?' + query);
+    if (!view.isConnected || lifetime.signal.aborted || ticket !== updateSequence) return;
+    state.activity = next;
+    renderActivity(next);
+  }
+
+  function refreshActivity() {
+    void loadActivity().catch((error: unknown) => {
+      if (!lifetime.signal.aborted) say(error instanceof Error ? error.message : 'The activity report could not be loaded.', true);
     });
   }
 
@@ -171,10 +159,10 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     say(action === 'sync' ? 'Reading the saved session events…' : 'Updating the local skill library…');
     void (async () => {
       try {
-        const result = await request<{ id?: string; added?: number; files?: number; limited?: boolean }>('', { action, ...data });
+        const result = await send<{ id?: string; added?: number; files?: number; limited?: boolean }>('', { action, ...data });
         await loadState();
         if (action === 'sync') {
-          say((result.added ?? 0) + ' new observations · ' + result.files + ' session files checked'
+          say((result.added ?? 0) + ' records added or enriched · ' + result.files + ' session files checked'
             + (result.limited ? ' · Partial scan. Sync again to continue where possible.' : ''));
           return;
         }
@@ -226,8 +214,8 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   async function selectSkill(id: string) {
     const ticket = ++selection;
     try {
-      const { skill } = await request<{ skill: SkillDocument }>('?id=' + encodeURIComponent(id));
-      if (!view.isConnected || ticket !== selection) return;
+      const { skill } = await send<{ skill: SkillDocument }>('?id=' + encodeURIComponent(id));
+      if (!view.isConnected || lifetime.signal.aborted || ticket !== selection) return;
       selected = skill;
       renderEditor(skill);
       renderList();
@@ -242,7 +230,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   syncButton.addEventListener('click', () => task('sync', {}, syncButton));
   search.addEventListener('input', renderList);
   archiveFilter.addEventListener('change', renderList);
-  range.addEventListener('change', () => { void loadState().catch(() => say('The activity report could not be loaded.', true)); });
+  for (const field of [range, source]) field.addEventListener('change', () => { page = 1; refreshActivity(); });
   newButton.addEventListener('click', () => {
     selection++;
     selected = null;
@@ -255,13 +243,19 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   renderEditor(null);
   void loadState().then(() => {
     if (!state) return;
-    const requested = new URLSearchParams(location.search).get('skill');
+    const params = new URLSearchParams(location.search);
+    const requested = params.get('skill');
     const match = requested && state.skills.find((skill) => !skill.archived && skill.name === requested);
     if (match) {
       search.value = match.name;
       void selectSkill(match.id);
     } else {
       say(state.skills.filter((skill) => !skill.archived).length + ' local skill files');
+      if (params.get('skills') === 'activity') tab('activity');
     }
   }).catch((error: unknown) => say(error instanceof Error ? error.message : 'Unable to load the local library.', true));
+  const timer = setInterval(() => {
+    if (!activity.hidden && !saving && document.visibilityState === 'visible' && !report.contains(document.activeElement)) refreshActivity();
+  }, 15_000);
+  return () => { clearInterval(timer); lifetime.abort(); };
 }

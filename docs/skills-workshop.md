@@ -4,12 +4,28 @@
 
 编辑器处理 `SKILL.md`，新建模板包括必要的 YAML 名称和描述。保存前会检查文件是否被其他软件修改。Archive 将整套 Skill 目录移出 Codex 扫描范围，附件和脚本一起保留。Restore 会尝试移回原目录，遇到同名目录会提示冲突。
 
-## 活动图的统计口径
+## 日志和矩形树图
 
-符合条件的 Enterprise / Edu 工作区可在 ChatGPT Desktop 的 **Settings → Usage & billing → Skill activity** 查看官方按 Skill 统计的调用次数。该功能的可用性取决于工作区与客户端。Codex App Server 的文档公开了 `skills/list` 和 Skill 启停配置方法，现有个人接入没有使用官方逐条调用数据。[官方用量说明](https://help.openai.com/en/articles/20001478-reviewing-work-and-codex-usage-and-using-personal-analytics-in-chatgpt-desktop) · [Codex App Server](https://learn.chatgpt.com/docs/app-server#skills)
+[Activity](http://127.0.0.1:4321/?skills=activity#creations/skills/codex) 有矩形树图和分页明细。点击矩形按 Skill 筛选明细。每行显示北京时间、会话链接、回合 ID 和证据。历史来源缺失时，会把只能追溯到日期的记录标出来。
 
-本地面板的 **Activity → Sync local activity** 从 Codex 主目录的 `sessions` 与 `archived_sessions` 读取最近 30 天的本地会话记录。当前识别成功的结构化 `SKILL.md` 读取，按 Skill 与回合去重。打开过定义是一个可以观察到的信号。自动注入、未保存的会话、云端客户端和未记录结构化读取的工具都可能漏计。列表中出现 Skill 或用户提及其名称不参与计数。Codex 日志格式随版本变化，官方亦说明 transcript 不是稳定接口。[Codex Hooks 文档](https://learn.chatgpt.com/docs/hooks#hook-input-and-output)
+| 证据 | 口径 |
+| --- | --- |
+| Skill file read | 成功的结构化读取，或可从完成命令和实际输出互相印证的 PowerShell 字面路径读取 |
+| Attached skill | 会话中已保存的结构化 Skill 附件。文本里提到名字不会计数 |
+| Verified execution | 受控工作流的实际执行回执。目前接在训记训练读取上，含成功、部分成功或失败 |
 
-本地 `local-content/skills.sqlite` 保存去重标识、来源、Skill 名称、日期、增量读取位置与归档索引。原始提示词、工具输出、会话正文和 API Key 不写入这份数据库。活动视图按当前机器的本地日期分组。统计与写入接口限定在环回地址开发服务，公开静态构建中该房间展示简介。
+同一个 Skill 在同一回合可以有多条证据。矩形树图在当前来源和日期范围内按 Skill 与回合合并。没有会话回合的受控执行各计一次。用 Evidence 切到 Verified executions 可单独查看真实执行回执。
 
-后续如果需要更完整的跨客户端统计，可以让可控的 Skill 或宿主在真正开始执行时写显式事件。把这类事件与文件读取证据分开显示。其他 Agent 客户端可以添加对应的 Skill 来源和事件适配，通过数据库的 provider 与 signal 区分统计口径。
+## 自动采集
+
+开发预览启动后，每 30 秒扫描本机 Codex 主目录的 `sessions` 与 `archived_sessions`。活动页可见时每 15 秒刷新显示。关闭浏览器标签不会停止开发服务器中的采集。手动同步仍可用。升级后首次扫描会重新读取最近 30 天的日志，补全旧记录的时间和会话，并恢复能确认的漏记。
+
+如果主要在终端工作，可以用 `npm run skills:collect -- --watch` 单独运行采集器，按 Ctrl+C 结束。只扫一次用 `npm run skills:collect`。两种采集用相同的 SQLite 记录和增量位置。旧记录的日期和计数保留，只有原始事件可读时补充细节。
+
+上一版仅识别结构化的 read。成功但标为 unknown 的复合 PowerShell 命令会漏记。新版复核读取路径与输出中的 Skill 元数据。在 `local-content/skills.sqlite` 里保存时间、Skill、证据来源、会话／回合标识和去重信息。原始提示词、会话正文、命令输出和凭据均留在原处。这些数据和接口只在本地开发预览中使用。
+
+符合条件的 Enterprise / Edu 工作区的 ChatGPT Desktop 提供官方聚合 Skill activity。公开的 App Server 支持传入结构化 Skill，Hooks 提供回合和工具生命周期事件；当前使用的本地接口没有可依赖的逐次 Skill 执行通知。直接注入而未保存证据、未保存的会话和云端会话都可能看不到。增加可核验的实际执行覆盖率，需要在可控技能的执行入口写回执。 [官方用量说明](https://help.openai.com/en/articles/20001478-reviewing-work-and-codex-usage-and-using-personal-analytics-in-chatgpt-desktop) · [App Server](https://learn.chatgpt.com/docs/app-server#skills) · [Hooks](https://learn.chatgpt.com/docs/hooks)
+
+## 训记验证
+
+Dispatch 的 Xunji 同步在发出实际训练读取请求后写回执，命中缓存而没有请求时跳过执行计数。在本地项目内运行 `npm run skills:check-xunji` 可验证当天的只读接口。脚本使用现有本地训练凭据，并在能读到当前 Codex 回合时关联会话和回合。Activity 可验证接口回执和 Codex 读取证据是否归为同一次。

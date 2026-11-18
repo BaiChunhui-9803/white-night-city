@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { archiveSkill, catalogue, createSkill, readSkill, restoreSkill, saveSkill } from '../src/studio/codex-skills.ts';
-import { syncActivity } from '../src/studio/codex-activity.ts';
-import { activityReport } from '../src/studio/skills-db.ts';
+import { skillTurnGroup, syncActivity } from '../src/studio/codex-activity.ts';
+import { activityDay, activityReport, skillsDatabase } from '../src/studio/skills-db.ts';
+import { saveXunjiExecution } from '../src/studio/skill-execution.ts';
 
 const work = resolve('work');
 mkdirSync(work, { recursive: true });
@@ -48,6 +49,8 @@ assert.throws(() => archiveSkill(modelSkill.id, readSkill(modelSkill.id).revisio
 const now = new Date();
 const record = (payload) => JSON.stringify({ type: 'event_msg', timestamp: now.toISOString(), payload }) + '\r\n';
 const turn = (id) => record({ type: 'task_started', turn_id: id });
+const threadId = '01a1eeff-7e1d-7363-b146-27ffba4e6a87';
+const session = JSON.stringify({ type: 'session_meta', payload: { id: threadId } }) + '\r\n';
 const read = (path, state = 'completed', type = 'read') => record({
   type: 'item_completed',
   item: { type: 'CommandExecution', status: state, exit_code: state === 'completed' ? 0 : 1, parsed_cmd: [{ type, path }] },
@@ -57,9 +60,17 @@ const archived = join(codexRoot, 'archived_sessions');
 mkdirSync(sessions, { recursive: true });
 mkdirSync(archived, { recursive: true });
 const log = join(sessions, 'rollout-test-one.jsonl');
-writeFileSync(log, turn('first') + read(file) + read(file) + read(file, 'failed') + read(file, 'completed', 'unknown'));
-writeFileSync(join(archived, 'rollout-test-copy.jsonl'), turn('first') + read(file));
+const old = skillsDatabase();
+try {
+  old.prepare('INSERT INTO skill_evidence (provider, evidence_id, signal, skill_id, skill_name, occurred_on) VALUES (?,?,?,?,?,?)')
+    .run('codex', skillTurnGroup('first', id), 'skill-file-read', id, 'fixture-reading', activityDay(now));
+} finally { old.close(); }
+
+writeFileSync(log, session + turn('first') + read(file) + read(file) + read(file, 'failed') + read(file, 'completed', 'unknown'));
+writeFileSync(join(archived, 'rollout-test-copy.jsonl'), session + turn('first') + read(file));
 assert.equal((await syncActivity(now)).added, 1, 'Repeated reads and duplicated turns count once.');
+assert.equal(activityReport(7, now).log.rows[0].at, now.getTime(), 'Date-only legacy rows gain precise event times.');
+assert.equal(activityReport(7, now).log.rows[0].threadId, threadId);
 assert.equal((await syncActivity(now)).added, 0, 'An unchanged sync is idempotent.');
 
 const partial = turn('next') + read(file) + record({ type: 'task_complete' }) + read(file);
@@ -71,4 +82,36 @@ const result = activityReport(7, now);
 assert.equal(result.total, 2);
 assert.equal(result.activeSkills, 1);
 assert.equal(result.ranking[0].name, 'fixture-reading');
-console.log('Skills tests passed: scoped CRUD, revision protection, reversible archive, read-only sources, and incremental deduplicated activity.');
+
+function shell(command, output) {
+  return record({ type: 'item_completed', item: {
+    type: 'CommandExecution', status: 'completed', exit_code: 0, parsed_cmd: [{ type: 'unknown' }],
+    command: ['powershell.exe', '-Command', command], aggregated_output: output,
+  } });
+}
+
+const literal = "Get-Content -LiteralPath '" + file + "' | Select-Object -First 150";
+const attachment = record({ type: 'item_completed', item: { type: 'UserMessage',
+  content: [{ type: 'text', text: 'A mention alone is not counted.' }, { type: 'skill', name: 'fixture-reading', path: file }],
+} });
+appendFileSync(log, turn('no-output') + shell(literal, 'Unrelated output') + turn('sample-text') + shell("@'\n" + literal + "\n'@", edited)
+  + turn('alternate-read') + shell(literal, edited) + attachment);
+assert.equal((await syncActivity(now)).added, 2, 'Corroborated PowerShell read and attachment are separate evidence.');
+const backfilled = activityReport(7, now, 'all', id);
+assert.equal(backfilled.total, 3);
+assert.ok(backfilled.log.rows.some((row) => row.turnId === 'alternate-read' && row.method === 'powershell-read'));
+assert.equal(activityReport(7, now, 'skill-selected').total, 1);
+
+const xunjiId = createSkill(markdown.replace('fixture-reading', 'xunji-all-skills'));
+const xunjiFile = join(userRoot, 'xunji-all-skills', 'SKILL.md');
+appendFileSync(log, turn('xunji-check') + read(xunjiFile));
+assert.equal((await syncActivity(now)).added, 1);
+assert.equal(saveXunjiExecution('success', { threadId, turnId: 'xunji-check' }, now), true);
+const verified = activityReport(7, now, 'skill-executed', xunjiId);
+assert.equal(verified.total, 1);
+assert.equal(verified.log.rows[0].outcome, 'success');
+const allXunji = activityReport(7, now, 'all', xunjiId);
+assert.equal(allXunji.ranking.find((item) => item.id === xunjiId).count, 1, 'Two evidence sources do not duplicate a linked turn.');
+assert.equal(allXunji.log.total, 2);
+assert.ok(allXunji.log.rows.every((row) => row.threadId === threadId && row.turnId === 'xunji-check'));
+console.log('Skills tests passed: CRUD, archive, restart-safe capture, historical enrichment, PowerShell corroboration, and linked execution receipts.');
