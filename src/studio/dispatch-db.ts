@@ -162,17 +162,22 @@ export function categorizeTask(id: string, category: string) {
   } finally { db.close(); }
 }
 
-type AgendaRow = Omit<AgendaItem, 'important' | 'urgent' | 'done'> & { important: number; urgent: number; done: number };
+type AgendaRow = Omit<AgendaItem, 'important' | 'urgent' | 'done'> & { important: number; urgent: number; done: number; removed: number };
 
-export function agendaItems(month: string): AgendaItem[] {
+export function agendaForMonth(month: string) {
   const db = dispatchDatabase();
   try {
     const rows = db.prepare(`
-      SELECT id, title, day, start_time AS start, end_time AS end, notes, important, urgent, done
-      FROM agenda_items WHERE removed = 0 AND (day = '' OR substr(day, 1, 7) = ?)
+      SELECT id, title, day, start_time AS start, end_time AS end, notes, important, urgent, done, removed
+      FROM agenda_items WHERE day = '' OR substr(day, 1, 7) = ?
       ORDER BY day = '', day, start_time, id
     `).all(month) as unknown as AgendaRow[];
-    return rows.map((row) => ({ ...row, important: !!row.important, urgent: !!row.urgent, done: !!row.done }));
+    const agenda: AgendaItem[] = [], archivedAgenda: AgendaItem[] = [];
+    for (const { removed, important, urgent, done, ...row } of rows) {
+      const list = removed ? archivedAgenda : agenda;
+      list.push({ ...row, important: !!important, urgent: !!urgent, done: !!done });
+    }
+    return { agenda, archivedAgenda };
   } finally { db.close(); }
 }
 

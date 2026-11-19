@@ -1,6 +1,6 @@
 import type { APIContext, APIRoute } from 'astro';
 import { portalDay, twoCalendarWeeks, validDay } from '../data/dispatch';
-import { agendaItems, categorizeTask, changeAgenda, codexStats, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
+import { agendaForMonth, categorizeTask, changeAgenda, codexStats, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
 import { syncDispatchCodex } from './dispatch-codex';
 import { readGitActivity } from './dispatch-git';
 import { readGitHubCalendar } from './github-contributions';
@@ -40,7 +40,7 @@ export const GET: APIRoute = async (context) => {
     const dates = dateRange(context.url.searchParams.get('from') ?? fallback.from, context.url.searchParams.get('to') ?? fallback.to);
     const month = context.url.searchParams.get('month') ?? currentMonth();
     if (!validDay(month + '-01')) throw new DispatchInputError('Choose a valid calendar month.');
-    return json({ dates, today: portalDay(), ...codexStats(dates), agenda: agendaItems(month), training: trainingStats(dates, trainingConnected()) });
+    return json({ dates, today: portalDay(), ...codexStats(dates), ...agendaForMonth(month), training: trainingStats(dates, trainingConnected()) });
   } catch (error) { return errorResponse(error); }
 };
 

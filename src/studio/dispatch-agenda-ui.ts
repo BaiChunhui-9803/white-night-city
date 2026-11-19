@@ -1,15 +1,24 @@
 import type { AgendaItem } from '../data/dispatch';
-import { addCalendarDays, calendarGrid, dateCount, weekdays } from '../data/dispatch';
+import { addCalendarDays, calendarGrid, dateCount, stepCalendarMonth, validDay, weekdays } from '../data/dispatch';
 import { element } from '../scripts/render-record';
 
-export type AgendaView = 'calendar' | 'list' | 'matrix';
+const priorities = [
+  { key: 'important-urgent', important: true, urgent: true, title: 'Important · Urgent' },
+  { key: 'important', important: true, urgent: false, title: 'Important · Not urgent' },
+  { key: 'urgent', important: false, urgent: true, title: 'Not important · Urgent' },
+  { key: 'neither', important: false, urgent: false, title: 'Not important · Not urgent' },
+] as const;
+
+const priorityFor = (item: AgendaItem) => priorities.find((p) => p.important === item.important && p.urgent === item.urgent)!;
+type PrioritySection = { priority: ReturnType<typeof priorityFor>; items: AgendaItem[] };
+
 interface Navigation {
   month: string;
   today: string;
-  mode: AgendaView;
   editing: Partial<AgendaItem> | null;
-  moveMonth: (delta: number) => void;
-  modeChange: (mode: AgendaView) => void;
+  archiveOpen: boolean;
+  setMonth: (month: string) => void;
+  setArchiveOpen: (open: boolean) => void;
   edit: (item: Partial<AgendaItem> | null) => void;
   submit: (form: HTMLFormElement, id?: number) => void;
   update: (action: 'toggle-agenda' | 'archive-agenda', id: number) => void;
@@ -22,32 +31,36 @@ function button(text: string, action: () => void, css = 'dispatch-button') {
   return item;
 }
 
-function row(item: AgendaItem, nav: Navigation) {
+function row(item: AgendaItem, nav?: Navigation) {
   const shell = element('article', 'dispatch-plan-row');
   shell.dataset.done = String(item.done);
   const detail = element('div', 'dispatch-plan-info');
-  detail.append(button(item.title, () => nav.edit(item), 'dispatch-plan-title'),
+  const title = nav ? button(item.title, () => nav.edit(item), 'dispatch-plan-title') : element('strong', 'dispatch-plan-title', item.title);
+  detail.append(title,
     element('small', '', [item.day || 'Unscheduled', item.start && (item.start + (item.end ? '–' + item.end : ''))].filter(Boolean).join(' · ')));
   if (item.notes) detail.append(element('p', '', item.notes));
-  shell.append(detail, button(item.done ? 'Reopen' : 'Done', () => nav.update('toggle-agenda', item.id)));
+  shell.append(detail);
+  if (nav) shell.append(button(item.done ? 'Reopen' : 'Done', () => nav.update('toggle-agenda', item.id)));
   return shell;
 }
 
 function calendar(entries: AgendaItem[], nav: Navigation) {
-  const grid = element('div', 'dispatch-calendar');
+  const grid = element('div', 'dispatch-calendar dispatch-agenda-calendar');
   const dates = calendarGrid(nav.month, 6);
   for (const day of weekdays) grid.append(element('div', 'dispatch-weekday', day));
-  for (let index = 0; index < dateCount(dates); index++) {
+  const days = dateCount(dates);
+  for (let index = 0; index < days; index++) {
     const day = addCalendarDays(dates.from, index);
     const cell = element('div', 'dispatch-calendar-day');
     cell.dataset.outside = String(!day.startsWith(nav.month));
     cell.dataset.today = String(day === nav.today);
     const date = button(String(Number(day.slice(-2))), () => nav.edit({ day }), 'dispatch-date');
     date.setAttribute('aria-label', 'Add plan on ' + day);
+    if (day === nav.today) date.setAttribute('aria-current', 'date');
     cell.append(date);
     for (const item of entries.filter((candidate) => candidate.day === day)) {
       const event = button(item.title, () => nav.edit(item), 'dispatch-calendar-entry');
-      event.dataset.urgent = String(item.urgent);
+      event.dataset.priority = priorityFor(item).key;
       event.dataset.done = String(item.done);
       event.title = (item.start ? item.start + ' ' : '') + item.title;
       cell.append(event);
@@ -89,50 +102,95 @@ function editPlan(item: Partial<AgendaItem>, nav: Navigation) {
   return form;
 }
 
-export function showAgenda(target: HTMLElement, entries: AgendaItem[], nav: Navigation) {
-  target.replaceChildren();
-  const toolbar = element('div', 'dispatch-agenda-tools');
-  const modes = element('div', 'dispatch-view-switch');
-  for (const [type, label] of [['calendar', 'Calendar'], ['list', 'List'], ['matrix', 'Priority matrix']] as const) {
-    const item = button(label, () => nav.modeChange(type));
-    item.setAttribute('aria-pressed', String(nav.mode === type));
-    modes.append(item);
-  }
+function toolbar(nav: Navigation) {
+  const controls = element('div', 'dispatch-agenda-tools');
   const months = element('div', 'dispatch-month');
-  const prev = button('←', () => nav.moveMonth(-1)), next = button('→', () => nav.moveMonth(1));
+  const prev = button('←', () => nav.setMonth(stepCalendarMonth(nav.month, -1)));
+  const next = button('→', () => nav.setMonth(stepCalendarMonth(nav.month, 1)));
   prev.setAttribute('aria-label', 'Previous month');
   next.setAttribute('aria-label', 'Next month');
-  const label = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' })
-    .format(new Date(nav.month + '-01T12:00:00Z'));
-  months.append(prev, element('strong', '', label), next);
-  toolbar.append(modes, months, button('New plan', () => nav.edit({ day: nav.month === nav.today.slice(0, 7) ? nav.today : nav.month + '-01' }), 'dispatch-button dispatch-primary'));
-  target.append(toolbar);
-  if (nav.editing) target.append(editPlan(nav.editing, nav));
-  if (nav.mode === 'calendar') {
-    target.append(calendar(entries, nav));
-    const unscheduled = entries.filter((item) => !item.day);
-    if (unscheduled.length) {
-      const backlog = element('section', 'dispatch-agenda-list');
-      backlog.append(element('h4', '', 'Unscheduled'), ...unscheduled.map((item) => row(item, nav)));
-      target.append(backlog);
+  const picker = element('input', 'dispatch-agenda-month');
+  picker.type = 'month';
+  picker.value = nav.month;
+  picker.setAttribute('aria-label', 'Agenda month');
+  picker.addEventListener('change', () => {
+    if (validDay(picker.value + '-01')) nav.setMonth(picker.value);
+    else picker.value = nav.month;
+  });
+  months.append(prev, picker, next);
+  const defaultDay = nav.month === nav.today.slice(0, 7) ? nav.today : nav.month + '-01';
+  controls.append(months, button('New plan', () => nav.edit({ day: defaultDay }), 'dispatch-button dispatch-primary'));
+  return controls;
+}
+
+function matrix(groups: PrioritySection[], nav: Navigation) {
+  const grid = element('div', 'dispatch-matrix');
+  for (const { priority, items } of groups) {
+    const quadrant = element('section', 'dispatch-quadrant');
+    quadrant.dataset.priority = priority.key;
+    const header = element('header', 'dispatch-priority-heading');
+    const count = element('span', 'dispatch-priority-count', String(items.length));
+    count.setAttribute('aria-label', items.length + (items.length === 1 ? ' plan' : ' plans'));
+    header.append(element('h4', '', priority.title), count);
+    quadrant.append(header);
+    if (items.length) {
+      const list = element('ul', 'dispatch-priority-preview');
+      for (const item of items) {
+        const entry = element('li', '');
+        entry.dataset.done = String(item.done);
+        entry.append(button(item.title, () => nav.edit(item), 'dispatch-plan-title'));
+        list.append(entry);
+      }
+      quadrant.append(list);
     }
-  } else if (nav.mode === 'list') {
-    const list = element('div', 'dispatch-agenda-list');
-    if (entries.length) list.append(...entries.map((item) => row(item, nav)));
-    else list.append(element('p', 'dispatch-muted', 'No plans this month.'));
-    target.append(list);
-  } else {
-    const matrix = element('div', 'dispatch-matrix');
-    for (const [important, urgent, label] of [[true, true, 'Important · Urgent'], [true, false, 'Important · Not urgent'], [false, true, 'Not important · Urgent'], [false, false, 'Not important · Not urgent']] as const) {
-      const quadrant = element('section', 'dispatch-quadrant');
-      quadrant.dataset.important = String(important);
-      quadrant.dataset.urgent = String(urgent);
-      quadrant.append(element('h4', '', label));
-      const subset = entries.filter((item) => item.important === important && item.urgent === urgent);
-      if (subset.length) quadrant.append(...subset.map((item) => row(item, nav)));
-      else quadrant.append(element('p', 'dispatch-muted', 'No plans in this quadrant.'));
-      matrix.append(quadrant);
-    }
-    target.append(matrix);
+    grid.append(quadrant);
   }
+  return grid;
+}
+
+function lists(groups: PrioritySection[], nav: Navigation) {
+  const grid = element('div', 'dispatch-agenda-lists');
+  for (const { priority, items } of groups) {
+    const list = element('section', 'dispatch-agenda-list');
+    list.dataset.priority = priority.key;
+    list.append(element('h4', '', priority.title));
+    if (items.length) list.append(...items.map((item) => row(item, nav)));
+    else list.append(element('p', 'dispatch-muted', 'No plans.'));
+    grid.append(list);
+  }
+  return grid;
+}
+
+function archive(entries: AgendaItem[], nav: Navigation) {
+  const details = element('details', 'dispatch-agenda-archive');
+  details.open = nav.archiveOpen;
+  details.append(element('summary', '', 'Archived · ' + entries.length));
+  details.addEventListener('toggle', () => {
+    if (details.isConnected) nav.setArchiveOpen(details.open);
+  });
+  if (entries.length) {
+    const list = element('div', 'dispatch-archive-list');
+    list.append(...entries.map((item) => row(item)));
+    details.append(list);
+  } else details.append(element('p', 'dispatch-muted', 'No archived plans for this month.'));
+  return details;
+}
+
+export function showAgenda(target: HTMLElement, entries: AgendaItem[], archived: AgendaItem[], nav: Navigation) {
+  const workspace = element('div', 'dispatch-agenda-workspace');
+  workspace.append(toolbar(nav));
+  if (nav.editing) workspace.append(editPlan(nav.editing, nav));
+
+  const groups = priorities.map((priority) => ({ priority, items: entries.filter((item) => priorityFor(item) === priority) }));
+  const overview = element('div', 'dispatch-agenda-overview');
+  const calendarSection = element('section', '');
+  calendarSection.append(element('h3', 'dispatch-agenda-heading', 'Calendar'), calendar(entries, nav));
+  const prioritySection = element('section', '');
+  prioritySection.append(element('h3', 'dispatch-agenda-heading', 'Priority matrix'), matrix(groups, nav));
+  overview.append(calendarSection, prioritySection);
+
+  const plans = element('section', 'dispatch-agenda-plans');
+  plans.append(element('h3', 'dispatch-agenda-heading', 'Plans'), lists(groups, nav));
+  workspace.append(overview, plans, archive(archived, nav));
+  target.append(workspace);
 }

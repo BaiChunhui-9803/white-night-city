@@ -53,6 +53,7 @@ export interface DispatchState {
   tasks: TaskStats[];
   reviewed: { at: string; files: number; limited: boolean } | null;
   agenda: AgendaItem[];
+  archivedAgenda: AgendaItem[];
   training: { configured: boolean; items: TrainingItem[]; syncedAt: string | null; checkedDays: number; checkedDates: string[] };
 }
 

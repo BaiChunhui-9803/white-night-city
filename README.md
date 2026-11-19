@@ -1,6 +1,6 @@
 # White Night City / 白夜城
 
-当前版本为 **0.14.1**。英文、桌面优先的个人主页。左侧六处用于科研，右侧六处用于个人内容，Dispatch 位于光暗交界。小猫带访客到入口，随后可探索地下房间或打开 Dispatch 大屏。
+当前版本为 **0.15.0**。英文、桌面优先的个人主页。左侧六处用于科研，右侧六处用于个人内容，Dispatch 位于光暗交界。小猫带访客到入口，随后可探索地下房间或打开 Dispatch 大屏。
 
 ## 本地运行
 
@@ -28,7 +28,7 @@ npm run preview
 
 楼栋、楼层、房间和照片的关系见 [内容模型](docs/content-model.md)。
 
-[Dispatch](http://127.0.0.1:4321/#dispatch) 提供本机 Codex 用量、可切换的三种日程视图、训记训练月历、GitHub 贡献热力图和本地 Git 状态。Codex 默认区间是上周一到本周日。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
+[Dispatch](http://127.0.0.1:4321/#dispatch) 提供本机 Codex 用量、月度日程工作台、训记训练月历、GitHub 贡献热力图和本地 Git 状态。Codex 默认区间是上周一到本周日。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
 
 本地开发版的 **Studio → B02 Skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill。开发预览自动采集活动，矩形树图显示频次，日志可追溯到会话与回合。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
 
@@ -123,6 +123,7 @@ Cabinet、Studio 和 Dispatch 以施工场地显示，其余暂为待建地块�
 - `v0.13.0`：按场景标出字体，增加 Codex 最近活跃、训练月历和 Git 热力图。
 - `v0.14.0`：扩展排版选择，支持查看每日训练动作，并在 Laboratory 复用提交热力图。
 - `v0.14.1`：两处热力图沿用 GitHub 个人主页的逐日贡献数据。
+- `v0.15.0`：日历、四象限、事项列表和归档共用一个月度日程工作台。
 
 旧视觉保留在 Git 标签中。私钥、API Key 和私人材料不放入本仓库。
 

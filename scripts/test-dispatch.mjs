@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { addCalendarDays, calendarGrid, midnight, monthDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
 import { codexRecency, recencyScale } from '../src/data/codex-recency.ts';
-import { agendaItems, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
+import { agendaForMonth, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
 import { rolloutParser, syncDispatchCodex, taskMetadata } from '../src/studio/dispatch-codex.ts';
 import { parseGitStatus } from '../src/studio/dispatch-git.ts';
 import { parseGitHubCalendar } from '../src/studio/github-contributions.ts';
@@ -113,12 +113,17 @@ assert.throws(() => parseGitHubCalendar(profileDays.slice(1).join('\n')), /incom
 
 setAgenda({ title: 'Test plan', day: dates.from, important: true, urgent: true, start: '13:00', end: '13:30' });
 assert.throws(() => setAgenda({ title: 'Bad plan', day: dates.from, start: '13:30', end: '13:00' }), /valid date and time/);
-const [item] = agendaItems('2026-11');
+const [item] = agendaForMonth('2026-11').agenda;
 assert.ok(item.important && item.urgent && !item.done);
 changeAgenda(item.id, 'toggle');
-assert.equal(agendaItems('2026-11')[0].done, true);
+assert.equal(agendaForMonth('2026-11').agenda[0].done, true);
 changeAgenda(item.id, 'archive');
-assert.equal(agendaItems('2026-11').length, 0);
+assert.equal(agendaForMonth('2026-11').agenda.length, 0);
+assert.equal(agendaForMonth('2026-11').archivedAgenda[0].id, item.id);
+assert.ok(agendaForMonth('2026-11').archivedAgenda[0].done);
+assert.equal(agendaForMonth('2026-12').archivedAgenda.length, 0);
+setAgenda({ title: 'Unscheduled plan', important: false });
+assert.equal(agendaForMonth('2026-12').agenda[0].title, 'Unscheduled plan');
 
 const swimming = parseTraining(dates.from, { res: { trains: [{ title: 'Swimming', start: end, end: end + 1200000,
   movements: [{ name: 'Swimming', metrics: { distance: '700 m' } }] }] } });

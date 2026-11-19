@@ -3,7 +3,7 @@ import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalenda
   type AgendaItem, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
 import { codexCheckInterval, codexRecency, recencyScale } from '../data/codex-recency';
 import { element } from '../scripts/render-record';
-import { showAgenda, type AgendaView } from './dispatch-agenda-ui';
+import { showAgenda } from './dispatch-agenda-ui';
 import { loadGitActivity, showGit } from './dispatch-git-ui';
 import { metricAmount, renderSunbursts } from './dispatch-sunburst';
 import { showTraining } from './dispatch-training-ui';
@@ -53,14 +53,15 @@ export function mountDispatch(board: HTMLElement) {
   const lifetime = new AbortController();
   const now = portalDay();
   let codexDates = twoCalendarWeeks(now);
-  let agendaMonth = now.slice(0, 7);
+  const currentMonth = now.slice(0, 7);
   const view = new URLSearchParams(location.search);
   const initialView = view.get('view');
   let panel: Panel = initialView === 'training' || initialView === 'git' || initialView === 'agenda' ? initialView : 'codex';
   const requestedMonth = view.get('month') ?? '';
-  let trainingMonth = validDay(requestedMonth + '-01') && requestedMonth <= agendaMonth
-    ? requestedMonth : agendaMonth;
-  let agendaMode: AgendaView = 'calendar';
+  const monthInUrl = validDay(requestedMonth + '-01');
+  let agendaMonth = initialView === 'agenda' && monthInUrl ? requestedMonth : currentMonth;
+  let trainingMonth = initialView === 'training' && monthInUrl && requestedMonth <= currentMonth ? requestedMonth : currentMonth;
+  let archiveOpen = false;
   let editing: Partial<AgendaItem> | null = null;
   let state: DispatchState | null = null;
   let git: Awaited<ReturnType<typeof loadGitActivity>> | null = null;
@@ -260,20 +261,23 @@ export function mountDispatch(board: HTMLElement) {
   }
 
   function agendaPanel(data: DispatchState) {
-    showAgenda(content, data.agenda, {
-      today: data.today, month: agendaMonth, mode: agendaMode, editing,
-      moveMonth(delta) {
-        agendaMonth = stepCalendarMonth(agendaMonth, delta);
+    showAgenda(content, data.agenda, data.archivedAgenda, {
+      today: data.today, month: agendaMonth, editing, archiveOpen,
+      setMonth(month) {
+        if (month === agendaMonth || !validDay(month + '-01')) return;
+        agendaMonth = month;
         editing = null;
         refresh('Loading agenda…');
       },
-      modeChange(mode) { agendaMode = mode; render(); },
+      setArchiveOpen(open) { archiveOpen = open; },
       edit(item) { editing = item; render(); if (item) content.querySelector<HTMLInputElement>('input[name="title"]')?.focus(); },
       submit(form, id) {
+        const submitted = editing;
         const values = new FormData(form);
         const fields = Object.fromEntries(['title', 'day', 'start', 'end', 'notes'].map((key) => [key, values.get(key) ?? '']));
         const flags = Object.fromEntries(['important', 'urgent', 'done'].map((key) => [key, values.has(key)]));
         void act({ action: 'save-agenda', id, ...fields, ...flags }, 'Saving plan…', () => 'Plan saved.', () => {
+          if (editing !== submitted) return;
           editing = null;
           if (fields.day && typeof fields.day === 'string') agendaMonth = fields.day.slice(0, 7);
         });
