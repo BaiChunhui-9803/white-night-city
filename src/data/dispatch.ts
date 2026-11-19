@@ -37,6 +37,16 @@ export interface TrainingItem {
   distance: number | null;
   distanceUnit: string | null;
 }
+
+export interface WorkoutValue { label: string; value: string }
+export interface WorkoutSet {
+  label: string;
+  values: WorkoutValue[];
+  parts: { name: string; values: WorkoutValue[] }[];
+}
+export interface WorkoutMovement { name: string; values: WorkoutValue[]; sets: WorkoutSet[] }
+export interface TrainingSessionDetail extends TrainingItem { movements: WorkoutMovement[] }
+export interface TrainingDayDetail { day: string; sessions: TrainingSessionDetail[] }
 export interface DispatchState {
   dates: Dates;
   today: string;

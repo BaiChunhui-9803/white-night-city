@@ -16,9 +16,53 @@ import '@fontsource/spectral/latin-400.css';
 import '../styles/font-design.css';
 import { designFontFamilies, designFontRoles } from '../data/typography';
 
-const families = new Map<string, string>(designFontFamilies.flatMap(({ fonts, fallback }) =>
-  fonts.map(([id, name]) => [id, `"${name}", ${fallback}`] as const)));
+const families = new Map<string, { name: string; fallback: string }>(designFontFamilies.flatMap(({ fonts, fallback }) =>
+  fonts.map(([id, name]) => [id, { name, fallback }] as const)));
 const storageKey = 'wnight-design-fonts';
+
+function visible(node: Element) {
+  return !node.closest('[inert], [hidden], .sr-only, dialog')
+    && node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible';
+}
+
+function usedFonts() {
+  const used = new Set<string>();
+  const symbols = [...document.querySelectorAll<SVGUseElement>('svg use')].filter(visible)
+    .map((use) => document.getElementById(use.href.baseVal.slice(1))).filter(Boolean);
+  const normalize = (family: string) => family.replace(/['"\s]/g, '').toLowerCase();
+  const root = getComputedStyle(document.documentElement);
+  function visit(rules: CSSRuleList) {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule && !matchMedia(rule.conditionText).matches) continue;
+      if (rule instanceof CSSSupportsRule && !CSS.supports(rule.conditionText)) continue;
+      if (rule instanceof CSSGroupingRule) visit(rule.cssRules);
+      if (!(rule instanceof CSSStyleRule)) continue;
+      const family = rule.style.fontFamily || rule.style.font;
+      const match = /var\(--(font-([a-z-]+)|mono)\)/.exec(family);
+      if (!match) continue;
+      const id = match[2] ?? 'monospace';
+      if (used.has(id)) continue;
+      const expected = normalize(root.getPropertyValue('--' + match[1]));
+      for (const node of document.querySelectorAll(rule.selectorText)) {
+        const painted = node.closest('defs') ? symbols.some((symbol) => symbol?.contains(node)) : visible(node);
+        const text = node.textContent?.trim() || node.matches('input:not([type="checkbox"], [type="radio"]), textarea, select');
+        if (painted && text && normalize(getComputedStyle(node).fontFamily) === expected) { used.add(id); break; }
+      }
+    }
+  }
+  for (const sheet of document.styleSheets) {
+    try { if (!sheet.disabled) visit(sheet.cssRules); } catch { /* A cross-origin stylesheet can expose no rules. */ }
+  }
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (/\p{Script=Han}/u.test(node.textContent ?? '') && node.parentElement && visible(node.parentElement)) {
+      used.add('chinese');
+      break;
+    }
+  }
+  return used;
+}
 
 export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogElement, signal: AbortSignal) {
   const fields = designFontRoles.flatMap(({ roles }) => roles.map((role) => ({
@@ -26,20 +70,19 @@ export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogEl
   })));
   const style = document.documentElement.style;
   const options = { signal };
-  const context = panel.querySelector<HTMLElement>('.font-context')!;
+  const filter = panel.querySelector<HTMLInputElement>('#font-view-only')!;
 
   function markCurrentFonts() {
     if (!panel.open) return;
-    let current = false;
+    const used = usedFonts();
     for (const field of fields) {
-      const visible = [...document.querySelectorAll(field.selector)].some((node) =>
-        !node.closest('[inert], [hidden], [aria-hidden="true"]:not(svg, svg *), dialog')
-        && node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible'
-        && (node instanceof SVGUseElement || !!node.textContent?.trim()));
-      field.select.closest('label')!.toggleAttribute('data-current', visible);
-      current ||= visible;
+      const row = field.select.closest('label')!;
+      row.toggleAttribute('data-current', used.has(field.id));
+      row.hidden = filter.checked && !used.has(field.id);
     }
-    context.textContent = current ? 'Framed fonts are used in this view.' : 'This view uses fixed fonts.';
+    for (const group of panel.querySelectorAll<HTMLFieldSetElement>('.font-design-group')) {
+      group.hidden = filter.checked && !group.querySelector('label:not([hidden])');
+    }
   }
 
   let pendingView = 0;
@@ -60,8 +103,10 @@ export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogEl
     for (const { id, select, defaultFamily } of fields) {
       const family = families.get(select.value);
       const property = '--font-' + id;
-      if (family && select.value !== defaultFamily) style.setProperty(property, family);
-      else style.removeProperty(property);
+      if (!family || select.value === defaultFamily) style.removeProperty(property);
+      else style.setProperty(property, id === 'chinese'
+        ? '"' + family.name + '", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC"'
+        : '"' + family.name + '", var(--font-chinese), ' + family.fallback);
     }
   }
 
@@ -69,16 +114,20 @@ export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogEl
   try { saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null'); } catch {}
   for (const { id, select, defaultFamily } of fields) {
     const value = saved?.[id];
-    select.value = typeof value === 'string' && families.has(value) ? value : defaultFamily;
+    select.value = typeof value === 'string' && [...select.options].some((option) => option.value === value) ? value : defaultFamily;
   }
   apply();
 
   const save = () => {
     apply();
+    markCurrentFonts();
     const values = Object.fromEntries(fields.map(({ id, select }) => [id, select.value]));
     try { localStorage.setItem(storageKey, JSON.stringify(values)); } catch {}
   };
-  panel.addEventListener('change', save, options);
+  panel.addEventListener('change', (event) => {
+    if (event.target === filter) markCurrentFonts();
+    else if (event.target instanceof HTMLSelectElement) save();
+  }, options);
   panel.querySelector('#reset-font-design')?.addEventListener('click', () => {
     for (const { select, defaultFamily } of fields) select.value = defaultFamily;
     save();
@@ -89,7 +138,7 @@ export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogEl
     markCurrentFonts();
     observer.observe(document.body, {
       subtree: true, childList: true, characterData: true, attributes: true,
-      attributeFilter: ['inert', 'hidden', 'aria-hidden', 'data-view', 'data-sidebar'],
+      attributeFilter: ['inert', 'hidden', 'open', 'aria-hidden', 'data-view', 'data-sidebar'],
     });
     const first = panel.querySelector<HTMLSelectElement>('.font-choice[data-current] select') ?? fields[0].select;
     first.focus({ preventScroll: true });

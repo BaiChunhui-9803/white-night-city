@@ -1,6 +1,6 @@
 {
   "name": "white-night-city",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "check": "astro check",
     "skills:collect": "node scripts/collect-skill-activity.mjs",
     "skills:check-xunji": "node scripts/check-xunji-skill.mjs",
-    "test": "node scripts/test-city.mjs && node scripts/test-content.mjs && node scripts/test-skills.mjs && node scripts/test-dispatch.mjs"
+    "test": "node scripts/test-city.mjs && node scripts/test-content.mjs && node scripts/test-skills.mjs && node scripts/test-dispatch.mjs && node scripts/test-typography.mjs"
   },
   "dependencies": {
     "@fontsource/cinzel": "5.3.0",

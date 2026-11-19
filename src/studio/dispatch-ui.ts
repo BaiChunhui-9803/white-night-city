@@ -1,10 +1,10 @@
 import '../styles/dispatch.css';
 import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, twoCalendarWeeks, validDay,
-  type AgendaItem, type DispatchState, type GitActivity, type TaskCategory } from '../data/dispatch';
+  type AgendaItem, type DispatchState, type GitActivity, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
 import { codexCheckInterval, codexRecency, recencyScale } from '../data/codex-recency';
 import { element } from '../scripts/render-record';
 import { showAgenda, type AgendaView } from './dispatch-agenda-ui';
-import { showGit } from './dispatch-git-ui';
+import { loadGitActivity, showGit } from './dispatch-git-ui';
 import { metricAmount, renderSunbursts } from './dispatch-sunburst';
 import { showTraining } from './dispatch-training-ui';
 
@@ -114,7 +114,7 @@ export function mountDispatch(board: HTMLElement) {
   async function load(background = false) {
     const ticket = ++sequence;
     if (panel === 'git') {
-      const current = await request<GitActivity>('?view=git');
+      const current = await loadGitActivity(lifetime.signal);
       if (lifetime.signal.aborted || ticket !== sequence) return false;
       git = current;
     } else {
@@ -330,7 +330,9 @@ export function mountDispatch(board: HTMLElement) {
     if (panel === 'git' && git) showGit(content, git);
     else if (panel === 'codex' && state) codexPanel(state);
     else if (panel === 'agenda' && state) agendaPanel(state);
-    else if (panel === 'training' && state) showTraining(content, state, trainingMonth);
+    else if (panel === 'training' && state) {
+      showTraining(content, state, trainingMonth, (day) => request<TrainingDayDetail>('', { action: 'training-detail', day }));
+    }
   }
 
   frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]').forEach((button) => button.addEventListener('click', () => {

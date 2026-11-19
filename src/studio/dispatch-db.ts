@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { contentDirectory } from '../db/content.ts';
 import {
   categories, dateCount, dayMilliseconds, midnight, portalDay, validDay,
-  type AgendaItem, type Dates, type TaskCategory, type TaskStats, type TrainingItem,
+  type AgendaItem, type Dates, type TaskCategory, type TaskStats, type TrainingDayDetail, type TrainingItem, type TrainingSessionDetail,
 } from '../data/dispatch.ts';
 
 export class DispatchInputError extends Error {}
@@ -55,6 +55,9 @@ export function dispatchDatabase() {
         seconds REAL, distance REAL, distance_unit TEXT
       ) STRICT;
       CREATE INDEX IF NOT EXISTS training_dates ON training_items(day);
+      CREATE TABLE IF NOT EXISTS training_details (
+        day TEXT PRIMARY KEY REFERENCES training_days(day), synced_ms INTEGER NOT NULL, sessions TEXT NOT NULL
+      ) STRICT;
     `);
     if (db.prepare('PRAGMA user_version').get()?.user_version !== 2) {
       db.exec('BEGIN IMMEDIATE');
@@ -206,7 +209,7 @@ export function changeAgenda(id: unknown, action: 'toggle' | 'archive') {
   } finally { db.close(); }
 }
 
-export function cacheTraining(day: string, items: TrainingItem[], now = Date.now()) {
+export function cacheTraining(day: string, items: TrainingItem[], now = Date.now(), details?: TrainingSessionDetail[]) {
   const db = dispatchDatabase();
   try {
     db.exec('BEGIN IMMEDIATE');
@@ -219,7 +222,22 @@ export function cacheTraining(day: string, items: TrainingItem[], now = Date.now
     for (const item of items) {
       insert.run(item.id, day, item.title, item.kind, item.seconds, item.distance, item.distanceUnit, item.startedAt, item.endedAt);
     }
+    if (details) db.prepare(`
+      INSERT INTO training_details VALUES (?, ?, ?)
+      ON CONFLICT(day) DO UPDATE SET synced_ms = excluded.synced_ms, sessions = excluded.sessions
+    `).run(day, now, JSON.stringify(details));
     db.exec('COMMIT');
+  } finally { db.close(); }
+}
+
+export function trainingDetail(day: string): TrainingDayDetail | null {
+  const db = dispatchDatabase();
+  try {
+    const row = db.prepare(`
+      SELECT d.sessions FROM training_details d JOIN training_days t ON t.day = d.day
+      WHERE d.day = ? AND d.synced_ms >= t.synced_ms
+    `).get(day);
+    return row ? { day, sessions: JSON.parse(String(row.sessions)) as TrainingSessionDetail[] } : null;
   } finally { db.close(); }
 }
 

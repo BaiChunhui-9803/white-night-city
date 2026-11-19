@@ -32,43 +32,98 @@ export const designFontFamilies = [
       ['space-mono', 'Space Mono'],
     ],
   },
+  {
+    label: 'Chinese system fonts', fallback: 'sans-serif',
+    fonts: [
+      ['yahei', 'Microsoft YaHei'],
+      ['dengxian', 'DengXian'],
+      ['simsun', 'SimSun'],
+      ['simhei', 'SimHei'],
+      ['kaiti', 'KaiTi'],
+      ['fangsong', 'FangSong'],
+    ],
+  },
 ] as const;
 
 export const designFontRoles = [
   {
+    label: 'Site defaults',
+    roles: [
+      { id: 'interface', label: 'Interface text', defaultFamily: 'ibm-plex-mono' },
+      { id: 'monospace', label: 'Monospace', defaultFamily: 'ibm-plex-mono' },
+      { id: 'chinese', label: 'Chinese fallback', defaultFamily: 'yahei' },
+    ],
+  },
+  {
     label: 'City',
     roles: [
-      { id: 'city-title', label: 'City title', defaultFamily: 'cinzel', selector: 'use[href="#city-lettering"]' },
-      { id: 'interior-title', label: 'Interior titles', defaultFamily: 'cinzel', selector: '.interior-lead > h2, .wall-header h2, .basement-header h2' },
-      { id: 'panel-heading', label: 'Panel headings', defaultFamily: 'cinzel',
-        selector: '.module-sidebar h2, .workshop-editor h3, .skill-activity-heading h3, .skill-timeline h3, .layout-editor form h2, .dispatch-content :is(h3, h4)' },
+      { id: 'city-title', label: 'City title', defaultFamily: 'cinzel' },
+      { id: 'city-subtitle', label: 'City subtitle', defaultFamily: 'ibm-plex-mono' },
+      { id: 'building-name', label: 'Building names', defaultFamily: 'cinzel' },
+      { id: 'district', label: 'District names', defaultFamily: 'ibm-plex-mono' },
+      { id: 'brand', label: 'Header wordmark', defaultFamily: 'ibm-plex-mono' },
+      { id: 'map-number', label: 'Map and plot numbers', defaultFamily: 'ibm-plex-mono' },
+      { id: 'map-status', label: 'Street status', defaultFamily: 'ibm-plex-mono' },
+      { id: 'shortcut', label: 'Keyboard shortcuts', defaultFamily: 'ibm-plex-mono' },
+    ],
+  },
+  {
+    label: 'Rooms',
+    roles: [
+      { id: 'interior-title', label: 'Interior titles', defaultFamily: 'cinzel' },
+      { id: 'floor-number', label: 'Floor numbers', defaultFamily: 'ibm-plex-mono' },
+      { id: 'floor-name', label: 'Floor names', defaultFamily: 'ibm-plex-mono' },
+      { id: 'room-name', label: 'Door names', defaultFamily: 'ibm-plex-mono' },
+      { id: 'room-status', label: 'Door and floor labels', defaultFamily: 'ibm-plex-mono' },
+      { id: 'breadcrumb', label: 'Location trail', defaultFamily: 'ibm-plex-mono' },
+    ],
+  },
+  {
+    label: 'Controls',
+    roles: [
+      { id: 'navigation', label: 'Navigation and tabs', defaultFamily: 'ibm-plex-mono' },
+      { id: 'button', label: 'Actions and links', defaultFamily: 'ibm-plex-mono' },
+      { id: 'field', label: 'Fields and controls', defaultFamily: 'ibm-plex-mono' },
+      { id: 'label', label: 'Small labels and tags', defaultFamily: 'ibm-plex-mono' },
+      { id: 'feedback', label: 'Status and notices', defaultFamily: 'ibm-plex-mono' },
+    ],
+  },
+  {
+    label: 'Dashboards',
+    roles: [
+      { id: 'panel-heading', label: 'Panel headings', defaultFamily: 'cinzel' },
+      { id: 'chart-label', label: 'Chart labels', defaultFamily: 'ibm-plex-mono' },
+      { id: 'metrics', label: 'Metrics and counts', defaultFamily: 'ibm-plex-mono' },
+      { id: 'date', label: 'Dates and times', defaultFamily: 'ibm-plex-mono' },
+      { id: 'table-heading', label: 'Table headings', defaultFamily: 'ibm-plex-mono' },
+      { id: 'table-text', label: 'Table text', defaultFamily: 'ibm-plex-mono' },
+      { id: 'workout-title', label: 'Workouts and exercises', defaultFamily: 'ibm-plex-mono' },
     ],
   },
   {
     label: 'Records',
     roles: [
-      { id: 'section-heading', label: 'Section headings', defaultFamily: 'cinzel', selector: '.section-intro h2, .article-prose h2' },
-      { id: 'introduction', label: 'Introductions', defaultFamily: 'geist',
-        selector: '#selected-summary, .section-lead, .reading-welcome > p:not(.eyebrow), .reading-district > header > p:last-child, .interior-lead > p:not(.eyebrow), .wall-description, .article-subtitle' },
-      { id: 'card-title', label: 'Card titles', defaultFamily: 'geist', selector: '.content-card h3, .repo-heading h4' },
-      { id: 'card-text', label: 'Card text', defaultFamily: 'geist', selector: '.content-card > p, .repo-history a' },
+      { id: 'section-heading', label: 'Section headings', defaultFamily: 'cinzel' },
+      { id: 'introduction', label: 'Introductions', defaultFamily: 'geist' },
+      { id: 'card-title', label: 'Card titles', defaultFamily: 'geist' },
+      { id: 'card-text', label: 'Card text', defaultFamily: 'geist' },
     ],
   },
   {
     label: 'Photo wall',
     roles: [
-      { id: 'photo-title', label: 'Entry titles', defaultFamily: 'cinzel', selector: '.timeline-caption h3' },
-      { id: 'photo-caption', label: 'Captions', defaultFamily: 'geist', selector: '.timeline-caption p' },
+      { id: 'photo-title', label: 'Entry titles', defaultFamily: 'cinzel' },
+      { id: 'photo-caption', label: 'Captions', defaultFamily: 'geist' },
     ],
   },
   {
     label: 'Reading',
     roles: [
-      { id: 'page-title', label: 'Page titles', defaultFamily: 'cinzel', selector: '.reading-welcome h1, .article-header h1, .not-found h1, .layout-editor h1, .photo-studio h1' },
-      { id: 'article-body', label: 'Article text', defaultFamily: 'geist', selector: '.article-prose' },
-      { id: 'article-opening', label: 'Article opening', defaultFamily: 'cinzel', selector: '.article-opening' },
-      { id: 'article-quote', label: 'Quotes', defaultFamily: 'cinzel', selector: '.article-prose blockquote' },
-      { id: 'article-signature', label: 'Signature', defaultFamily: 'cinzel', selector: '.article-signature' },
+      { id: 'page-title', label: 'Page titles', defaultFamily: 'cinzel' },
+      { id: 'article-body', label: 'Article text', defaultFamily: 'geist' },
+      { id: 'article-opening', label: 'Article opening', defaultFamily: 'cinzel' },
+      { id: 'article-quote', label: 'Quotes', defaultFamily: 'cinzel' },
+      { id: 'article-signature', label: 'Signature', defaultFamily: 'cinzel' },
     ],
   },
 ] as const;

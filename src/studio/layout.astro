@@ -72,6 +72,7 @@ const saved = Astro.url.searchParams.get('saved') === '1' && !error;
   form h2 { font: 400 29px/1.1 var(--font-panel-heading); margin-bottom: 9px; }
   label { color: var(--muted); font-size: 12px; }
   select, input[type="number"] { color: var(--ink); background: var(--page); border: 1px solid var(--line); padding: 9px; font: inherit; }
+  select, input[type="number"] { font-family: var(--font-field); }
   .layout-help { font-size: 12px; margin: 2px 0 9px; }
   .layout-notice { padding: 9px 14px; margin-top: 15px; border-left: 2px solid var(--accent); background: var(--surface); }
   .layout-notice a { text-decoration: underline; text-underline-offset: 3px; }

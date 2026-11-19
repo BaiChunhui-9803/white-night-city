@@ -1,8 +1,15 @@
+import '../styles/dispatch.css';
 import { addCalendarDays, dateCount, mondayOf, type GitActivity } from '../data/dispatch';
 import { element } from '../scripts/render-record';
 
 const monthName = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
 const level = (count: number) => count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : count <= 6 ? 3 : 4;
+
+export async function loadGitActivity(signal: AbortSignal): Promise<GitActivity> {
+  const response = await fetch('/studio/dispatch.json?view=git', { signal });
+  if (!response.ok) throw new Error('The local Git repository could not be read.');
+  return response.json();
+}
 
 export function showGit(content: HTMLElement, data: GitActivity) {
   const section = element('section', 'dispatch-git');
@@ -18,8 +25,11 @@ export function showGit(content: HTMLElement, data: GitActivity) {
     item.append(element('dt', '', label), element('dd', '', value));
     stats.append(item);
   }
-  section.append(stats);
+  section.append(stats, gitHeatmap(data));
+  content.append(section);
+}
 
+export function gitHeatmap(data: Pick<GitActivity, 'dates' | 'counts'>) {
   const history = element('figure', 'dispatch-git-history');
   const total = Object.values(data.counts).reduce((sum, count) => sum + count, 0);
   const firstWeek = mondayOf(data.dates.from);
@@ -75,6 +85,20 @@ export function showGit(content: HTMLElement, data: GitActivity) {
   const caption = element('div', 'dispatch-git-caption');
   caption.append(focus, legend);
   history.append(viewport, caption);
-  section.append(history);
-  content.append(section);
+  return history;
+}
+
+export function mountLaboratoryGit(target: HTMLElement) {
+  const lifetime = new AbortController();
+  target.append(element('h3', '', 'Git activity'));
+  const status = element('p', 'dispatch-muted', 'Reading the local Git repository…');
+  status.setAttribute('role', 'status');
+  target.append(status);
+  void loadGitActivity(lifetime.signal).then((data) => {
+    if (!target.isConnected || lifetime.signal.aborted) return;
+    status.replaceWith(gitHeatmap(data));
+  }).catch(() => {
+    if (!lifetime.signal.aborted) status.textContent = 'Local Git activity is unavailable.';
+  });
+  return () => lifetime.abort();
 }

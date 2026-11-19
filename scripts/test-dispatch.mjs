@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { calendarGrid, midnight, monthDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
 import { codexRecency, recencyScale } from '../src/data/codex-recency.ts';
-import { agendaItems, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingStats } from '../src/studio/dispatch-db.ts';
+import { agendaItems, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
 import { rolloutParser, syncDispatchCodex, taskMetadata } from '../src/studio/dispatch-codex.ts';
 import { parseGitStatus } from '../src/studio/dispatch-git.ts';
 import { parseTraining } from '../src/studio/dispatch-xunji.ts';
@@ -111,9 +111,18 @@ const swimming = parseTraining(dates.from, { res: { trains: [{ title: 'Swimming'
 assert.equal(swimming[0].seconds, 1200);
 assert.equal(swimming[0].distanceUnit, 'm');
 assert.equal(swimming[0].kind, 'swimming');
-cacheTraining(dates.from, swimming);
-cacheTraining(dates.from, swimming);
-assert.deepEqual(trainingStats(dates, true).items.map((row) => ({ ...row })), swimming);
+assert.deepEqual(swimming[0].movements[0].values, [{ label: 'Distance', value: '700 m' }]);
+cacheTraining(dates.from, swimming, end, swimming);
+cacheTraining(dates.from, swimming, end + 1, swimming);
+assert.deepEqual(trainingDetail(dates.from).sessions, swimming);
+const { movements, ...summary } = swimming[0];
+assert.deepEqual(trainingStats(dates, true).items.map((row) => ({ ...row })), [summary]);
+const strength = parseTraining(dates.from, { res: { trains: [{ title: 'Strength', movements: [
+  { name: 'Bench press', sets: [{ weight: '40', unit: 'kg', reps: '10' }] },
+  { name: 'Superset', sets: [{ items: [{ name: 'Pull-up', set: { reps: '8', selfWeight: true } }] }] },
+] }] } })[0];
+assert.deepEqual(strength.movements[0].sets[0].values, [{ label: 'Weight', value: '40 kg' }, { label: 'Reps', value: '10' }]);
+assert.equal(strength.movements[1].sets[0].parts[0].values[0].value, 'Bodyweight');
 const crossMidnight = parseTraining(dates.from, { res: { trains: [{
   start: String((midnight(dates.from) + 23 * 3_600_000 + 30 * 60_000) / 1000), end: '2026-11-19T00:10:00+08:00',
 }] } })[0];

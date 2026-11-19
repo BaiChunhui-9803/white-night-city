@@ -3,7 +3,7 @@ import { portalDay, twoCalendarWeeks, validDay } from '../data/dispatch';
 import { agendaItems, categorizeTask, changeAgenda, codexStats, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
 import { syncDispatchCodex } from './dispatch-codex';
 import { readGitActivity } from './dispatch-git';
-import { syncXunji, trainingConnected } from './dispatch-xunji';
+import { readTrainingDetail, syncXunji, trainingConnected } from './dispatch-xunji';
 
 export const prerender = false;
 
@@ -52,6 +52,7 @@ export const POST: APIRoute = async (context) => {
     switch (data?.action) {
       case 'sync-codex': return json(await syncDispatchCodex(dateRange(data.from, data.to), data.automatic === true));
       case 'sync-training': return json(await syncXunji(dateRange(data.from, data.to), data.today === true));
+      case 'training-detail': return json(await readTrainingDetail(data.day));
       case 'category': categorizeTask(String(data.id), String(data.category)); break;
       case 'save-agenda': setAgenda(data); break;
       case 'toggle-agenda': changeAgenda(data.id, 'toggle'); break;

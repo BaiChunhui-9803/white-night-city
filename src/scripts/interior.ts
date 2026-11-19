@@ -77,7 +77,18 @@ export class Interior {
       if (room.kind === 'timeline') this.showWall(room, floor);
       else if (room.kind === 'skills') this.showSkills(room);
       else if (room.kind === 'reserved') this.showReserved(room);
-      else renderRecord(building, this.content);
+      else {
+        renderRecord(building, this.content);
+        if (import.meta.env.DEV && building.id === 'projects' && floor.slug === 'records' && room.slug === 'archive') {
+          const git = element('section', 'laboratory-git dispatch-git');
+          const intro = this.content.querySelector('.section-intro');
+          if (intro) intro.after(git);
+          else this.content.prepend(git);
+          void import('../studio/dispatch-git-ui').then(({ mountLaboratoryGit }) => {
+            if (git.isConnected) this.closeRoom = mountLaboratoryGit(git);
+          }).catch(() => { if (git.isConnected) git.append(element('p', 'dispatch-muted', 'Local Git activity is unavailable.')); });
+        }
+      }
     } else if (floor) {
       this.showBasement(building, floor);
     }
