@@ -30,7 +30,7 @@
 .workshop-skill-row strong { overflow-wrap: anywhere; font-size: 12px; font-weight: 560; }
 .workshop-skill-row small { color: var(--muted); font: 9px/1.4 var(--mono); }
 .workshop-editor { display: flex; flex-direction: column; min-width: 0; padding: 15px; }
-.workshop-editor h3, .skill-usage-ranking h3 { font: 400 27px/1.2 var(--display); }
+.workshop-editor h3, .skill-usage-ranking h3 { font: 400 27px/1.2 var(--font-panel-heading); }
 .skill-location { color: var(--muted); font: 9px/1.5 var(--mono); margin: 5px 0 10px; overflow-wrap: anywhere; }
 .skill-markdown { width: 100%; min-height: clamp(185px, 36vh, 435px); resize: vertical; }
 .skill-markdown[readonly] { color: #a6b6ba; }
@@ -43,7 +43,7 @@
 .activity-tools label { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
 .skill-activity-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 1.5fr; gap: 14px; margin: 16px 0 10px; }
 .skill-activity-totals > div { padding: 9px 0 10px; border-top: 1px solid #40545a; }
-.skill-activity-totals strong { display: block; color: #e8e6d8; font: 400 36px/1.1 var(--display); }
+.skill-activity-totals strong { display: block; color: #e8e6d8; font: 400 36px/1.1 var(--mono); }
 .skill-activity-totals span, .skill-period small { color: var(--muted); font: 10px/1.5 var(--mono); }
 .skill-period small { display: block; margin-top: 7px; }
 .skill-chart { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 4px; height: 124px; border-bottom: 1px solid #43585d; margin: 12px 0 24px; }
@@ -53,7 +53,7 @@
 .skill-chart-day span { font: 8px/1 var(--mono); min-height: 10px; white-space: nowrap; }
 .skill-activity-overview { display: grid; grid-template-columns: 1.55fr minmax(180px, 1fr); gap: 14px; }
 .skill-activity-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px; margin-bottom: 8px; }
-.skill-activity-heading h3, .skill-timeline h3 { font: 400 18px/1.35 var(--display); }
+.skill-activity-heading h3, .skill-timeline h3 { font: 400 18px/1.35 var(--font-panel-heading); }
 .skill-activity-heading > span { color: var(--muted); font: 10px/1.4 var(--mono); }
 .skill-treemap { height: 182px; position: relative; overflow: hidden; border: 1px solid #405751; }
 .skill-treemap-cell {

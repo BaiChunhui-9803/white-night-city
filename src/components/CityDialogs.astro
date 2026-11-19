@@ -1,5 +1,6 @@
 ---
 import { readCity } from '../db/content';
+import { designFontFamilies, designFontRoles } from '../data/typography';
 import Icon from './Icon.astro';
 interface Props { interactive?: boolean; studio?: boolean; }
 const { interactive = false, studio = import.meta.env.DEV } = Astro.props;
@@ -23,30 +24,29 @@ const { records: places } = readCity();
   <div class="pause-bottom"><button type="button" id="resume-world" class="bracket-button">Return <Icon name="play" size={13} /></button><a href="/reading/" class="text-link">Text index <Icon name="external" size={12} /></a></div>
 </dialog>
 {studio && <dialog id="font-design" class="font-design" aria-labelledby="font-design-title">
-  <div class="font-design-heading"><div><p class="eyebrow">DESIGN PREVIEW</p><h2 id="font-design-title">Typography</h2></div><button type="button" class="icon-button" id="close-font-design" aria-label="Close typography preview"><Icon name="close" size={17} /></button></div>
-  <dl class="font-fixed"><div><dt>Headings</dt><dd>Cinzel</dd></div></dl>
-  <label for="building-sign-font">Building names</label>
-  <select id="building-sign-font">
-    <option value="geist">Geist</option>
-    <option value="barlow">Barlow</option>
-    <option value="archivo-narrow">Archivo Narrow</option>
-    <option value="barlow-condensed">Barlow Condensed</option>
-    <option value="cinzel">Cinzel</option>
-    <option value="dm-serif-text">DM Serif Text</option>
-    <option value="fahkwang">Fahkwang</option>
-    <option value="ibm-plex-mono">IBM Plex Mono</option>
-  </select>
-  <label for="interface-body-font">Interface text</label>
-  <select id="interface-body-font">
-    <option value="geist">Geist</option>
-    <option value="barlow">Barlow</option>
-    <option value="ibm-plex-mono">IBM Plex Mono</option>
-  </select>
-  <label for="interface-mono-font">Monospace</label>
-  <select id="interface-mono-font">
-    <option value="ibm-plex-mono">IBM Plex Mono</option>
-    <option value="space-mono">Space Mono</option>
-  </select>
+  <header class="font-design-heading">
+    <h2 id="font-design-title">Typography</h2>
+    <button type="button" class="icon-button" id="close-font-design" aria-label="Close typography preview"><Icon name="close" size={17} /></button>
+  </header>
+  <div class="font-design-fields">
+    {designFontRoles.map((group) => (
+      <fieldset class="font-design-group">
+        <legend>{group.label}</legend>
+        {group.roles.map((role) => (
+          <label class="font-choice">
+            {role.label}
+            <select id={'font-' + role.id}>
+              {designFontFamilies.map(({ label, fonts }) => (
+                <optgroup label={label}>
+                  {fonts.map(([id, family]) => <option value={id} selected={id === role.defaultFamily}>{family}</option>)}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+        ))}
+      </fieldset>
+    ))}
+  </div>
   <button type="button" class="text-link" id="reset-font-design"><Icon name="reset" size={13} /> Reset to project defaults</button>
 </dialog>}
 <div class="toast" role="status" aria-live="polite" id="toast"></div>

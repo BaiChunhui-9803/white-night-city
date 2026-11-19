@@ -3,28 +3,41 @@
   inset: 57px clamp(14px, 3.2vw, 52px) auto auto;
   margin: 0;
   z-index: 60;
-  width: min(272px, calc(100vw - 28px));
-  padding: 16px 19px;
+  width: min(394px, calc(100vw - 28px));
+  max-height: calc(100dvh - 77px);
+  padding: 15px 17px 13px;
   border-color: #49606a;
   background: #111b23f5;
   box-shadow: 0 15px 50px #03080d55;
+  overflow: hidden;
 }
-.font-design-heading { display: flex; justify-content: space-between; align-items: start; }
-.font-design-heading .eyebrow { font-size: 9px; }
-.font-design h2 { font: 400 32px/1.2 var(--display); margin-bottom: 9px; }
-.font-design .icon-button { margin: -9px -9px 0 0; }
-.font-fixed { margin: 8px 0 0; padding-block: 6px; border-block: 1px solid var(--line); }
-.font-fixed > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.font-fixed dt { font-size: 12px; color: var(--muted); }
-.font-fixed dd { margin: 0; font: 400 14px/1.5 var(--display); color: var(--ink); }
-.font-design label { display: block; margin: 9px 0 4px; font-size: 12px; color: var(--muted); }
-.font-design select {
+.font-design[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; }
+.font-design-heading { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+.font-design h2 { font: 400 30px/1.2 var(--font-panel-heading); }
+.font-design .icon-button { margin: -4px -6px 0 0; }
+.font-design-fields { overflow-y: auto; overscroll-behavior: contain; padding: 2px 5px 2px 1px; scrollbar-width: thin; }
+.font-design-group { min-width: 0; margin: 0; padding: 5px 0 0; border: 0; border-top: 1px solid var(--line); }
+.font-design-group + .font-design-group { margin-top: 11px; }
+.font-design-group legend { padding: 0 8px 0 0; color: var(--accent); font: 10px/1.4 var(--mono); letter-spacing: .09em; text-transform: uppercase; }
+.font-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 58%);
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 4px;
+  color: var(--muted);
+  font: 11px/1.45 var(--font-interface);
+}
+.font-choice select {
   width: 100%;
-  padding: 6px 7px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 6px;
   background: var(--page);
   border: 1px solid var(--line);
   color: var(--ink);
-  font: 12px/1.4 var(--sans);
+  font: 11px/1.4 var(--font-interface);
+  outline-offset: -2px;
 }
-#reset-font-design { margin-top: 12px; font-size: 10px; }
-@media (max-width: 900px) { .font-design { inset: auto 14px 38px auto; } }
+#reset-font-design { justify-self: start; font-size: 10px; }
+@media (max-width: 900px) { .font-design { inset: auto 14px 38px auto; max-height: calc(100dvh - 57px); } }
