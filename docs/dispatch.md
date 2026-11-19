@@ -6,7 +6,9 @@
 
 ## Codex 指标
 
-Codex Activity 可见时按小时检查本机已保存的会话文件。首次打开时，如果当前区间尚未检查或上次检查已满一小时，会立即检查。**Sync Codex** 可随时手动检查。两种方式识别新增、变化和区间扩大后需要补扫的文件。会话和回合 ID 用于去重。标题取本机索引的任务名并清理链接与凭据。数据库保存汇总字段，原始会话文本留在本地日志中。
+**Activity** 上半部分是 GitHub 贡献日历和本地 Git 状态，下半部分是 Codex 使用统计。日期筛选只应用于 Codex。 [打开 Activity](http://127.0.0.1:4321/?view=activity#dispatch)
+
+Activity 可见时按小时检查本机已保存的 Codex 会话文件。首次打开时，如果当前区间尚未检查或上次检查已满一小时，会立即检查。**Sync Codex** 可随时手动检查。两种方式识别新增、变化和区间扩大后需要补扫的文件。会话和回合 ID 用于去重。标题取本机索引的任务名并清理链接与凭据。数据库保存汇总字段，原始会话文本留在本地日志中。
 
 - 时间累计已完成或中断的主回合，跨日期边界按选定区间截取。同一时间并行的不同任务可能重叠。
 - 问答量按同时具有用户输入和最终回复的已完成主回合计数。
@@ -30,7 +32,7 @@ Agenda 的月份选择器用于浏览左侧日历。显示范围内跨到上月�
 
 ## Git
 
-Git 热力图读取 BaiChunhui-9803 的 GitHub 公开贡献日历，沿用 GitHub 返回的日期、贡献数和色阶。打开时可复用一小时内的缓存，**Refresh Git** 会重新检查。读取失败时会标记最近一次成功的缓存时间。分支区独立读取白夜城的本地分支、上游比较、已跟踪的变动文件和未跟踪的文件。上游比较基于本机已获取的引用。 [Dispatch → Git](http://127.0.0.1:4321/?view=git#dispatch) · [GitHub 贡献规则](https://docs.github.com/en/account-and-profile/reference/profile-contributions-reference)
+Git 热力图读取 BaiChunhui-9803 的 GitHub 公开贡献日历，沿用 GitHub 返回的日期、贡献数和色阶。打开时可复用一小时内的缓存，**Refresh Git** 会重新检查。读取失败时会标记最近一次成功的缓存时间。日历下方显示本地分支、上游比较、已跟踪的变动文件和未跟踪的文件。上游比较基于本机已获取的引用。 [Dispatch → Activity](http://127.0.0.1:4321/?view=activity#dispatch) · [GitHub 贡献规则](https://docs.github.com/en/account-and-profile/reference/profile-contributions-reference)
 
 本地预览的 Laboratory → B01 Records → Experiments & code 在仓库目录前显示同一份热力图。 [打开 Laboratory](http://127.0.0.1:4321/#projects/records/archive)
 

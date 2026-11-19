@@ -15,7 +15,7 @@ function profileCalendar(signal: AbortSignal, refresh = false) {
   return fetchActivity<GitHubCalendar>('view=github-contributions' + (refresh ? '&refresh=1' : ''), signal);
 }
 
-export async function loadGitActivity(signal: AbortSignal, refresh = false) {
+async function loadGitActivity(signal: AbortSignal, refresh = false) {
   const [local, profile] = await Promise.allSettled([fetchActivity<GitActivity>('view=git', signal), profileCalendar(signal, refresh)]);
   return { local: local.status === 'fulfilled' ? local.value : null, profile: profile.status === 'fulfilled' ? profile.value : null };
 }
@@ -35,12 +35,36 @@ function workingTree(data: GitActivity) {
   return stats;
 }
 
-export function showGit(content: HTMLElement, { local, profile }: Awaited<ReturnType<typeof loadGitActivity>>) {
+export function mountDispatchGit(target: HTMLElement) {
+  const lifetime = new AbortController();
   const section = element('section', 'dispatch-git');
-  section.append(element('h3', '', 'Git activity'));
-  section.append(local ? workingTree(local) : element('p', 'dispatch-muted', 'Local working tree unavailable.'));
-  section.append(profile ? gitHeatmap(profile) : element('p', 'dispatch-muted', 'GitHub contributions are unavailable. Use Refresh Git to retry.'));
-  content.append(section);
+  const header = element('header', 'dispatch-git-tools');
+  const refresh = element('button', 'dispatch-button', 'Refresh Git');
+  refresh.type = 'button';
+  header.append(element('h3', '', 'Git activity'), refresh);
+  const status = element('p', 'dispatch-muted');
+  status.setAttribute('role', 'status');
+  const content = element('div', '');
+  section.append(header, status, content);
+  target.append(section);
+
+  async function load(force = false) {
+    if (refresh.disabled || lifetime.signal.aborted) return;
+    refresh.disabled = true;
+    status.hidden = false;
+    status.textContent = 'Reading GitHub contributions and the local working tree…';
+    const { local, profile } = await loadGitActivity(lifetime.signal, force);
+    if (lifetime.signal.aborted || !section.isConnected) return;
+    content.replaceChildren(
+      profile ? gitHeatmap(profile) : element('p', 'dispatch-muted', 'GitHub contributions are unavailable. Use Refresh Git to retry.'),
+      local ? workingTree(local) : element('p', 'dispatch-muted', 'Local working tree unavailable.'),
+    );
+    status.hidden = true;
+    refresh.disabled = false;
+  }
+  refresh.addEventListener('click', () => void load(true), { signal: lifetime.signal });
+  void load();
+  return () => lifetime.abort();
 }
 
 function gitHeatmap(data: GitHubCalendar) {

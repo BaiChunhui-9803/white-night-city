@@ -4,14 +4,14 @@ import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalenda
 import { codexCheckInterval, codexRecency, recencyScale } from '../data/codex-recency';
 import { element } from '../scripts/render-record';
 import { showAgenda } from './dispatch-agenda-ui';
-import { loadGitActivity, showGit } from './dispatch-git-ui';
+import { mountDispatchGit } from './dispatch-git-ui';
 import { metricAmount, renderSunbursts } from './dispatch-sunburst';
 import { showTraining } from './dispatch-training-ui';
 
 const endpoint = '/studio/dispatch.json';
 const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const beijingTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
-type Panel = 'codex' | 'agenda' | 'training' | 'git';
+type Panel = 'activity' | 'agenda' | 'training';
 
 function makeButton(text: string, action: () => void, emphasized = false) {
   const button = element('button', emphasized ? 'dispatch-button dispatch-primary' : 'dispatch-button', text);
@@ -24,13 +24,14 @@ export function mountDispatch(board: HTMLElement) {
   const frame = element('div', 'dispatch-console');
   frame.innerHTML = `
     <nav class="dispatch-tabs" aria-label="Dispatch panels">
-      <button type="button" data-panel="codex" aria-pressed="true">Codex activity</button>
+      <button type="button" data-panel="activity" aria-pressed="true">Activity</button>
       <button type="button" data-panel="agenda" aria-pressed="false">Agenda</button>
       <button type="button" data-panel="training" aria-pressed="false">Training</button>
-      <button type="button" data-panel="git" aria-pressed="false">Git</button>
     </nav>
+    <div class="dispatch-content dispatch-activity-git" data-git-activity hidden></div>
     <div class="dispatch-toolbar">
-      <form class="dispatch-range">
+      <h3 class="dispatch-codex-heading" data-codex-heading>Codex activity</h3>
+      <form class="dispatch-range" aria-label="Codex date range">
         <label>From <input name="from" type="date" required /></label>
         <label>To <input name="to" type="date" required /></label>
         <button type="submit" class="dispatch-button">Apply dates</button>
@@ -40,11 +41,13 @@ export function mountDispatch(board: HTMLElement) {
       <div class="dispatch-actions"></div>
     </div>
     <p class="dispatch-status" role="status">Connecting to local Dispatch data…</p>
-    <div class="dispatch-content"></div>`;
+    <div class="dispatch-content" data-panel-content></div>`;
   board.append(frame);
-  const content = frame.querySelector<HTMLElement>('.dispatch-content')!;
+  const content = frame.querySelector<HTMLElement>('[data-panel-content]')!;
   const datesForm = frame.querySelector<HTMLFormElement>('.dispatch-range')!;
   const toolbar = frame.querySelector<HTMLElement>('.dispatch-toolbar')!;
+  const gitHost = frame.querySelector<HTMLElement>('[data-git-activity]')!;
+  const codexHeading = frame.querySelector<HTMLElement>('[data-codex-heading]')!;
   const monthTools = frame.querySelector<HTMLElement>('[data-training-month]')!;
   const actions = frame.querySelector<HTMLElement>('.dispatch-actions')!;
   const status = frame.querySelector<HTMLElement>('.dispatch-status')!;
@@ -56,7 +59,7 @@ export function mountDispatch(board: HTMLElement) {
   const currentMonth = now.slice(0, 7);
   const view = new URLSearchParams(location.search);
   const initialView = view.get('view');
-  let panel: Panel = initialView === 'training' || initialView === 'git' || initialView === 'agenda' ? initialView : 'codex';
+  let panel: Panel = initialView === 'training' || initialView === 'agenda' ? initialView : 'activity';
   const requestedMonth = view.get('month') ?? '';
   const monthInUrl = validDay(requestedMonth + '-01');
   let agendaMonth = initialView === 'agenda' && monthInUrl ? requestedMonth : currentMonth;
@@ -64,7 +67,7 @@ export function mountDispatch(board: HTMLElement) {
   let archiveOpen = false;
   let editing: Partial<AgendaItem> | null = null;
   let state: DispatchState | null = null;
-  let git: Awaited<ReturnType<typeof loadGitActivity>> | null = null;
+  let closeGit: (() => void) | undefined;
   let sequence = 0, pending = false, checkingCodex = false;
   let codexTimer: ReturnType<typeof setTimeout> | undefined;
   let tasksOpen = false;
@@ -112,27 +115,21 @@ export function mountDispatch(board: HTMLElement) {
       : 'Waiting for saved Codex sessions · Hourly in this view';
   }
 
-  async function load({ background = false, refreshGit = false } = {}) {
+  async function load({ background = false } = {}) {
     const ticket = ++sequence;
-    if (panel === 'git') {
-      const current = await loadGitActivity(lifetime.signal, refreshGit);
-      if (lifetime.signal.aborted || ticket !== sequence) return false;
-      git = current;
-    } else {
-      const dates = panel === 'training' ? calendarGrid(trainingMonth) : codexDates;
-      const query = new URLSearchParams({ ...dates });
-      if (panel === 'agenda') query.set('view', 'agenda');
-      const current = await request<DispatchState>('?' + query.toString());
-      if (lifetime.signal.aborted || ticket !== sequence) return false;
-      trainingConfigured = current.training.configured;
-      if (background && state && (content.querySelector('select:focus')
-        || JSON.stringify(state.tasks) === JSON.stringify(current.tasks))) {
-        updateCodexScan(current.reviewed);
-        updateRecency();
-        return true;
-      }
-      state = current;
+    const dates = panel === 'training' ? calendarGrid(trainingMonth) : codexDates;
+    const query = new URLSearchParams({ ...dates });
+    if (panel === 'agenda') query.set('view', 'agenda');
+    const current = await request<DispatchState>('?' + query.toString());
+    if (lifetime.signal.aborted || ticket !== sequence) return false;
+    trainingConfigured = current.training.configured;
+    if (background && state && (content.querySelector('select:focus')
+      || JSON.stringify(state.tasks) === JSON.stringify(current.tasks))) {
+      updateCodexScan(current.reviewed);
+      updateRecency();
+      return true;
     }
+    state = current;
     render();
     return true;
   }
@@ -151,13 +148,13 @@ export function mountDispatch(board: HTMLElement) {
     } finally { pending = false; }
   }
 
-  function refresh(message: string, { check = false, refreshGit = false } = {}) {
+  function refresh(message: string, { check = false } = {}) {
     say(message);
     const ticket = sequence + 1;
-    void load({ refreshGit }).then((loaded) => {
+    void load().then((loaded) => {
       if (!loaded) return;
-      say(panel === 'git' ? 'Local working tree · GitHub profile' : 'Dates use Asia/Shanghai.');
-      if (check && panel === 'codex') void checkCodex();
+      say('Dates use Asia/Shanghai.');
+      if (check && panel === 'activity') void checkCodex();
     }).catch((error: unknown) => {
       if (ticket === sequence) say(error instanceof Error ? error.message : 'Dispatch could not be loaded.', true);
     });
@@ -165,19 +162,19 @@ export function mountDispatch(board: HTMLElement) {
 
   function scheduleCodex() {
     clearTimeout(codexTimer);
-    if (panel === 'codex' && !lifetime.signal.aborted) codexTimer = setTimeout(() => void checkCodex(), codexCheckInterval);
+    if (panel === 'activity' && !lifetime.signal.aborted) codexTimer = setTimeout(() => void checkCodex(), codexCheckInterval);
   }
 
   async function checkCodex() {
-    if (panel !== 'codex' || lifetime.signal.aborted) return;
+    if (panel !== 'activity' || lifetime.signal.aborted) return;
     if (pending || checkingCodex || document.visibilityState !== 'visible') { scheduleCodex(); return; }
     const dates = codexDates;
     checkingCodex = true;
     try {
       await request('', { action: 'sync-codex', ...dates, automatic: true });
-      if (panel === 'codex' && codexDates === dates && !pending) await load({ background: true });
+      if (panel === 'activity' && codexDates === dates && !pending) await load({ background: true });
     } catch {
-      if (panel === 'codex' && codexDates === dates && !pending) say('Automatic check unavailable. You can sync again manually.', true);
+      if (panel === 'activity' && codexDates === dates && !pending) say('Automatic check unavailable. You can sync again manually.', true);
     } finally {
       checkingCodex = false;
       scheduleCodex();
@@ -314,19 +311,26 @@ export function mountDispatch(board: HTMLElement) {
 
   function render() {
     if (lifetime.signal.aborted) return;
+    const activity = panel === 'activity';
+    gitHost.hidden = !activity;
+    if (activity && !closeGit) closeGit = mountDispatchGit(gitHost);
+    if (!activity && closeGit) {
+      closeGit();
+      closeGit = undefined;
+      gitHost.replaceChildren();
+    }
     toolbar.hidden = panel === 'agenda';
-    datesForm.hidden = panel !== 'codex';
+    codexHeading.hidden = !activity;
+    datesForm.hidden = !activity;
     monthTools.hidden = panel !== 'training';
     for (const button of frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]')) {
       button.setAttribute('aria-pressed', String(button.dataset.panel === panel));
     }
     actions.replaceChildren();
-    if (panel === 'codex') actions.append(makeButton('Sync Codex', syncCodex, true));
+    if (activity) actions.append(makeButton('Sync Codex', syncCodex, true));
     if (panel === 'training') trainingToolbar();
-    if (panel === 'git') actions.append(makeButton('Refresh Git', () => refresh('Refreshing Git data…', { refreshGit: true })));
     content.replaceChildren();
-    if (panel === 'git' && git) showGit(content, git);
-    else if (panel === 'codex' && state) codexPanel(state);
+    if (activity && state) codexPanel(state);
     else if (panel === 'agenda' && state) agendaPanel(state);
     else if (panel === 'training' && state) {
       showTraining(content, state, trainingMonth, (day) => request<TrainingDayDetail>('', { action: 'training-detail', day }));
@@ -338,7 +342,6 @@ export function mountDispatch(board: HTMLElement) {
     if (selected === panel) return;
     panel = selected;
     state = null;
-    git = null;
     clearTimeout(codexTimer);
     render();
     refresh('Loading ' + button.textContent?.toLowerCase() + '…', { check: true });
@@ -358,16 +361,16 @@ export function mountDispatch(board: HTMLElement) {
     refresh('Loading date range…', { check: true });
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && panel === 'codex') void checkCodex();
+    if (document.visibilityState === 'visible' && panel === 'activity') void checkCodex();
   }, { signal: lifetime.signal });
   const trainingTimer = setInterval(() => {
     if (!automaticTraining || !trainingConfigured || document.visibilityState !== 'visible') return;
     if (panel === 'training') syncTraining(true);
     else void request('', { action: 'sync-training', ...monthDates(trainingMonth), today: true }).catch(() => {});
   }, 300_000);
-  const ageTimer = setInterval(() => { if (panel === 'codex' && document.visibilityState === 'visible') updateRecency(); }, 60_000);
+  const ageTimer = setInterval(() => { if (panel === 'activity' && document.visibilityState === 'visible') updateRecency(); }, 60_000);
   updateDateInputs();
   render();
   refresh('Connecting to local Dispatch data…', { check: true });
-  return () => { lifetime.abort(); clearTimeout(codexTimer); clearInterval(trainingTimer); clearInterval(ageTimer); };
+  return () => { closeGit?.(); lifetime.abort(); clearTimeout(codexTimer); clearInterval(trainingTimer); clearInterval(ageTimer); };
 }

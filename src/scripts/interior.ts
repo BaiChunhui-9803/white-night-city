@@ -106,7 +106,7 @@ export class Interior {
   private showBoard(building: CityRecord) {
     const board = element('section', 'dispatch-board');
     const header = element('header', 'dispatch-header');
-    header.append(element('h2', '', building.name), element('p', 'eyebrow', 'TIME · AGENDA · TRAINING · GIT'));
+    header.append(element('h2', '', building.name), element('p', 'eyebrow', 'ACTIVITY · AGENDA · TRAINING'));
     board.append(header);
     this.content.append(board);
     if (import.meta.env.DEV) {
