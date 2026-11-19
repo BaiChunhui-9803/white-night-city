@@ -120,7 +120,8 @@ export function mountDispatch(board: HTMLElement) {
       git = current;
     } else {
       const dates = panel === 'training' ? calendarGrid(trainingMonth) : codexDates;
-      const query = new URLSearchParams({ ...dates, month: agendaMonth });
+      const query = new URLSearchParams({ ...dates });
+      if (panel === 'agenda') query.set('view', 'agenda');
       const current = await request<DispatchState>('?' + query.toString());
       if (lifetime.signal.aborted || ticket !== sequence) return false;
       trainingConfigured = current.training.configured;
@@ -263,12 +264,7 @@ export function mountDispatch(board: HTMLElement) {
   function agendaPanel(data: DispatchState) {
     showAgenda(content, data.agenda, data.archivedAgenda, {
       today: data.today, month: agendaMonth, editing, archiveOpen,
-      setMonth(month) {
-        if (month === agendaMonth || !validDay(month + '-01')) return;
-        agendaMonth = month;
-        editing = null;
-        refresh('Loading agenda…');
-      },
+      setMonth(month) { agendaMonth = month; },
       setArchiveOpen(open) { archiveOpen = open; },
       edit(item) { editing = item; render(); if (item) content.querySelector<HTMLInputElement>('input[name="title"]')?.focus(); },
       submit(form, id) {
@@ -277,9 +273,7 @@ export function mountDispatch(board: HTMLElement) {
         const fields = Object.fromEntries(['title', 'day', 'start', 'end', 'notes'].map((key) => [key, values.get(key) ?? '']));
         const flags = Object.fromEntries(['important', 'urgent', 'done'].map((key) => [key, values.has(key)]));
         void act({ action: 'save-agenda', id, ...fields, ...flags }, 'Saving plan…', () => 'Plan saved.', () => {
-          if (editing !== submitted) return;
-          editing = null;
-          if (fields.day && typeof fields.day === 'string') agendaMonth = fields.day.slice(0, 7);
+          if (editing === submitted) editing = null;
         });
       },
       update(action, id) {

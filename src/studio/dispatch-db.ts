@@ -164,14 +164,14 @@ export function categorizeTask(id: string, category: string) {
 
 type AgendaRow = Omit<AgendaItem, 'important' | 'urgent' | 'done'> & { important: number; urgent: number; done: number; removed: number };
 
-export function agendaForMonth(month: string) {
+export function readAgenda(month?: string) {
   const db = dispatchDatabase();
   try {
     const rows = db.prepare(`
       SELECT id, title, day, start_time AS start, end_time AS end, notes, important, urgent, done, removed
-      FROM agenda_items WHERE day = '' OR substr(day, 1, 7) = ?
+      FROM agenda_items WHERE ? IS NULL OR day = '' OR substr(day, 1, 7) = ?
       ORDER BY day = '', day, start_time, id
-    `).all(month) as unknown as AgendaRow[];
+    `).all(month ?? null, month ?? null) as unknown as AgendaRow[];
     const agenda: AgendaItem[] = [], archivedAgenda: AgendaItem[] = [];
     for (const { removed, important, urgent, done, ...row } of rows) {
       const list = removed ? archivedAgenda : agenda;
