@@ -1,9 +1,8 @@
 import type { AgendaItem } from '../data/dispatch';
-import { addCalendarDays } from '../data/dispatch';
+import { addCalendarDays, calendarGrid, dateCount, weekdays } from '../data/dispatch';
 import { element } from '../scripts/render-record';
 
 export type AgendaView = 'calendar' | 'list' | 'matrix';
-const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 interface Navigation {
   month: string;
   today: string;
@@ -36,11 +35,10 @@ function row(item: AgendaItem, nav: Navigation) {
 
 function calendar(entries: AgendaItem[], nav: Navigation) {
   const grid = element('div', 'dispatch-calendar');
-  const first = nav.month + '-01';
-  const start = addCalendarDays(first, -(new Date(first + 'T12:00:00Z').getUTCDay() + 6) % 7);
+  const dates = calendarGrid(nav.month, 6);
   for (const day of weekdays) grid.append(element('div', 'dispatch-weekday', day));
-  for (let index = 0; index < 42; index++) {
-    const day = addCalendarDays(start, index);
+  for (let index = 0; index < dateCount(dates); index++) {
+    const day = addCalendarDays(dates.from, index);
     const cell = element('div', 'dispatch-calendar-day');
     cell.dataset.outside = String(!day.startsWith(nav.month));
     cell.dataset.today = String(day === nav.today);

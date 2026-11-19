@@ -13,6 +13,7 @@ export interface TaskStats {
   milliseconds: number;
   exchanges: number;
   tokens: number;
+  lastActive: number | null;
 }
 export interface AgendaItem {
   id: number;
@@ -45,6 +46,17 @@ export interface DispatchState {
   training: { configured: boolean; items: TrainingItem[]; syncedAt: string | null; checkedDays: number; checkedDates: string[] };
 }
 
+export interface GitActivity {
+  branch: string;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  changed: number;
+  untracked: number;
+  dates: Dates;
+  counts: Record<string, number>;
+}
+
 const shanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
 export function portalDay(date = new Date()) {
   const parts = shanghai.formatToParts(date);
@@ -57,14 +69,33 @@ export function addCalendarDays(day: string, delta: number) {
   return date.toISOString().slice(0, 10);
 }
 
+export const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+
+export function mondayOf(day: string) {
+  const offset = (new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7;
+  return addCalendarDays(day, -offset);
+}
+
 export function twoCalendarWeeks(today = portalDay()): Dates {
-  const offset = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
-  const monday = addCalendarDays(today, -offset);
+  const monday = mondayOf(today);
   return { from: addCalendarDays(monday, -7), to: addCalendarDays(monday, 6) };
 }
 
-export function recentTrainingDates(today = portalDay()): Dates {
-  return { from: addCalendarDays(today, -30), to: today };
+export function stepCalendarMonth(month: string, delta: number) {
+  const date = new Date(month + '-01T12:00:00Z');
+  date.setUTCMonth(date.getUTCMonth() + delta);
+  return date.toISOString().slice(0, 7);
+}
+
+export function monthDates(month: string): Dates {
+  return { from: month + '-01', to: addCalendarDays(stepCalendarMonth(month, 1) + '-01', -1) };
+}
+
+export function calendarGrid(month: string, minimumWeeks = 0): Dates {
+  const dates = monthDates(month);
+  const from = mondayOf(dates.from);
+  const weeks = Math.max(minimumWeeks, Math.ceil(dateCount({ from, to: dates.to }) / 7));
+  return { from, to: addCalendarDays(from, weeks * 7 - 1) };
 }
 
 const shanghaiClock = new Intl.DateTimeFormat('en-GB', {

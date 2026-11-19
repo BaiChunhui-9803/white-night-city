@@ -25,7 +25,7 @@ const { records: places } = readCity();
 </dialog>
 {studio && <dialog id="font-design" class="font-design" aria-labelledby="font-design-title">
   <header class="font-design-heading">
-    <h2 id="font-design-title">Typography</h2>
+    <div><h2 id="font-design-title">Typography</h2><p class="font-context">Framed fonts are used in this view.</p></div>
     <button type="button" class="icon-button" id="close-font-design" aria-label="Close typography preview"><Icon name="close" size={17} /></button>
   </header>
   <div class="font-design-fields">

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempDisposableSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempDisposableSync, utimesSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
-import { midnight, recentTrainingDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
+import { calendarGrid, midnight, monthDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
+import { codexRecency, recencyScale } from '../src/data/codex-recency.ts';
 import { agendaItems, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingStats } from '../src/studio/dispatch-db.ts';
-import { rolloutParser, taskMetadata } from '../src/studio/dispatch-codex.ts';
+import { rolloutParser, syncDispatchCodex, taskMetadata } from '../src/studio/dispatch-codex.ts';
+import { parseGitStatus } from '../src/studio/dispatch-git.ts';
 import { parseTraining } from '../src/studio/dispatch-xunji.ts';
 
 const work = resolve('work');
@@ -31,7 +33,9 @@ assert.equal(legacy.endedAt, null);
 assert.equal(trainingTimeWindow(legacy), '—');
 assert.deepEqual(twoCalendarWeeks('2026-11-18'), { from: '2026-11-09', to: '2026-11-22' });
 assert.deepEqual(twoCalendarWeeks('2027-01-01'), { from: '2026-12-21', to: '2027-01-03' });
-assert.deepEqual(recentTrainingDates('2026-11-18'), { from: '2026-10-19', to: '2026-11-18' });
+assert.deepEqual(monthDates('2024-02'), { from: '2024-02-01', to: '2024-02-29' });
+assert.deepEqual(calendarGrid('2026-10'), { from: '2026-09-28', to: '2026-11-01' });
+assert.deepEqual(calendarGrid('2026-10', 6), { from: '2026-09-28', to: '2026-11-08' });
 const id = '01a1eb6e-4e8f-7d02-a459-636f8ddcd015';
 const turnId = '01a1eb6e-0001-7d02-a459-636f8ddcd015';
 const dates = { from: '2026-11-18', to: '2026-11-18' };
@@ -49,6 +53,9 @@ const turns = parser.finish().turns;
 assert.equal(turns[0].tokens, 160);
 assert.equal(turns[0].exchange, true);
 assert.equal(turns[0].started, start);
+assert.equal(turns[0].lastActive, end);
+assert.deepEqual(codexRecency(end, end + 3_600_000), { label: '1h ago', color: recencyScale[0].color });
+assert.deepEqual(codexRecency(end, end + 7 * 86_400_000), { label: '7d ago', color: recencyScale[2].color });
 
 const metadata = new Map([[id, taskMetadata(id)]]);
 const metric = { ...turns[0], taskId: id, threadId: id, main: true };
@@ -59,6 +66,36 @@ assert.deepEqual(codexStats(dates).tasks.map(({ milliseconds, exchanges, tokens,
 categorizeTask(id, 'research');
 storeCodex([metric], metadata, 1, false);
 assert.equal(codexStats(dates).tasks[0].category, 'research');
+assert.equal(codexStats(dates).tasks[0].lastActive, end);
+
+const logThread = '01a1eb6e-4e8f-7d02-a459-636f8ddcd016';
+const codexHome = join(space.path, 'codex');
+process.env.WNC_CODEX_HOME = codexHome;
+mkdirSync(join(codexHome, 'sessions'), { recursive: true });
+const rollout = join(codexHome, 'sessions', 'rollout-fixture-' + logThread + '.jsonl');
+const logLine = (type, at) => JSON.stringify({
+  type: 'event_msg', timestamp: new Date(at).toISOString(), payload: { type, turn_id: turnId },
+}) + '\n';
+writeFileSync(rollout, JSON.stringify({ timestamp: new Date(end).toISOString(), ordinal: 1, type: 'response_item',
+  payload: { output: 'x'.repeat(1_100_000) } }) + '\n' + logLine('task_started', end));
+utimesSync(rollout, new Date(end), new Date(end));
+const initialScan = await syncDispatchCodex(dates, true);
+assert.equal(initialScan.turns, 1);
+assert.equal(initialScan.partial, false, 'Large raw tool outputs do not affect metrics coverage.');
+const logRow = () => codexStats(dates).tasks.find(({ id }) => id === logThread);
+assert.equal(logRow().lastActive, end, 'Active conversations appear before a turn has completed.');
+appendFileSync(rollout, logLine('item_completed', end + 7000));
+utimesSync(rollout, new Date(end + 7000), new Date(end + 7000));
+await syncDispatchCodex(dates, true);
+assert.equal(logRow().lastActive, end, 'Automatic refresh is limited to once an hour per date range.');
+assert.equal((await syncDispatchCodex(dates)).turns, 1, 'Manual refresh reads a changed rollout immediately.');
+assert.equal(logRow().lastActive, end + 7000);
+assert.equal((await syncDispatchCodex(dates)).turns, 0, 'Unchanged rollouts are skipped.');
+
+assert.deepEqual(parseGitStatus([
+  '# branch.head main', '# branch.upstream origin/main', '# branch.ab +2 -1', '1 modified',
+  '2 renamed', '? original-path', 'u conflict', '? untracked',
+].join('\0')), { branch: 'main', upstream: 'origin/main', ahead: 2, behind: 1, changed: 3, untracked: 1 });
 
 setAgenda({ title: 'Test plan', day: dates.from, important: true, urgent: true, start: '13:00', end: '13:30' });
 assert.throws(() => setAgenda({ title: 'Bad plan', day: dates.from, start: '13:30', end: '13:00' }), /valid date and time/);
@@ -86,4 +123,4 @@ const missingTime = parseTraining(dates.from, { res: { trains: [{ start: 'unknow
 assert.equal(missingTime.seconds, 90);
 assert.equal(missingTime.startedAt, null);
 assert.throws(() => parseTraining(dates.from, { error: 'invalid' }), /did not return records/);
-console.log('Dispatch tests passed: calendar weeks, deduplicated tokens, time-window clipping, task groups, shared agenda, and Xunji caching.');
+console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, and Git status.');

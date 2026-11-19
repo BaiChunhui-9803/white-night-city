@@ -2,6 +2,7 @@ import type { APIContext, APIRoute } from 'astro';
 import { portalDay, twoCalendarWeeks, validDay } from '../data/dispatch';
 import { agendaItems, categorizeTask, changeAgenda, codexStats, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
 import { syncDispatchCodex } from './dispatch-codex';
+import { readGitActivity } from './dispatch-git';
 import { syncXunji, trainingConnected } from './dispatch-xunji';
 
 export const prerender = false;
@@ -23,8 +24,12 @@ function errorResponse(error: unknown) {
   return json({ error: 'Dispatch could not complete this request.' }, 500);
 }
 
-export const GET: APIRoute = (context) => {
+export const GET: APIRoute = async (context) => {
   if (!local(context)) return json({ error: 'Dispatch data is available on the local preview.' }, 403);
+  if (context.url.searchParams.get('view') === 'git') {
+    try { return json(await readGitActivity()); }
+    catch { return json({ error: 'The local Git repository could not be read.' }, 500); }
+  }
   try {
     const fallback = twoCalendarWeeks();
     const dates = dateRange(context.url.searchParams.get('from') ?? fallback.from, context.url.searchParams.get('to') ?? fallback.to);
@@ -45,7 +50,7 @@ export const POST: APIRoute = async (context) => {
   try {
     const data = await request.json() as Record<string, unknown> | null;
     switch (data?.action) {
-      case 'sync-codex': return json(await syncDispatchCodex(dateRange(data.from, data.to)));
+      case 'sync-codex': return json(await syncDispatchCodex(dateRange(data.from, data.to), data.automatic === true));
       case 'sync-training': return json(await syncXunji(dateRange(data.from, data.to), data.today === true));
       case 'category': categorizeTask(String(data.id), String(data.category)); break;
       case 'save-agenda': setAgenda(data); break;

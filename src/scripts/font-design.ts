@@ -26,6 +26,35 @@ export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogEl
   })));
   const style = document.documentElement.style;
   const options = { signal };
+  const context = panel.querySelector<HTMLElement>('.font-context')!;
+
+  function markCurrentFonts() {
+    if (!panel.open) return;
+    let current = false;
+    for (const field of fields) {
+      const visible = [...document.querySelectorAll(field.selector)].some((node) =>
+        !node.closest('[inert], [hidden], [aria-hidden="true"]:not(svg, svg *), dialog')
+        && node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible'
+        && (node instanceof SVGUseElement || !!node.textContent?.trim()));
+      field.select.closest('label')!.toggleAttribute('data-current', visible);
+      current ||= visible;
+    }
+    context.textContent = current ? 'Framed fonts are used in this view.' : 'This view uses fixed fonts.';
+  }
+
+  let pendingView = 0;
+  const observer = new MutationObserver((entries) => {
+    if (pendingView || entries.every(({ target }) => panel.contains(target))) return;
+    pendingView = requestAnimationFrame(() => {
+      pendingView = 0;
+      if (panel.open) markCurrentFonts();
+    });
+  });
+  function stopObserving() {
+    observer.disconnect();
+    cancelAnimationFrame(pendingView);
+    pendingView = 0;
+  }
 
   function apply() {
     for (const { id, select, defaultFamily } of fields) {
@@ -57,7 +86,13 @@ export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogEl
   document.querySelector('#open-font-design')?.addEventListener('click', () => {
     settings.close();
     panel.show();
-    fields[0].select.focus();
+    markCurrentFonts();
+    observer.observe(document.body, {
+      subtree: true, childList: true, characterData: true, attributes: true,
+      attributeFilter: ['inert', 'hidden', 'aria-hidden', 'data-view', 'data-sidebar'],
+    });
+    const first = panel.querySelector<HTMLSelectElement>('.font-choice[data-current] select') ?? fields[0].select;
+    first.focus({ preventScroll: true });
   }, options);
   panel.querySelector('#close-font-design')?.addEventListener('click', () => panel.close(), options);
   document.addEventListener('keydown', (event) => {
@@ -67,6 +102,9 @@ export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogEl
     panel.close();
   }, { signal, capture: true });
   panel.addEventListener('close', () => {
+    stopObserving();
     document.querySelector<HTMLElement>('[data-open-directory]:not([inert] *)')?.focus({ preventScroll: true });
   }, options);
+  window.addEventListener('resize', markCurrentFonts, options);
+  signal.addEventListener('abort', stopObserving, { once: true });
 }

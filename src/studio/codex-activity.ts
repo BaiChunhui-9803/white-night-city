@@ -188,6 +188,8 @@ export async function scanFile(file: LogFile, previous: LogOffset | undefined, l
   let chunkStart = start;
   let partial: Buffer | undefined;
   let oversized = false;
+  let relevantOversize = false;
+  let skippedLine = false;
   if (start < end) {
     for await (const block of createReadStream(file.path, { start, end: end - 1 })) {
       const chunk = block as Buffer;
@@ -198,20 +200,28 @@ export async function scanFile(file: LogFile, previous: LogOffset | undefined, l
         if (!oversized && segment.length + (partial?.length ?? 0) <= MAX_LINE_BYTES) {
           partial = partial ? Buffer.concat([partial, segment]) : segment;
         } else {
+          if (!oversized) {
+            const prefix = (partial ?? segment).subarray(0, 512).toString('utf8');
+            // Compaction summaries and raw response items are outside the tracked event types.
+            const header = /^\s*\{\s*(?:(?:"timestamp"\s*:\s*"[^"]*"|"ordinal"\s*:\s*\d+)\s*,\s*)*"type"\s*:\s*"([^"]+)"/.exec(prefix);
+            relevantOversize = header?.[1] !== 'compacted' && header?.[1] !== 'response_item';
+          }
           partial = undefined;
           oversized = true;
         }
         if (newline < 0) break;
         if (!oversized && partial) turn = line(partial.toString('utf8'), turn);
+        skippedLine ||= oversized && relevantOversize;
         offset = chunkStart + newline + 1;
         oversized = false;
+        relevantOversize = false;
         partial = undefined;
         begin = newline + 1;
       }
       chunkStart += chunk.length;
     }
   }
-  return { cursor: { key: file.key, offset, turn }, bytes: end - start, limited: end < file.size };
+  return { cursor: { key: file.key, offset, turn }, bytes: end - start, limited: end < file.size || skippedLine };
 }
 
 function tailDigest(path: string, offset: number) {

@@ -107,10 +107,10 @@ function makeChart(metric: Metric, title: string, tasks: TaskStats[]) {
   return figure;
 }
 
-export function renderSunbursts(target: HTMLElement, tasks: TaskStats[]) {
+export function renderSunbursts(target: HTMLElement, tasks: TaskStats[], selected: TaskCategory | null, onSelect: (value: TaskCategory | null) => void) {
   const charts = element('div', 'dispatch-charts');
   const legend = element('div', 'dispatch-legend');
-  let focus: TaskCategory | null = null;
+  let focus = selected;
   for (const category of Object.keys(categories) as TaskCategory[]) {
     const { title, color } = categories[category];
     const key = element('button', '', title);
@@ -119,6 +119,7 @@ export function renderSunbursts(target: HTMLElement, tasks: TaskStats[]) {
     key.setAttribute('aria-pressed', 'false');
     key.addEventListener('click', () => {
       focus = focus === category ? null : category;
+      onSelect(focus);
       update();
     });
     const dot = element('i', '');

@@ -16,6 +16,7 @@ export interface TurnMetric {
   started: number;
   ended: number;
   usageAt: number;
+  lastActive: number;
   exchange: boolean;
   tokens: number;
   main: boolean;
@@ -55,16 +56,23 @@ export function dispatchDatabase() {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS training_dates ON training_items(day);
     `);
-    if (db.prepare('PRAGMA user_version').get()?.user_version !== 1) {
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== 2) {
       db.exec('BEGIN IMMEDIATE');
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
       if (version === 0) {
         db.exec(`
           ALTER TABLE training_items ADD COLUMN started_ms INTEGER;
           ALTER TABLE training_items ADD COLUMN ended_ms INTEGER;
-          PRAGMA user_version = 1;
         `);
-      } else if (version !== 1) {
+      }
+      if (version === 0 || version === 1) {
+        db.exec(`
+          ALTER TABLE codex_turns ADD COLUMN observed_ms INTEGER NOT NULL DEFAULT 0;
+          UPDATE codex_turns SET observed_ms = MAX(started_ms, ended_ms, usage_ms);
+          CREATE INDEX IF NOT EXISTS codex_task_activity ON codex_turns(task_id, observed_ms);
+          PRAGMA user_version = 2;
+        `);
+      } else if (version !== 2) {
         throw new Error('Unsupported Dispatch database schema version.');
       }
       db.exec('COMMIT');
@@ -94,7 +102,8 @@ export function storeCodex(
     `);
     for (const [id, data] of metadata) task.run(id, data.title, data.category);
     const store = db.prepare(`
-      INSERT INTO codex_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO codex_turns (task_id, thread_id, turn_id, started_ms, ended_ms, usage_ms, exchange, tokens, main, observed_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(thread_id, turn_id) DO UPDATE SET
         task_id = excluded.task_id,
         started_ms = CASE WHEN excluded.started_ms > 0 THEN excluded.started_ms ELSE codex_turns.started_ms END,
@@ -102,9 +111,12 @@ export function storeCodex(
         usage_ms = MAX(codex_turns.usage_ms, excluded.usage_ms),
         exchange = MAX(codex_turns.exchange, excluded.exchange),
         tokens = MAX(codex_turns.tokens, excluded.tokens),
-        main = excluded.main
+        main = excluded.main,
+        observed_ms = MAX(codex_turns.observed_ms, excluded.observed_ms)
     `);
-    for (const row of rows) store.run(row.taskId, row.threadId, row.turnId, row.started, row.ended, row.usageAt, Number(row.exchange), row.tokens, Number(row.main));
+    for (const row of rows) {
+      store.run(row.taskId, row.threadId, row.turnId, row.started, row.ended, row.usageAt, Number(row.exchange), row.tokens, Number(row.main), row.lastActive);
+    }
     db.prepare(`
       INSERT INTO dispatch_sync VALUES ('codex', ?, ?, ?)
       ON CONFLICT(source) DO UPDATE SET synced_at = excluded.synced_at, files = excluded.files, limited = excluded.limited
@@ -124,10 +136,12 @@ export function codexStats(dates: Dates) {
         SUM(CASE WHEN t.main = 1 AND t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms
             THEN MAX(0, MIN(t.ended_ms, until_ms) - MAX(t.started_ms, from_ms)) ELSE 0 END) AS milliseconds,
         SUM(CASE WHEN t.main = 1 AND t.ended_ms >= from_ms AND t.ended_ms < until_ms THEN t.exchange ELSE 0 END) AS exchanges,
-        SUM(CASE WHEN t.usage_ms >= from_ms AND t.usage_ms < until_ms THEN t.tokens ELSE 0 END) AS tokens
+        SUM(CASE WHEN t.usage_ms >= from_ms AND t.usage_ms < until_ms THEN t.tokens ELSE 0 END) AS tokens,
+        NULLIF((SELECT MAX(observed_ms) FROM codex_turns AS latest WHERE latest.task_id = m.id), 0) AS lastActive
       FROM codex_turns t JOIN codex_tasks m ON m.id = t.task_id
       CROSS JOIN (SELECT ? AS from_ms, ? AS until_ms)
       WHERE (t.ended_ms >= from_ms AND t.started_ms < until_ms) OR (t.usage_ms >= from_ms AND t.usage_ms < until_ms)
+        OR (t.observed_ms >= from_ms AND t.observed_ms < until_ms) OR (t.started_ms >= from_ms AND t.started_ms < until_ms)
       GROUP BY t.task_id ORDER BY tokens DESC, m.title
     `).all(from, until) as unknown as TaskStats[];
     const sync = db.prepare("SELECT synced_at, files, limited FROM dispatch_sync WHERE source = 'codex'").get();

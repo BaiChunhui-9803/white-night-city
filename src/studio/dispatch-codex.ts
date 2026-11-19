@@ -3,6 +3,7 @@ import { readTaskIndex, safeThreadTitle } from './codex-index.ts';
 import { logsSince, scanFile } from './codex-activity.ts';
 import { storeCodex, type TurnMetric } from './dispatch-db.ts';
 import { dayMilliseconds, midnight, type Dates, type TaskCategory } from '../data/dispatch.ts';
+import { codexCheckInterval } from '../data/codex-recency.ts';
 
 type Obj = Record<string, unknown>;
 interface Turn {
@@ -10,6 +11,7 @@ interface Turn {
   started: number;
   ended: number;
   usageAt: number;
+  observed: number;
   asked: boolean;
   answered: boolean;
   completed: boolean;
@@ -20,6 +22,7 @@ interface Turn {
 }
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const recordTypes = /"(?:session_meta|turn_context|task_started|task_complete|turn_aborted|item_completed|user_message|token_usage_record|token_count)"/;
+const turnEvents = new Set(['task_started', 'task_complete', 'turn_aborted', 'item_completed', 'user_message', 'token_usage_record', 'token_count']);
 const exampleGroups: Record<string, { title: string; category: TaskCategory }> = {
   '01a1eb6e-4e8f-7d02-a459-636f8ddcd015': { title: '个人主页 + mini 游戏问题集平台', category: 'minigame' },
   '01a1e774-f12a-74b2-964a-714f27639f21': { title: '白夜城个人主页', category: 'misc' },
@@ -41,7 +44,7 @@ export function rolloutParser(fallback: string) {
     let item = turns.get(id);
     if (!item) {
       item = {
-        id, started: 0, ended: 0, usageAt: 0, asked: false, answered: false, completed: false,
+        id, started: 0, ended: 0, usageAt: 0, observed: 0, asked: false, answered: false, completed: false,
         modernTotal: 0, hasModern: false, responseTokens: new Map(), fallbackTokens: 0,
       };
       turns.set(id, item);
@@ -63,13 +66,19 @@ export function rolloutParser(fallback: string) {
       return;
     }
     const kind = event.type === 'token_usage_record' ? 'token_usage_record' : event.type === 'event_msg' ? data.type : '';
-    if (!kind) return;
+    if (typeof kind !== 'string' || !turnEvents.has(kind)) return;
     if (kind === 'task_started') {
       current = idOf(data.turn_id) || current;
-      if (current) turn(current).started = timestamp(data.started_at) || at;
+      if (current) {
+        const item = turn(current);
+        item.started = timestamp(data.started_at) || at;
+        item.observed = Math.max(item.observed, at);
+      }
       return;
     }
     const tid = idOf(data.turn_id) || current;
+    const item = tid ? turn(tid) : null;
+    if (item) item.observed = Math.max(item.observed, at);
     if (kind === 'token_count') {
       const info = obj(data.info);
       if (!Object.hasOwn(info, 'total_token_usage')) return;
@@ -77,15 +86,13 @@ export function rolloutParser(fallback: string) {
       const last = amount(obj(info.last_token_usage).total_tokens);
       const delta = previousTokens && total >= previousTokens ? total - previousTokens : last;
       previousTokens = total;
-      if (tid && delta) {
-        const item = turn(tid);
+      if (item && delta) {
         item.fallbackTokens += delta;
         item.usageAt = Math.max(item.usageAt, at);
       }
       return;
     }
-    if (!tid) return;
-    const item = turn(tid);
+    if (!item) return;
     if (kind === 'token_usage_record') {
       const cumulative = obj(data.turn_token_usage).total_tokens;
       const response = obj(data.usage).total_tokens;
@@ -117,6 +124,7 @@ export function rolloutParser(fallback: string) {
       threadId,
       turns: [...turns.values()].map((item) => ({
         turnId: item.id, started: item.started, ended: item.ended, usageAt: item.usageAt,
+        lastActive: Math.max(item.started, item.ended, item.usageAt, item.observed),
         exchange: item.completed && item.asked && item.answered,
         tokens: item.hasModern ? item.modernTotal
           : item.responseTokens.size ? [...item.responseTokens.values()].reduce((sum, next) => sum + next, 0) : item.fallbackTokens,
@@ -144,18 +152,40 @@ export function taskMetadata(id: string, source?: { title: string; cwd: string }
   return { title, category };
 }
 
-let inFlight: Promise<unknown> | null = null;
-export async function syncDispatchCodex(dates: Dates) {
-  if (inFlight) return inFlight;
+interface ScanCoverage { size: number; modified: number; from: number; until: number; partial: boolean; }
+interface ScanResult { files: number; turns: number; partial: boolean; }
+const coveredFiles = new Map<string, ScanCoverage>();
+const checkedRanges = new Map<string, { at: number; result: ScanResult }>();
+let inFlight: { key: string; operation: Promise<ScanResult> } | null = null;
+
+export async function syncDispatchCodex(dates: Dates, automatic = false): Promise<ScanResult> {
+  const key = dates.from + '/' + dates.to;
+  if (inFlight) {
+    const { key: activeKey, operation } = inFlight;
+    if (activeKey === key) return operation;
+    await operation.catch(() => undefined);
+    return syncDispatchCodex(dates, automatic);
+  }
+  const checked = checkedRanges.get(key);
+  const startedAt = Date.now();
+  if (automatic && checked && startedAt - checked.at < codexCheckInterval) return checked.result;
   const task = async () => {
     const from = midnight(dates.from) - dayMilliseconds, until = midnight(dates.to) + 2 * dayMilliseconds;
     const { files, limited } = logsSince(new Date(from));
     const { titles, parents } = readTaskIndex();
     const metrics: TurnMetric[] = [];
     const labels = new Map<string, { title: string; category: TaskCategory }>();
+    const scanned = new Map<string, ScanCoverage>();
     let partial = limited, inspected = 0;
     let cap = 768 * 1024 * 1024;
     for (const file of files) {
+      const covered = coveredFiles.get(file.key);
+      if (covered && covered.size === file.size && covered.modified === file.modified
+        && covered.from <= from && covered.until >= until) {
+        inspected++;
+        partial ||= covered.partial;
+        continue;
+      }
       if (cap <= 0) { partial = true; break; }
       const parser = rolloutParser(basename(file.path).match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?=\.jsonl$)/i)?.[0] ?? '');
       try {
@@ -163,20 +193,26 @@ export async function syncDispatchCodex(dates: Dates) {
         cap -= scan.bytes;
         partial ||= scan.limited;
         inspected++;
+        if (scan.bytes === file.size) {
+          scanned.set(file.key, { size: file.size, modified: file.modified, from, until, partial: scan.limited });
+        }
         const result = parser.finish();
         if (!result.threadId) continue;
         const id = parentTask(result.threadId, parents);
         for (const row of result.turns) {
-          if (Math.max(row.ended, row.usageAt, row.started) < from || Math.min(row.started || row.usageAt || row.ended, row.usageAt || row.ended || row.started) >= until) continue;
+          if (row.lastActive < from || (row.started || row.usageAt || row.ended || row.lastActive) >= until) continue;
           labels.set(id, taskMetadata(id, titles.get(id)));
           metrics.push({ ...row, taskId: id, threadId: result.threadId, main: id === result.threadId });
         }
       } catch { partial = true; }
     }
     storeCodex(metrics, labels, inspected, partial);
-    return { files: inspected, turns: metrics.length, partial };
+    for (const [file, coverage] of scanned) coveredFiles.set(file, coverage);
+    const result = { files: inspected, turns: metrics.length, partial };
+    checkedRanges.set(key, { at: startedAt, result });
+    return result;
   };
   const operation = task().finally(() => { inFlight = null; });
-  inFlight = operation;
+  inFlight = { key, operation };
   return operation;
 }

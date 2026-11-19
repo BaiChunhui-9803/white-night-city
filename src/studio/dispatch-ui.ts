@@ -1,12 +1,17 @@
 import '../styles/dispatch.css';
-import { categories, dateCount, portalDay, recentTrainingDates, twoCalendarWeeks, type AgendaItem, type DispatchState, type TaskCategory } from '../data/dispatch';
+import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, twoCalendarWeeks, validDay,
+  type AgendaItem, type DispatchState, type GitActivity, type TaskCategory } from '../data/dispatch';
+import { codexCheckInterval, codexRecency, recencyScale } from '../data/codex-recency';
 import { element } from '../scripts/render-record';
 import { showAgenda, type AgendaView } from './dispatch-agenda-ui';
+import { showGit } from './dispatch-git-ui';
 import { metricAmount, renderSunbursts } from './dispatch-sunburst';
 import { showTraining } from './dispatch-training-ui';
 
 const endpoint = '/studio/dispatch.json';
-type Panel = 'codex' | 'agenda' | 'training';
+const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const beijingTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
+type Panel = 'codex' | 'agenda' | 'training' | 'git';
 
 function makeButton(text: string, action: () => void, emphasized = false) {
   const button = element('button', emphasized ? 'dispatch-button dispatch-primary' : 'dispatch-button', text);
@@ -22,14 +27,16 @@ export function mountDispatch(board: HTMLElement) {
       <button type="button" data-panel="codex" aria-pressed="true">Codex activity</button>
       <button type="button" data-panel="agenda" aria-pressed="false">Agenda</button>
       <button type="button" data-panel="training" aria-pressed="false">Training</button>
+      <button type="button" data-panel="git" aria-pressed="false">Git</button>
     </nav>
     <div class="dispatch-toolbar">
       <form class="dispatch-range">
         <label>From <input name="from" type="date" required /></label>
         <label>To <input name="to" type="date" required /></label>
         <button type="submit" class="dispatch-button">Apply dates</button>
-        <button type="button" data-range-preset class="dispatch-button"></button>
+        <button type="button" data-range-preset class="dispatch-button">Two calendar weeks</button>
       </form>
+      <div class="dispatch-month" data-training-month hidden></div>
       <div class="dispatch-actions"></div>
     </div>
     <p class="dispatch-status" role="status">Connecting to local Dispatch data…</p>
@@ -38,30 +45,36 @@ export function mountDispatch(board: HTMLElement) {
   const content = frame.querySelector<HTMLElement>('.dispatch-content')!;
   const datesForm = frame.querySelector<HTMLFormElement>('.dispatch-range')!;
   const toolbar = frame.querySelector<HTMLElement>('.dispatch-toolbar')!;
+  const monthTools = frame.querySelector<HTMLElement>('[data-training-month]')!;
   const actions = frame.querySelector<HTMLElement>('.dispatch-actions')!;
   const status = frame.querySelector<HTMLElement>('.dispatch-status')!;
   const fromInput = datesForm.elements.namedItem('from') as HTMLInputElement;
   const toInput = datesForm.elements.namedItem('to') as HTMLInputElement;
-  const preset = frame.querySelector<HTMLButtonElement>('[data-range-preset]')!;
   const lifetime = new AbortController();
   const now = portalDay();
-  const ranges = { codex: twoCalendarWeeks(now), training: recentTrainingDates(now) };
-  let month = now.slice(0, 7);
-  let panel: Panel = new URLSearchParams(location.search).get('view') === 'training' ? 'training' : 'codex';
+  let codexDates = twoCalendarWeeks(now);
+  let agendaMonth = now.slice(0, 7);
+  const view = new URLSearchParams(location.search);
+  const initialView = view.get('view');
+  let panel: Panel = initialView === 'training' || initialView === 'git' || initialView === 'agenda' ? initialView : 'codex';
+  const requestedMonth = view.get('month') ?? '';
+  let trainingMonth = validDay(requestedMonth + '-01') && requestedMonth <= agendaMonth
+    ? requestedMonth : agendaMonth;
   let agendaMode: AgendaView = 'calendar';
   let editing: Partial<AgendaItem> | null = null;
   let state: DispatchState | null = null;
-  let sequence = 0, pending = false;
-  let polling: ReturnType<typeof setInterval> | undefined;
-  let automatic = false;
-  try { automatic = localStorage.getItem('wnc-xunji-auto') === 'true'; } catch {}
+  let git: GitActivity | null = null;
+  let sequence = 0, pending = false, checkingCodex = false;
+  let codexTimer: ReturnType<typeof setTimeout> | undefined;
+  let tasksOpen = false;
+  let chartGroup: TaskCategory | null = null;
+  let automaticTraining = false;
+  let trainingConfigured = false;
+  try { automaticTraining = localStorage.getItem('wnc-xunji-auto') === 'true'; } catch {}
 
-  const rangeKey = () => panel === 'training' ? 'training' : 'codex';
   function updateDateInputs() {
-    const range = ranges[rangeKey()];
-    fromInput.value = range.from;
-    toInput.value = range.to;
-    preset.textContent = panel === 'training' ? 'Last 31 days' : 'Two calendar weeks';
+    fromInput.value = codexDates.from;
+    toInput.value = codexDates.to;
   }
 
   function say(message: string, error = false) {
@@ -80,97 +93,177 @@ export function mountDispatch(board: HTMLElement) {
     return data as T;
   }
 
-  async function load() {
+  function updateRecency() {
+    const now = Date.now();
+    for (const time of content.querySelectorAll<HTMLTimeElement>('time[data-active-at]')) {
+      const { label, color } = codexRecency(Number(time.dataset.activeAt), now);
+      time.textContent = label;
+      time.style.backgroundColor = color;
+    }
+  }
+
+  function updateCodexScan(reviewed: DispatchState['reviewed']) {
+    const note = content.querySelector('.dispatch-scan-note');
+    if (!note) return;
+    note.textContent = reviewed
+      ? 'Last check ' + beijingTime.format(new Date(reviewed.at)) + ' · ' + reviewed.files + ' local files'
+        + (reviewed.limited ? ' · Partial scan' : '') + ' · Hourly in this view'
+      : 'Waiting for saved Codex sessions · Hourly in this view';
+  }
+
+  async function load(background = false) {
     const ticket = ++sequence;
-    const query = new URLSearchParams({ ...ranges[rangeKey()], month });
-    const current = await request<DispatchState>('?' + query.toString());
-    if (lifetime.signal.aborted || ticket !== sequence) return false;
-    state = current;
+    if (panel === 'git') {
+      const current = await request<GitActivity>('?view=git');
+      if (lifetime.signal.aborted || ticket !== sequence) return false;
+      git = current;
+    } else {
+      const dates = panel === 'training' ? calendarGrid(trainingMonth) : codexDates;
+      const query = new URLSearchParams({ ...dates, month: agendaMonth });
+      const current = await request<DispatchState>('?' + query.toString());
+      if (lifetime.signal.aborted || ticket !== sequence) return false;
+      trainingConfigured = current.training.configured;
+      if (background && state && (content.querySelector('select:focus')
+        || JSON.stringify(state.tasks) === JSON.stringify(current.tasks))) {
+        updateCodexScan(current.reviewed);
+        updateRecency();
+        return true;
+      }
+      state = current;
+    }
     render();
     return true;
   }
 
   async function act<T>(body: Record<string, unknown>, waiting: string, done: (result: T) => string, after?: () => void) {
     if (pending || lifetime.signal.aborted) return;
+    const startedIn = panel;
     pending = true;
     say(waiting);
     try {
       const result = await request<T>('', body);
       after?.();
-      if (await load()) say(done(result));
+      if (startedIn === panel && await load()) say(done(result));
     } catch (error) {
-      say(error instanceof Error ? error.message : 'The local request failed.', true);
+      if (startedIn === panel) say(error instanceof Error ? error.message : 'The local request failed.', true);
     } finally { pending = false; }
   }
 
-  function refresh(message: string) {
+  function refresh(message: string, check = false) {
     say(message);
-    void load().then((loaded) => { if (loaded) say('Date range uses Asia/Shanghai.'); }).catch((error: unknown) =>
-      say(error instanceof Error ? error.message : 'Dispatch could not be loaded.', true));
+    const ticket = sequence + 1;
+    void load().then((loaded) => {
+      if (!loaded) return;
+      say(panel === 'git' ? 'Working tree and local refs.' : 'Dates use Asia/Shanghai.');
+      if (check && panel === 'codex') void checkCodex();
+    }).catch((error: unknown) => {
+      if (ticket === sequence) say(error instanceof Error ? error.message : 'Dispatch could not be loaded.', true);
+    });
+  }
+
+  function scheduleCodex() {
+    clearTimeout(codexTimer);
+    if (panel === 'codex' && !lifetime.signal.aborted) codexTimer = setTimeout(() => void checkCodex(), codexCheckInterval);
+  }
+
+  async function checkCodex() {
+    if (panel !== 'codex' || lifetime.signal.aborted) return;
+    if (pending || checkingCodex || document.visibilityState !== 'visible') { scheduleCodex(); return; }
+    const dates = codexDates;
+    checkingCodex = true;
+    try {
+      await request('', { action: 'sync-codex', ...dates, automatic: true });
+      if (panel === 'codex' && codexDates === dates && !pending) await load(true);
+    } catch {
+      if (panel === 'codex' && codexDates === dates && !pending) say('Automatic check unavailable. You can sync again manually.', true);
+    } finally {
+      checkingCodex = false;
+      scheduleCodex();
+    }
   }
 
   function syncCodex() {
-    void act<{ files: number; turns: number; partial: boolean }>({ action: 'sync-codex', ...ranges.codex },
-      'Reading saved Codex sessions…',
-      (result) => result.turns + ' turns read across ' + result.files + ' files' + (result.partial ? ' · Partial scan' : ''));
+    void act<{ files: number; turns: number; partial: boolean }>({ action: 'sync-codex', ...codexDates },
+      'Checking saved Codex sessions…',
+      (result) => result.files + ' files checked · ' + result.turns + ' turns read'
+        + (result.partial ? ' · Partial scan' : '')).then(scheduleCodex);
   }
 
   function syncTraining(today = false) {
-    void act<{ fetched: number; cached: number; failed: number; activityRecorded?: boolean | null }>({ action: 'sync-training', ...ranges.training, today },
-      'Reading Xunji training dates…',
+    void act<{ fetched: number; cached: number; failed: number; activityRecorded?: boolean | null }>(
+      { action: 'sync-training', ...monthDates(trainingMonth), today }, 'Reading Xunji training dates…',
       (result) => result.fetched + ' days read · ' + result.cached + ' cached'
         + (result.failed ? ' · ' + result.failed + ' unavailable. Previous results kept.' : '')
         + (result.activityRecorded === false ? ' · Activity receipt unavailable.' : ''));
   }
 
-  function scheduleTraining() {
-    clearInterval(polling);
-    if (!automatic || !state?.training.configured) return;
-    polling = setInterval(() => {
-      if (document.visibilityState === 'visible') syncTraining(true);
-    }, 300_000);
-  }
-
   function codexPanel(data: DispatchState) {
-    renderSunbursts(content, data.tasks);
-    const note = data.reviewed
-      ? 'Saved sessions checked: ' + data.reviewed.files + (data.reviewed.limited ? ' · Partial scan' : '')
-      : 'Sync local sessions to populate the charts.';
-    content.append(element('p', 'dispatch-muted', note));
+    renderSunbursts(content, data.tasks, chartGroup, (selected) => { chartGroup = selected; });
+    content.append(element('p', 'dispatch-muted dispatch-scan-note'));
+    updateCodexScan(data.reviewed);
     const details = element('details', 'dispatch-details');
-    const summary = element('summary', '', 'Tasks and categories');
-    details.append(summary);
-    if (!data.tasks.length) details.append(element('p', 'dispatch-muted', 'No saved tasks match these dates.'));
-    for (const task of data.tasks) {
-      const row = element('div', 'dispatch-task');
-      const title = element('a', '', task.title);
-      title.href = 'codex://threads/' + task.id;
-      const values = element('small', '', [metricAmount('milliseconds', task.milliseconds), metricAmount('exchanges', task.exchanges) + ' Q&A', metricAmount('tokens', task.tokens) + ' tokens'].join(' · '));
-      const select = element('select', '');
-      select.setAttribute('aria-label', 'Category for ' + task.title);
-      for (const id of Object.keys(categories) as TaskCategory[]) {
-        const option = element('option', '', categories[id].title);
-        option.value = id;
-        option.selected = id === task.category;
-        select.append(option);
+    details.open = tasksOpen;
+    details.addEventListener('toggle', () => { if (details.isConnected) tasksOpen = details.open; });
+    details.append(element('summary', '', 'Tasks and categories'));
+    if (!data.tasks.length) {
+      details.append(element('p', 'dispatch-muted', 'No saved tasks match these dates.'));
+    } else {
+      const scale = element('div', 'dispatch-recency-scale');
+      scale.setAttribute('role', 'group');
+      scale.setAttribute('aria-label', 'Time since last recorded activity');
+      scale.style.background = 'linear-gradient(90deg, ' + recencyScale.map(({ color }) => color).join(', ') + ')';
+      for (const { label } of recencyScale) scale.append(element('span', '', label));
+      const wrap = element('div', 'dispatch-task-overflow');
+      const table = element('table', 'dispatch-task-table');
+      const header = table.createTHead().insertRow();
+      for (const label of ['Conversation', 'Activity totals', 'Last active', 'Category']) {
+        const heading = element('th', '', label);
+        heading.scope = 'col';
+        header.append(heading);
       }
-      select.addEventListener('change', () => {
-        void act({ action: 'category', id: task.id, category: select.value }, 'Saving category…', () => 'Task category saved.');
-      });
-      row.append(title, values, select);
-      details.append(row);
+      const rows = table.createTBody();
+      for (const task of data.tasks) {
+        const row = rows.insertRow();
+        const title = element('a', '', task.title);
+        title.href = 'codex://threads/' + task.id;
+        const values = [metricAmount('milliseconds', task.milliseconds), metricAmount('exchanges', task.exchanges) + ' Q&A',
+          metricAmount('tokens', task.tokens) + ' tokens'].join(' · ');
+        row.insertCell().append(title);
+        row.insertCell().append(element('small', '', values));
+        const cell = row.insertCell();
+        if (task.lastActive && Number.isFinite(task.lastActive)) {
+          const age = element('time', 'dispatch-activity-age');
+          age.dataset.activeAt = String(task.lastActive);
+          age.dateTime = new Date(task.lastActive).toISOString();
+          age.title = beijingTime.format(new Date(task.lastActive)) + ' · Asia/Shanghai';
+          cell.append(age);
+        } else cell.textContent = '—';
+        const select = element('select', '');
+        select.setAttribute('aria-label', 'Category for ' + task.title);
+        for (const id of Object.keys(categories) as TaskCategory[]) {
+          const option = element('option', '', categories[id].title);
+          option.value = id;
+          option.selected = id === task.category;
+          select.append(option);
+        }
+        select.addEventListener('change', () => {
+          void act({ action: 'category', id: task.id, category: select.value }, 'Saving category…', () => 'Task category saved.');
+        });
+        row.insertCell().append(select);
+      }
+      wrap.append(table);
+      details.append(scale, wrap);
     }
     content.append(details, element('p', 'dispatch-muted dispatch-metric-note',
-      'Time uses completed or interrupted main turns. Q&A counts completed prompt–reply turns. Tokens use saved usage records, including linked agents when available.'));
+      'Totals use the selected dates. Last active shows the latest saved event known for each conversation.'));
+    updateRecency();
   }
 
   function agendaPanel(data: DispatchState) {
     showAgenda(content, data.agenda, {
-      today: data.today, month, mode: agendaMode, editing,
+      today: data.today, month: agendaMonth, mode: agendaMode, editing,
       moveMonth(delta) {
-        const next = new Date(month + '-01T12:00:00Z');
-        next.setUTCMonth(next.getUTCMonth() + delta);
-        month = next.toISOString().slice(0, 7);
+        agendaMonth = stepCalendarMonth(agendaMonth, delta);
         editing = null;
         refresh('Loading agenda…');
       },
@@ -182,7 +275,7 @@ export function mountDispatch(board: HTMLElement) {
         const flags = Object.fromEntries(['important', 'urgent', 'done'].map((key) => [key, values.has(key)]));
         void act({ action: 'save-agenda', id, ...fields, ...flags }, 'Saving plan…', () => 'Plan saved.', () => {
           editing = null;
-          if (fields.day && typeof fields.day === 'string') month = fields.day.slice(0, 7);
+          if (fields.day && typeof fields.day === 'string') agendaMonth = fields.day.slice(0, 7);
         });
       },
       update(action, id) {
@@ -191,34 +284,53 @@ export function mountDispatch(board: HTMLElement) {
     });
   }
 
+  function browseTraining(month: string) {
+    trainingMonth = month;
+    refresh('Loading training month…');
+  }
+
+  function trainingToolbar() {
+    const current = portalDay().slice(0, 7);
+    const prev = makeButton('‹', () => browseTraining(stepCalendarMonth(trainingMonth, -1)));
+    const next = makeButton('›', () => browseTraining(stepCalendarMonth(trainingMonth, 1)));
+    prev.setAttribute('aria-label', 'Previous training month');
+    next.setAttribute('aria-label', 'Next training month');
+    next.disabled = trainingMonth >= current;
+    monthTools.replaceChildren(prev, element('strong', '', monthName.format(new Date(trainingMonth + '-01T12:00:00Z'))),
+      next, makeButton('This month', () => browseTraining(current)));
+    const control = element('label', 'dispatch-auto', 'Auto sync today · 5 min');
+    const toggle = element('input', '');
+    toggle.type = 'checkbox';
+    toggle.checked = automaticTraining;
+    toggle.disabled = !trainingConfigured;
+    toggle.addEventListener('change', () => {
+      automaticTraining = toggle.checked;
+      try { localStorage.setItem('wnc-xunji-auto', String(automaticTraining)); } catch {}
+      if (automaticTraining) syncTraining(true);
+    });
+    control.prepend(toggle);
+    const sync = makeButton('Sync Xunji', () => syncTraining(), true);
+    sync.disabled = !trainingConfigured;
+    actions.append(control, sync);
+  }
+
   function render() {
     if (lifetime.signal.aborted) return;
     toolbar.hidden = panel === 'agenda';
-    for (const button of frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]')) button.setAttribute('aria-pressed', String(button.dataset.panel === panel));
+    datesForm.hidden = panel !== 'codex';
+    monthTools.hidden = panel !== 'training';
+    for (const button of frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.panel === panel));
+    }
     actions.replaceChildren();
     if (panel === 'codex') actions.append(makeButton('Sync Codex', syncCodex, true));
-    if (panel === 'training') {
-      const control = element('label', 'dispatch-auto', 'Auto sync today · 5 min');
-      const toggle = element('input', '');
-      toggle.type = 'checkbox';
-      toggle.checked = automatic;
-      toggle.disabled = !state?.training.configured;
-      toggle.addEventListener('change', () => {
-        automatic = toggle.checked;
-        try { localStorage.setItem('wnc-xunji-auto', String(automatic)); } catch {}
-        scheduleTraining();
-        if (automatic) syncTraining(true);
-      });
-      control.prepend(toggle);
-      const sync = makeButton('Sync Xunji', () => syncTraining(), true);
-      sync.disabled = !state?.training.configured;
-      actions.append(control, sync);
-    }
+    if (panel === 'training') trainingToolbar();
+    if (panel === 'git') actions.append(makeButton('Refresh Git', () => refresh('Reading the local Git repository…')));
     content.replaceChildren();
-    if (!state) return;
-    if (panel === 'codex') codexPanel(state);
-    else if (panel === 'agenda') agendaPanel(state);
-    else showTraining(content, state);
+    if (panel === 'git' && git) showGit(content, git);
+    else if (panel === 'codex' && state) codexPanel(state);
+    else if (panel === 'agenda' && state) agendaPanel(state);
+    else if (panel === 'training' && state) showTraining(content, state, trainingMonth);
   }
 
   frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]').forEach((button) => button.addEventListener('click', () => {
@@ -226,9 +338,10 @@ export function mountDispatch(board: HTMLElement) {
     if (selected === panel) return;
     panel = selected;
     state = null;
-    updateDateInputs();
+    git = null;
+    clearTimeout(codexTimer);
     render();
-    refresh('Loading ' + button.textContent?.toLowerCase() + '…');
+    refresh('Loading ' + button.textContent?.toLowerCase() + '…', true);
   }));
   datesForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -236,17 +349,25 @@ export function mountDispatch(board: HTMLElement) {
       say('Choose a date range of up to 366 days.', true);
       return;
     }
-    ranges[rangeKey()] = { from: fromInput.value, to: toInput.value };
-    refresh('Loading date range…');
+    codexDates = { from: fromInput.value, to: toInput.value };
+    refresh('Loading date range…', true);
   });
-  preset.addEventListener('click', () => {
-    ranges[rangeKey()] = panel === 'training' ? recentTrainingDates() : twoCalendarWeeks();
+  frame.querySelector('[data-range-preset]')?.addEventListener('click', () => {
+    codexDates = twoCalendarWeeks();
     updateDateInputs();
-    refresh('Loading date range…');
+    refresh('Loading date range…', true);
   });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && panel === 'codex') void checkCodex();
+  }, { signal: lifetime.signal });
+  const trainingTimer = setInterval(() => {
+    if (!automaticTraining || !trainingConfigured || document.visibilityState !== 'visible') return;
+    if (panel === 'training') syncTraining(true);
+    else void request('', { action: 'sync-training', ...monthDates(trainingMonth), today: true }).catch(() => {});
+  }, 300_000);
+  const ageTimer = setInterval(() => { if (panel === 'codex' && document.visibilityState === 'visible') updateRecency(); }, 60_000);
   updateDateInputs();
   render();
-  void load().then((loaded) => { if (loaded) { say('Date range uses Asia/Shanghai.'); scheduleTraining(); } })
-    .catch((error: unknown) => say(error instanceof Error ? error.message : 'Dispatch could not be loaded.', true));
-  return () => { lifetime.abort(); clearInterval(polling); };
+  refresh('Connecting to local Dispatch data…', true);
+  return () => { lifetime.abort(); clearTimeout(codexTimer); clearInterval(trainingTimer); clearInterval(ageTimer); };
 }
