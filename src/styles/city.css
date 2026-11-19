@@ -25,6 +25,7 @@
 .city-settings { display: inline-flex; align-items: center; gap: 9px; padding: 8px 0 8px 10px; border: 0; background: transparent; color: #bac6cb; font: 10px/1 var(--font-button); letter-spacing: .08em; text-transform: uppercase; }
 .city-settings:hover { color: #f0eee5; }
 .city-lettering { text-anchor: middle; font: 500 151px/1 var(--font-city-title); letter-spacing: .014em; }
+.city-lettering-han { font: 400 84px/1 var(--font-chinese), serif; letter-spacing: 0; baseline-shift: 8px; }
 .city-lettering-small { font: 14px/1 var(--font-city-subtitle); letter-spacing: .46em; }
 .city-console { position: absolute; inset: auto 9.5% 54px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24%; align-items: end; pointer-events: none; }
 .city-readout { border-left: 1px solid #72858d; padding-left: 15px; color: var(--ink); display: flex; justify-content: space-between; align-items: end; gap: 12px; }
@@ -103,6 +104,15 @@
 .city-building:is(.is-destination, .is-entered) :is(.door-light, .door-spill) { opacity: .9; }
 .district-lettering { font: 13px/1 var(--font-district); letter-spacing: .2em; }
 .city-star { opacity: .3; animation: star-breathe var(--star-period) ease-in-out var(--star-delay) infinite; }
+.sky-neon { pointer-events: none; }
+.neon-track { opacity: .55; animation: neon-drift var(--neon-duration) steps(12, end) var(--neon-delay) infinite; }
+.neon-glow { opacity: .8; }
+@keyframes neon-drift {
+  0%, 100% { transform: translate(0, 0); opacity: .52; }
+  25% { transform: translate(var(--neon-x), 0); opacity: .77; }
+  50% { transform: translate(var(--neon-x), var(--neon-y)); opacity: .66; }
+  75% { transform: translate(0, var(--neon-y)); opacity: .82; }
+}
 .horizon-colour { animation: night-drift 38s ease-in-out infinite alternate; }
 .sky-wash { animation: sky-drift 44s ease-in-out infinite alternate; }
 

@@ -32,6 +32,7 @@ const saved = Astro.url.searchParams.get('saved') === '1' && !error;
 ---
 <BaseLayout title="Building layout · White Night City" page="article">
   <section class="layout-editor page-width">
+    <a class="text-link studio-back" href="/" data-studio-back>← Back to city</a>
     <header><h1>Building layout</h1><p>Set the site’s construction stage and the number of basement floors.</p></header>
     {error && <p role="alert" class="layout-notice">{error}</p>}
     {saved && <p role="status" class="layout-notice">Layout saved. <a href={'/#' + building.id}>Open {building.name}</a></p>}

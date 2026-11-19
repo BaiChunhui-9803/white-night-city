@@ -12,8 +12,8 @@ const { places } = Astro.props;
   <defs set:html={cityDefs} />
   <defs>
     <g id="city-lettering" class="city-lettering">
-      <text x={seamAt(141)} y="174">WHITE</text>
-      <text x={seamAt(258)} y="295">NIGHT</text>
+      <text x={seamAt(141)} y="174"><tspan class="city-lettering-han" lang="zh-CN">白</tspan><tspan dx="16">WHITE</tspan></text>
+      <text x={seamAt(258)} y="295"><tspan>NIGHT</tspan><tspan class="city-lettering-han" lang="zh-CN" dx="16">夜</tspan></text>
       <text x={seamAt(329)} y="332" class="city-lettering-small">CITY</text>
     </g>
   </defs>

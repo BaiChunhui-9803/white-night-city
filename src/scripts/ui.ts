@@ -276,6 +276,47 @@ menu?.addEventListener('click', (event) => {
   if (event.target === menu && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom)) menu.close();
 }, options);
 
+const sidebarWidth = document.querySelector<HTMLInputElement>('#sidebar-width');
+if (sidebarWidth) {
+  const widthKey = 'wnight-interior-sidebar-width';
+  const applyWidth = () => {
+    const width = sidebarWidth.value + ' px';
+    root.style.setProperty('--interior-sidebar-width', sidebarWidth.value + 'px');
+    setText('sidebar-width-value', width);
+  };
+  try {
+    const saved = localStorage.getItem(widthKey);
+    if (saved !== null && Number.isFinite(Number(saved))) sidebarWidth.value = saved;
+  } catch {}
+  applyWidth();
+  sidebarWidth.addEventListener('input', applyWidth, options);
+  sidebarWidth.addEventListener('change', () => {
+    try { localStorage.setItem(widthKey, sidebarWidth.value); } catch {}
+  }, options);
+}
+
+const studioReturnKey = 'wnight-studio-return';
+if (!location.pathname.startsWith('/studio/')) {
+  for (const link of document.querySelectorAll('[data-studio-entry]')) {
+    link.addEventListener('click', () => {
+      try { storage?.setItem(studioReturnKey, location.pathname + location.search + location.hash); } catch {}
+    }, options);
+  }
+}
+const studioBack = document.querySelector<HTMLAnchorElement>('[data-studio-back]');
+if (studioBack) {
+  try {
+    const saved = storage?.getItem(studioReturnKey);
+    if (saved) {
+      const previous = new URL(saved, location.origin);
+      if (previous.origin === location.origin && !previous.pathname.startsWith('/studio/')) {
+        studioBack.href = previous.pathname + previous.search + previous.hash;
+        studioBack.textContent = '← Back to previous view';
+      }
+    }
+  } catch {}
+}
+
 const motionButton = document.querySelector<HTMLButtonElement>('#motion-toggle');
 function syncMotion() {
   setText('motion-label', reducePreference.matches ? 'SYSTEM REDUCED' : root.dataset.motion === 'reduced' ? 'OFF' : 'ON');

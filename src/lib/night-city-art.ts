@@ -10,6 +10,9 @@ const [rearStreet, frontStreet] = BLOCK_ROWS.map((y) => y + DOOR_STEP);
 export const cityDefs = `
 <filter id="penumbra" filterUnits="userSpaceOnUse" x="-180" y="-92" width="1960" height="1040" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="11"/></filter>
 <filter id="light-scatter" filterUnits="userSpaceOnUse" x="-180" y="-110" width="1960" height="1080" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="37"/></filter>
+<filter id="neon-halo" filterUnits="userSpaceOnUse" x="-34" y="-34" width="150" height="150" color-interpolation-filters="sRGB">
+  <feMorphology operator="dilate" radius="2.5"/><feGaussianBlur stdDeviation="8.5"/>
+</filter>
 <linearGradient id="spotlight-air" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="-15" y2="900">
   <stop stop-color="#fff1cc" stop-opacity=".27"/><stop offset=".15" stop-color="#faf1dc" stop-opacity=".76"/><stop offset=".43" stop-color="#d7ded9" stop-opacity=".87"/><stop offset=".69" stop-color="#c9d8d2" stop-opacity=".73"/><stop offset=".82" stop-color="#9aaea9" stop-opacity=".48"/><stop offset="1" stop-color="#a4bcb8" stop-opacity="0"/>
 </linearGradient>
@@ -30,6 +33,28 @@ const stars = Array.from({ length: 132 }, (_, index) => {
   const y = (index * 61 + 39) % 410 + 22;
   return `<circle class="city-star" cx="${x}" cy="${y}" r="${index % 11 === 0 ? 1.6 : .78}" style="--star-delay:-${index % 19}s;--star-period:${11 + index % 13}s"/>`;
 }).join('');
+
+const neonColors = ['#f38ca1', '#eab077', '#e6d67f', '#86dda9', '#72cedd', '#8ea5ee', '#b29de9'];
+const neonLanes = [
+  { x: 134, y: 86, dx: 144, dy: 84, duration: 21, delay: -5, vertical: false },
+  { x: 328, y: 249, dx: -132, dy: -84, duration: 23, delay: -14, vertical: true },
+  { x: 481, y: 80, dx: 96, dy: 96, duration: 19, delay: -9, vertical: false },
+  { x: 1240, y: 73, dx: 144, dy: 96, duration: 26, delay: -8, vertical: false },
+  { x: 1461, y: 210, dx: -120, dy: 84, duration: 22, delay: -3, vertical: true },
+  { x: 1225, y: 323, dx: 132, dy: -84, duration: 24, delay: -17, vertical: false },
+];
+const neonTrails = neonLanes.map((lane, index) => {
+  const tiles = neonColors.map((_, cell) => {
+    const x = lane.vertical ? 0 : cell * 12;
+    const y = lane.vertical ? cell * 12 : 0;
+    const color = neonColors[(index * 2 + cell) % neonColors.length];
+    const opacity = (.18 + cell * .12).toFixed(2);
+    return `<rect x="${x}" y="${y}" width="7.5" height="7.5" rx="1" fill="${color}" opacity="${opacity}"/>`;
+  }).join('');
+  return `<g transform="translate(${lane.x} ${lane.y})"><g class="neon-track"
+    style="--neon-x:${lane.dx}px;--neon-y:${lane.dy}px;--neon-duration:${lane.duration}s;--neon-delay:${lane.delay}s">
+    <g class="neon-glow" filter="url(#neon-halo)">${tiles}</g>${tiles}</g></g>`;
+}).join('');
 const skyline = Array.from({ length: 61 }, (_, index) => {
   const x = index * 26 + 10;
   const height = 21 + (index * 37 + 27) % 88;
@@ -47,6 +72,7 @@ export const skyArtwork = `
 <g fill="none" stroke="#879ba9" stroke-width=".7" opacity=".32"><path d="m1220 157 74-25 53 30 70-35m-70 35 37 49"/><circle cx="1220" cy="157" r="1.6"/><circle cx="1294" cy="132" r="2.2"/><circle cx="1347" cy="162" r="2.5"/><circle cx="1417" cy="127" r="1.7"/><circle cx="1384" cy="211" r="1.6"/></g>
 <path d="${beam}" fill="url(#spotlight-air)" opacity=".36" filter="url(#light-scatter)"/>
 <path d="${beam}" fill="url(#spotlight-air)" filter="url(#penumbra)"/>
+<g class="sky-neon" aria-hidden="true">${neonTrails}</g>
 <ellipse cx="307" cy="681" rx="453" ry="106" fill="url(#stage-pool)" mask="url(#spotlight-reflection)"/>
 <g fill="#628096" opacity=".15">${skyline}</g>
 <g fill="#263d42" opacity=".13" mask="url(#spotlight-reflection)">${skyline}</g>

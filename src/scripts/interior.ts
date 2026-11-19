@@ -1,5 +1,4 @@
 import { constructionLabels, sceneHash, type CityRecord, type ConstructionStage, type Floor, type Room, type ScenePath } from '../data/interiors';
-import { districtLabels } from '../data/world';
 import { element, renderRecord } from './render-record';
 
 const dateFormat = new Intl.DateTimeFormat('en', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -49,18 +48,15 @@ export class Interior {
     this.path = { building: building.id, floor: floor?.slug, room: room?.slug };
     this.stage.dataset.interiorView = building.layout === 'board' ? 'board' : room?.kind ?? 'basement';
     this.stage.style.setProperty('--room-accent', building.accent);
-    this.stage.querySelector('#interior-district')!.textContent = districtLabels[building.district].toUpperCase();
-    this.stage.querySelector('#interior-name')!.textContent = building.name;
     const trail: { title: string; path: ScenePath }[] = [{ title: building.name, path: { building: building.id } }];
     if (floor) trail.push({ title: floorNumber(floor) + ' ' + floor.title, path: { building: building.id, floor: floor.slug } });
     if (room) trail.push({ title: room.title, path: this.path });
     this.breadcrumb.replaceChildren(...trail.map((part, index) => {
-      if (index === trail.length - 1) {
-        const current = element('span', 'interior-current', part.title);
-        current.setAttribute('aria-current', 'page');
-        return current;
-      }
-      return sceneLink(part.title, part.path);
+      const current = index === trail.length - 1;
+      const crumb = current ? element('span', 'interior-current', part.title) : sceneLink(part.title, part.path);
+      if (current) crumb.setAttribute('aria-current', 'page');
+      if (index === 0) crumb.id = 'interior-name';
+      return crumb;
     }));
     this.floors.replaceChildren(...building.floors.map((item) => {
       const link = sceneLink('', { building: building.id, floor: item.slug }, 'floor-link');

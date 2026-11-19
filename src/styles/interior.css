@@ -13,7 +13,7 @@
   transition: opacity .48s ease, visibility .48s;
 }
 .night-city[data-view='interior'] .city-interior { opacity: 1; visibility: visible; }
-.interior-architecture { position: absolute; inset: 72px 0 0 23%; width: 77%; height: calc(100% - 72px); pointer-events: none; opacity: .65; }
+.interior-architecture { position: absolute; inset: 72px 0 0 min(var(--interior-sidebar-width), 32%); width: calc(100% - min(var(--interior-sidebar-width), 32%)); height: calc(100% - 72px); pointer-events: none; opacity: .65; }
 .city-interior[data-interior-view='timeline'] .interior-architecture { opacity: .27; }
 .city-interior[data-interior-view='basement'] {
   background: radial-gradient(ellipse at 70% 16%, #19262b, transparent 58%), #0b1218;
@@ -32,25 +32,24 @@
 .interior-exit { display: inline-flex; align-items: center; gap: 9px; justify-self: start; }
 .interior-exit svg { rotate: 180deg; }
 .interior-exit:hover, #interior-path a:hover { color: var(--ink); }
-#interior-path { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 6px 12px; }
-#interior-path > :not(:first-child)::before { content: '/'; margin-right: 12px; color: #738894; }
+#interior-path { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: center; gap: 4px 10px; }
+#interior-name { color: var(--ink); font: 400 clamp(18px, 2vw, 30px)/1.1 var(--font-building-name); }
+#interior-path > :not(:first-child)::before { content: '/'; content: '/' / ''; margin-right: 12px; color: #738894; }
 .interior-current { color: var(--ink); }
 .interior-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .interior-layout {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(170px, 23%) minmax(0, 1fr);
+  grid-template-columns: min(var(--interior-sidebar-width), 32%) minmax(0, 1fr);
   min-height: 0;
   padding-inline: clamp(25px, 4.1vw, 84px);
 }
-.floor-directory { border-right: 1px solid #2a3a44; padding: clamp(28px, 6vh, 72px) clamp(13px, 2.25vw, 39px) 25px 0; overflow: auto; }
-.floor-directory > .eyebrow { color: var(--room-accent); }
-.floor-directory > h2 { font: 400 clamp(27px, 4vw, 61px)/1.04 var(--font-building-name); margin: 10px 0 30px; }
+.floor-directory { min-width: 0; border-right: 1px solid #2a3a44; padding: clamp(20px, 4.5vh, 52px) 10px 25px 0; overflow: auto; }
 #floor-links { border-bottom: 1px solid var(--line); }
-.floor-link { display: grid; gap: 13px; grid-template-columns: 26px 1fr; align-items: center; border-top: 1px solid var(--line); padding: 12px 7px; color: var(--muted); font-size: 13px; font-family: var(--font-floor-name); }
+.floor-link { display: grid; gap: 6px; grid-template-columns: 25px minmax(0, 1fr); align-items: center; border-top: 1px solid var(--line); padding: 10px 5px; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; font-family: var(--font-floor-name); }
 .floor-link:hover, .floor-link[aria-current] { color: #f1eee4; background: #23323b; }
 .floor-number { font: 12px/1.5 var(--font-floor-number); color: var(--room-accent); }
-.interior-content { min-height: 0; overflow: auto; padding: clamp(24px, 5vh, 63px) 0 30px clamp(20px, 5.2vw, 105px); scrollbar-width: thin; scrollbar-color: #40545a transparent; }
+.interior-content { min-height: 0; overflow: auto; padding: clamp(24px, 5vh, 63px) 0 30px clamp(14px, 2.5vw, 42px); scrollbar-width: thin; scrollbar-color: #40545a transparent; }
 .interior-content h2 { outline: none; }
 .interior-lead > .eyebrow, .wall-header .eyebrow { color: var(--room-accent); }
 .interior-lead > h2, .wall-header h2 { font: 400 clamp(40px, 5.9vw, 94px)/1.02 var(--font-interior-title); margin: 10px 0 14px; }
@@ -87,6 +86,8 @@
   border-top-color: #9a916d;
   border-bottom-color: #455755;
 }
+.basement-level[data-selected='false'] { cursor: pointer; }
+.basement-level[data-selected='false']:hover { border-top-color: var(--room-accent); }
 .basement-level::before {
   content: '';
   position: absolute;
@@ -243,7 +244,7 @@ body[data-paused='true'] .basement-lamp { animation-play-state: paused; }
   .interior-header { grid-template-columns: auto 1fr auto; margin-inline: 18px; gap: 8px; }
   .interior-actions { gap: 0; }
   .interior-actions > button { width: 28px; }
-  .interior-layout { grid-template-columns: minmax(102px, 23%) minmax(0, 1fr); padding-inline: 18px; }
+  .interior-layout { padding-inline: 18px; }
   .basement-level { grid-template-columns: minmax(67px, 27%) minmax(0, 1fr); }
   .basement-stairs { display: none; }
   .basement-doors { justify-content: start; }

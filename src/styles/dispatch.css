@@ -12,6 +12,7 @@
 }
 .dispatch-tabs { display: flex; gap: clamp(12px, 3vw, 42px); padding: 0 clamp(16px, 2vw, 31px); border-bottom: 1px solid var(--screen-edge); }
 .dispatch-tabs button { color: var(--muted); padding: 14px 2px 11px; border: 0; border-bottom: 2px solid transparent; background: transparent; font: 12px/1.4 var(--font-navigation); }
+.dispatch-tabs button:hover { color: #d4e9df; background-color: var(--control-hover); border-bottom-color: #668f83; }
 .dispatch-tabs button[aria-pressed='true'] { color: #cde7dc; border-bottom-color: var(--screen-accent); }
 .dispatch-toolbar, .dispatch-agenda-panel-header, .dispatch-form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .dispatch-toolbar { justify-content: space-between; margin: 0 clamp(16px, 2vw, 31px); padding-top: 17px; }

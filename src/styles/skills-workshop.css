@@ -5,6 +5,7 @@
 .workshop-nav { display: flex; justify-content: space-between; align-items: center; gap: 14px; border-bottom: 1px solid var(--line); }
 .workshop-tabs { display: flex; gap: 20px; }
 .workshop-tabs button { padding: 10px 4px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: 12px/1.4 var(--font-navigation); }
+.workshop-tabs button:hover { color: #d4e9df; background-color: var(--control-hover); border-bottom-color: #668f83; }
 .workshop-tabs button[aria-pressed='true'] { color: #f0eee0; border-bottom-color: var(--room-accent); }
 .workshop-source { font: 10px/1.4 var(--font-field); color: var(--muted); }
 .workshop-status { font: 11px/1.55 var(--font-feedback); color: var(--muted); margin: 12px 0; }

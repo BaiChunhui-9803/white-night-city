@@ -14,9 +14,14 @@ const { records: places } = readCity();
   <div class="pause-settings">
     <button type="button" id="motion-toggle"><span>Ambient motion</span><strong id="motion-label">ON</strong><Icon name="settings" size={14} /></button>
     {studio && <button type="button" id="open-font-design"><span>Design fonts</span><strong>LIVE PREVIEW</strong><Icon name="arrow" size={14} /></button>}
-    {studio && <a href="/studio/"><span>Photo studio</span><Icon name="arrow" size={14} /></a>}
-    {studio && <a href="/studio/layout/"><span>Building layout</span><Icon name="arrow" size={14} /></a>}
+    {studio && <a href="/studio/" data-studio-entry><span>Photo studio</span><Icon name="arrow" size={14} /></a>}
+    {studio && <a href="/studio/layout/" data-studio-entry><span>Building layout</span><Icon name="arrow" size={14} /></a>}
   </div>
+  <fieldset class="pause-layout">
+    <legend>Layout</legend>
+    <div><label for="sidebar-width">Interior sidebar</label><output id="sidebar-width-value" for="sidebar-width">156 px</output></div>
+    <input id="sidebar-width" type="range" min="112" max="300" step="4" value="156" aria-describedby="sidebar-width-value" />
+  </fieldset>
   <p class="eyebrow pause-section-label">CITY DIRECTORY</p>
   <nav class="record-index" aria-label="City buildings">
     {places.map((place) => <a href={'/reading/#' + place.id} data-visit={interactive ? place.id : undefined}><span>{place.number}</span><strong>{place.category}</strong><Icon name="arrow" size={14} /></a>)}
