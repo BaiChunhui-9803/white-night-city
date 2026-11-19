@@ -3,6 +3,7 @@ import { portalDay, twoCalendarWeeks, validDay } from '../data/dispatch';
 import { agendaItems, categorizeTask, changeAgenda, codexStats, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
 import { syncDispatchCodex } from './dispatch-codex';
 import { readGitActivity } from './dispatch-git';
+import { readGitHubCalendar } from './github-contributions';
 import { readTrainingDetail, syncXunji, trainingConnected } from './dispatch-xunji';
 
 export const prerender = false;
@@ -29,6 +30,10 @@ export const GET: APIRoute = async (context) => {
   if (context.url.searchParams.get('view') === 'git') {
     try { return json(await readGitActivity()); }
     catch { return json({ error: 'The local Git repository could not be read.' }, 500); }
+  }
+  if (context.url.searchParams.get('view') === 'github-contributions') {
+    try { return json(await readGitHubCalendar(context.url.searchParams.get('refresh') === '1')); }
+    catch { return json({ error: 'GitHub contributions are unavailable.' }, 502); }
   }
   try {
     const fallback = twoCalendarWeeks();

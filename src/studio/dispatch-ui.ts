@@ -1,6 +1,6 @@
 import '../styles/dispatch.css';
 import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, twoCalendarWeeks, validDay,
-  type AgendaItem, type DispatchState, type GitActivity, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
+  type AgendaItem, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
 import { codexCheckInterval, codexRecency, recencyScale } from '../data/codex-recency';
 import { element } from '../scripts/render-record';
 import { showAgenda, type AgendaView } from './dispatch-agenda-ui';
@@ -63,7 +63,7 @@ export function mountDispatch(board: HTMLElement) {
   let agendaMode: AgendaView = 'calendar';
   let editing: Partial<AgendaItem> | null = null;
   let state: DispatchState | null = null;
-  let git: GitActivity | null = null;
+  let git: Awaited<ReturnType<typeof loadGitActivity>> | null = null;
   let sequence = 0, pending = false, checkingCodex = false;
   let codexTimer: ReturnType<typeof setTimeout> | undefined;
   let tasksOpen = false;
@@ -111,10 +111,10 @@ export function mountDispatch(board: HTMLElement) {
       : 'Waiting for saved Codex sessions · Hourly in this view';
   }
 
-  async function load(background = false) {
+  async function load({ background = false, refreshGit = false } = {}) {
     const ticket = ++sequence;
     if (panel === 'git') {
-      const current = await loadGitActivity(lifetime.signal);
+      const current = await loadGitActivity(lifetime.signal, refreshGit);
       if (lifetime.signal.aborted || ticket !== sequence) return false;
       git = current;
     } else {
@@ -149,12 +149,12 @@ export function mountDispatch(board: HTMLElement) {
     } finally { pending = false; }
   }
 
-  function refresh(message: string, check = false) {
+  function refresh(message: string, { check = false, refreshGit = false } = {}) {
     say(message);
     const ticket = sequence + 1;
-    void load().then((loaded) => {
+    void load({ refreshGit }).then((loaded) => {
       if (!loaded) return;
-      say(panel === 'git' ? 'Working tree and local refs.' : 'Dates use Asia/Shanghai.');
+      say(panel === 'git' ? 'Local working tree · GitHub profile' : 'Dates use Asia/Shanghai.');
       if (check && panel === 'codex') void checkCodex();
     }).catch((error: unknown) => {
       if (ticket === sequence) say(error instanceof Error ? error.message : 'Dispatch could not be loaded.', true);
@@ -173,7 +173,7 @@ export function mountDispatch(board: HTMLElement) {
     checkingCodex = true;
     try {
       await request('', { action: 'sync-codex', ...dates, automatic: true });
-      if (panel === 'codex' && codexDates === dates && !pending) await load(true);
+      if (panel === 'codex' && codexDates === dates && !pending) await load({ background: true });
     } catch {
       if (panel === 'codex' && codexDates === dates && !pending) say('Automatic check unavailable. You can sync again manually.', true);
     } finally {
@@ -325,7 +325,7 @@ export function mountDispatch(board: HTMLElement) {
     actions.replaceChildren();
     if (panel === 'codex') actions.append(makeButton('Sync Codex', syncCodex, true));
     if (panel === 'training') trainingToolbar();
-    if (panel === 'git') actions.append(makeButton('Refresh Git', () => refresh('Reading the local Git repository…')));
+    if (panel === 'git') actions.append(makeButton('Refresh Git', () => refresh('Refreshing Git data…', { refreshGit: true })));
     content.replaceChildren();
     if (panel === 'git' && git) showGit(content, git);
     else if (panel === 'codex' && state) codexPanel(state);
@@ -343,7 +343,7 @@ export function mountDispatch(board: HTMLElement) {
     git = null;
     clearTimeout(codexTimer);
     render();
-    refresh('Loading ' + button.textContent?.toLowerCase() + '…', true);
+    refresh('Loading ' + button.textContent?.toLowerCase() + '…', { check: true });
   }));
   datesForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -352,12 +352,12 @@ export function mountDispatch(board: HTMLElement) {
       return;
     }
     codexDates = { from: fromInput.value, to: toInput.value };
-    refresh('Loading date range…', true);
+    refresh('Loading date range…', { check: true });
   });
   frame.querySelector('[data-range-preset]')?.addEventListener('click', () => {
     codexDates = twoCalendarWeeks();
     updateDateInputs();
-    refresh('Loading date range…', true);
+    refresh('Loading date range…', { check: true });
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && panel === 'codex') void checkCodex();
@@ -370,6 +370,6 @@ export function mountDispatch(board: HTMLElement) {
   const ageTimer = setInterval(() => { if (panel === 'codex' && document.visibilityState === 'visible') updateRecency(); }, 60_000);
   updateDateInputs();
   render();
-  refresh('Connecting to local Dispatch data…', true);
+  refresh('Connecting to local Dispatch data…', { check: true });
   return () => { lifetime.abort(); clearTimeout(codexTimer); clearInterval(trainingTimer); clearInterval(ageTimer); };
 }

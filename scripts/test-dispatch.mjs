@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempDisposableSync, utimesSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
-import { calendarGrid, midnight, monthDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
+import { addCalendarDays, calendarGrid, midnight, monthDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
 import { codexRecency, recencyScale } from '../src/data/codex-recency.ts';
 import { agendaItems, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
 import { rolloutParser, syncDispatchCodex, taskMetadata } from '../src/studio/dispatch-codex.ts';
 import { parseGitStatus } from '../src/studio/dispatch-git.ts';
+import { parseGitHubCalendar } from '../src/studio/github-contributions.ts';
 import { parseTraining } from '../src/studio/dispatch-xunji.ts';
 
 const work = resolve('work');
@@ -97,6 +98,19 @@ assert.deepEqual(parseGitStatus([
   '2 renamed', '? original-path', 'u conflict', '? untracked',
 ].join('\0')), { branch: 'main', upstream: 'origin/main', ahead: 2, behind: 1, changed: 3, untracked: 1 });
 
+const profileDays = Array.from({ length: 365 }, (_, i) => {
+  const date = addCalendarDays('2025-11-20', i);
+  const level = i === 0 ? 2 : i === 364 ? 4 : 0;
+  const count = i === 0 ? '1 contribution' : i === 364 ? '<strong>1,234</strong> contributions' : 'No contributions';
+  return '<td class="ContributionCalendar-day" data-date="' + date + '" id="day-' + i + '" data-level="' + level + '"></td>'
+    + '<tool-tip for="day-' + i + '">' + count + ' on this date.</tool-tip>';
+});
+const profileCalendar = parseGitHubCalendar(profileDays.join('\n'));
+assert.deepEqual(profileCalendar.dates, { from: '2025-11-20', to: '2026-11-19' });
+assert.deepEqual(profileCalendar.days['2025-11-20'], { count: 1, level: 2 });
+assert.deepEqual(profileCalendar.days['2026-11-19'], { count: 1234, level: 4 });
+assert.throws(() => parseGitHubCalendar(profileDays.slice(1).join('\n')), /incomplete/);
+
 setAgenda({ title: 'Test plan', day: dates.from, important: true, urgent: true, start: '13:00', end: '13:30' });
 assert.throws(() => setAgenda({ title: 'Bad plan', day: dates.from, start: '13:30', end: '13:00' }), /valid date and time/);
 const [item] = agendaItems('2026-11');
@@ -132,4 +146,4 @@ const missingTime = parseTraining(dates.from, { res: { trains: [{ start: 'unknow
 assert.equal(missingTime.seconds, 90);
 assert.equal(missingTime.startedAt, null);
 assert.throws(() => parseTraining(dates.from, { error: 'invalid' }), /did not return records/);
-console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, and Git status.');
+console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, Git status, and GitHub contributions.');

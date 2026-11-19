@@ -67,6 +67,14 @@ export interface GitActivity {
   counts: Record<string, number>;
 }
 
+export interface GitHubCalendar {
+  user: string;
+  dates: Dates;
+  days: Record<string, { count: number; level: number }>;
+  checkedAt: string;
+  stale: boolean;
+}
+
 const shanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
 export function portalDay(date = new Date()) {
   const parts = shanghai.formatToParts(date);

@@ -30,11 +30,11 @@ Codex Activity 可见时按小时检查本机已保存的会话文件。首次�
 
 ## Git
 
-Git 页读取白夜城仓库最近 365 天的本地提交，按提交者日期换算为北京时间。每日方格颜色对应提交数。分支区显示当前分支、上游比较、已跟踪的变动文件和未跟踪的文件。上游比较基于本机已获取的引用。 [Dispatch → Git](http://127.0.0.1:4321/?view=git#dispatch)
+Git 热力图读取 BaiChunhui-9803 的 GitHub 公开贡献日历，沿用 GitHub 返回的日期、贡献数和色阶。打开时可复用一小时内的缓存，**Refresh Git** 会重新检查。读取失败时会标记最近一次成功的缓存时间。分支区独立读取白夜城的本地分支、上游比较、已跟踪的变动文件和未跟踪的文件。上游比较基于本机已获取的引用。 [Dispatch → Git](http://127.0.0.1:4321/?view=git#dispatch) · [GitHub 贡献规则](https://docs.github.com/en/account-and-profile/reference/profile-contributions-reference)
 
 本地预览的 Laboratory → B01 Records → Experiments & code 在仓库目录前显示同一份热力图。 [打开 Laboratory](http://127.0.0.1:4321/#projects/records/archive)
 
-已有统计粒度适合扩展为按仓库或作者筛选。GitHub 的 PR、Issue、评审和账号贡献需由 GitHub 返回，适合在授权连接后增加。
+按仓库或作者筛选需要独立的提交视图。PR、Issue 和评审的逐条详情可通过 GitHub 授权连接读取。
 
 本地 Skill 中保存脱敏的说明和接口格式。服务器使用训练专属凭据，优先读取环境变量 `XUNJI_TRAINING_KEY`，也可读 Git 忽略的 `local-content/xunji-training.key`。训练页入口能直达已安装的训记 Skill。
 
