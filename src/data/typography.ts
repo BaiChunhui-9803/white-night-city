@@ -1,3 +1,45 @@
+const chineseSystemFonts = {
+  label: 'Chinese system fonts', fallback: 'sans-serif',
+  fonts: [
+    ['yahei', 'Microsoft YaHei'],
+    ['dengxian', 'DengXian'],
+    ['simsun', 'SimSun'],
+    ['simhei', 'SimHei'],
+    ['kaiti', 'KaiTi'],
+    ['fangsong', 'FangSong'],
+  ],
+} as const;
+
+export const titleWebFontFamilies = [
+  {
+    label: 'Ink & calligraphy', fallback: 'sans-serif',
+    fonts: [
+      ['ma-shan-zheng', 'Ma Shan Zheng', '马善政楷书'],
+      ['liu-jian-mao-cao', 'Liu Jian Mao Cao', '刘建毛草'],
+      ['long-cang', 'Long Cang', '龙藏体'],
+      ['zhi-mang-xing', 'Zhi Mang Xing', '治满行书'],
+    ],
+  },
+  {
+    label: 'Decorative serifs', fallback: 'sans-serif',
+    fonts: [
+      ['zcool-xiaowei', 'ZCOOL XiaoWei', '站酷小薇 LOGO 体'],
+      ['hina-mincho', 'Hina Mincho', 'Hina Mincho · 纤细明朝'],
+      ['kaisei-decol', 'Kaisei Decol', 'Kaisei Decol · 装饰明朝'],
+      ['new-tegomin', 'New Tegomin', 'New Tegomin · 手绘明朝'],
+    ],
+  },
+  {
+    label: 'Graphic display', fallback: 'sans-serif',
+    fonts: [
+      ['zcool-qingke-huangyou', 'ZCOOL QingKe HuangYou', '站酷庆科黄油体'],
+      ['dela-gothic-one', 'Dela Gothic One', 'Dela Gothic One · 超粗黑体'],
+      ['rampart-one', 'Rampart One', 'Rampart One · 立体描边'],
+      ['stick', 'Stick', 'Stick · 折线字'],
+    ],
+  },
+] as const;
+
 export const designFontFamilies = [
   {
     label: 'Serif', fallback: 'Georgia, serif',
@@ -32,17 +74,7 @@ export const designFontFamilies = [
       ['space-mono', 'Space Mono'],
     ],
   },
-  {
-    label: 'Chinese system fonts', fallback: 'sans-serif',
-    fonts: [
-      ['yahei', 'Microsoft YaHei'],
-      ['dengxian', 'DengXian'],
-      ['simsun', 'SimSun'],
-      ['simhei', 'SimHei'],
-      ['kaiti', 'KaiTi'],
-      ['fangsong', 'FangSong'],
-    ],
-  },
+  chineseSystemFonts,
 ] as const;
 
 export const designFontRoles = [
@@ -58,8 +90,8 @@ export const designFontRoles = [
     label: 'City',
     roles: [
       { id: 'city-title', label: 'City title', defaultFamily: 'cinzel' },
-      { id: 'han-white', label: '白 · Chinese title', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 84 } },
-      { id: 'han-night', label: '夜 · Chinese title', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 84 } },
+      { id: 'han-white', label: '白 · Chinese title', glyph: '白', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 84 } },
+      { id: 'han-night', label: '夜 · Chinese title', glyph: '夜', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 84 } },
       { id: 'city-subtitle', label: 'City subtitle', defaultFamily: 'ibm-plex-mono' },
       { id: 'building-name', label: 'Building names', defaultFamily: 'cinzel', fixed: true },
       { id: 'district', label: 'District names', defaultFamily: 'ibm-plex-mono' },
@@ -129,3 +161,9 @@ export const designFontRoles = [
     ],
   },
 ] as const;
+
+export function fontFamiliesFor(role: (typeof designFontRoles)[number]['roles'][number]) {
+  if ('glyph' in role) return [...titleWebFontFamilies, chineseSystemFonts];
+  if ('chineseOnly' in role) return [chineseSystemFonts];
+  return designFontFamilies;
+}

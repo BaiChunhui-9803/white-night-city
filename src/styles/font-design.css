@@ -34,6 +34,10 @@
 }
 .font-choice[data-current] { border-color: #977d59; background: #3c322744; color: #f0d5a9; }
 .font-choice:has(input[type='range']) { row-gap: 3px; padding-block: 4px; }
+.font-title-label { display: flex; align-items: center; gap: 7px; }
+.font-title-sample { min-inline-size: 24px; color: var(--ink); font-size: 22px; line-height: 1; }
+.font-title-sample[data-glyph='白'] { font-family: var(--font-han-white); }
+.font-title-sample[data-glyph='夜'] { font-family: var(--font-han-night); }
 .font-choice output { color: var(--accent); font-family: var(--font-metrics); }
 .font-choice input[type='range'] { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
 .font-choice select {

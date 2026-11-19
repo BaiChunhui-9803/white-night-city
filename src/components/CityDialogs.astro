@@ -1,6 +1,6 @@
 ---
 import { readCity } from '../db/content';
-import { designFontFamilies, designFontRoles } from '../data/typography';
+import { designFontRoles, fontFamiliesFor } from '../data/typography';
 import Icon from './Icon.astro';
 interface Props { interactive?: boolean; studio?: boolean; }
 const { interactive = false, studio = import.meta.env.DEV } = Astro.props;
@@ -40,11 +40,16 @@ const { records: places } = readCity();
         <legend>{group.label}</legend>
         {group.roles.filter((role) => !('fixed' in role)).map((role) => (
           <div class="font-choice" data-font-role={role.id}>
-            <label for={'font-' + role.id}>{role.label}</label>
+            {'glyph' in role ? (
+              <label class="font-title-label" for={'font-' + role.id}>
+                <span class="font-title-sample" data-glyph={role.glyph} lang="zh-CN">{role.glyph}</span>
+                <span>Chinese title</span>
+              </label>
+            ) : <label for={'font-' + role.id}>{role.label}</label>}
             <select id={'font-' + role.id}>
-              {designFontFamilies.filter(({ label }) => !('chineseOnly' in role) || label === 'Chinese system fonts').map(({ label, fonts }) => (
+              {fontFamiliesFor(role).map(({ label, fonts }) => (
                 <optgroup label={label}>
-                  {fonts.map(([id, family]) => <option value={id} selected={id === role.defaultFamily}>{family}</option>)}
+                  {fonts.map(([id, family, displayName]) => <option value={id} selected={id === role.defaultFamily}>{displayName ?? family}</option>)}
                 </optgroup>
               ))}
             </select>

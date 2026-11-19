@@ -14,9 +14,9 @@ import '@fontsource/source-sans-3/latin-400.css';
 import '@fontsource/space-mono/latin-400.css';
 import '@fontsource/spectral/latin-400.css';
 import '../styles/font-design.css';
-import { designFontFamilies, designFontRoles } from '../data/typography';
+import { designFontFamilies, designFontRoles, titleWebFontFamilies } from '../data/typography';
 
-const families = new Map<string, { name: string; fallback: string }>(designFontFamilies.flatMap(({ fonts, fallback }) =>
+const families = new Map<string, { name: string; fallback: string }>([...designFontFamilies, ...titleWebFontFamilies].flatMap(({ fonts, fallback }) =>
   fonts.map(([id, name]) => [id, { name, fallback }] as const)));
 const storageKey = 'wnight-design-fonts';
 
@@ -66,6 +66,15 @@ function usedFonts() {
 }
 
 export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogElement, signal: AbortSignal) {
+  const titleFaces = titleWebFontFamilies.flatMap(({ fonts }) => fonts.map(([id, family]) => {
+    const face = new FontFace(family, `url("${import.meta.env.BASE_URL}fonts/city-title/${id}.woff2") format("woff2")`, {
+      display: 'swap', unicodeRange: 'U+591C, U+767D',
+    });
+    document.fonts.add(face);
+    return face;
+  }));
+  signal.addEventListener('abort', () => titleFaces.forEach((face) => document.fonts.delete(face)), { once: true });
+
   const fields = designFontRoles.flatMap(({ roles }) => roles.filter((role) => !('fixed' in role)).map((role) => {
     const row = panel.querySelector<HTMLElement>('[data-font-role="' + role.id + '"]')!;
     return {

@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { designFontFamilies, designFontRoles } from '../src/data/typography.ts';
+import { designFontFamilies, designFontRoles, fontFamiliesFor, titleWebFontFamilies } from '../src/data/typography.ts';
 
 const roles = designFontRoles.flatMap(({ roles }) => roles);
 const supported = new Set(roles.map(({ id }) => id));
 assert.equal(supported.size, roles.length, 'Each typography role has a unique name.');
 const families = new Set(designFontFamilies.flatMap(({ fonts }) => fonts.map(([id]) => id)));
+for (const { fonts } of titleWebFontFamilies) {
+  for (const [id] of fonts) {
+    assert.ok(!families.has(id), id + ' is unique across the font catalogue.');
+    families.add(id);
+    const asset = join('public', 'fonts', 'city-title', id);
+    assert.equal(readFileSync(asset + '.woff2').subarray(0, 4).toString(), 'wOF2');
+    assert.match(readFileSync(asset + '.OFL.txt', 'utf8'), /SIL OPEN FONT LICENSE Version 1\.1/i);
+  }
+}
+for (const role of roles) {
+  assert.equal(fontFamiliesFor(role).some(({ label }) => label === titleWebFontFamilies[0].label), 'glyph' in role);
+}
 const root = readFileSync(join('src', 'styles', 'world.css'), 'utf8');
 const used = new Set();
 for (const { id, defaultFamily } of roles) {
