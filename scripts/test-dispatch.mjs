@@ -7,8 +7,10 @@ import { codexRecency, recencyScale } from '../src/data/codex-recency.ts';
 import { readAgenda, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
 import { rolloutParser, syncDispatchCodex, taskMetadata } from '../src/studio/dispatch-codex.ts';
 import { parseGitStatus } from '../src/studio/dispatch-git.ts';
-import { parseGitHubCalendar } from '../src/studio/github-contributions.ts';
-import { parseTraining } from '../src/studio/dispatch-xunji.ts';
+import { parseGitHubCalendar, readGitHubCalendar } from '../src/studio/github-contributions.ts';
+import { agencyControls, refreshControl, saveRefreshControl, watchBackgroundRefresh } from '../src/studio/refresh-control.ts';
+import { readCity } from '../src/db/content.ts';
+import { parseTraining, syncXunji } from '../src/studio/dispatch-xunji.ts';
 
 const work = resolve('work');
 mkdirSync(work, { recursive: true });
@@ -157,4 +159,27 @@ const missingTime = parseTraining(dates.from, { res: { trains: [{ start: 'unknow
 assert.equal(missingTime.seconds, 90);
 assert.equal(missingTime.startedAt, null);
 assert.throws(() => parseTraining(dates.from, { error: 'invalid' }), /did not return records/);
+
+assert.equal(refreshControl('xunji').enabled, false);
+assert.equal(refreshControl('xunji').seconds, 3600);
+assert.equal(saveRefreshControl('xunji', true, 30), false);
+assert.equal(saveRefreshControl('xunji', true, 7200), true);
+assert.equal(agencyControls().find((control) => control.id === 'xunji').seconds, 7200);
+assert.equal(saveRefreshControl('xunji', true, 3600, true), true);
+assert.equal(refreshControl('xunji').seconds, 7200, 'Moving a browser preference preserves a saved Agency override.');
+assert.equal(saveRefreshControl('xunji', false, 7200), true);
+assert.equal((await syncXunji(dates, true, undefined, true)).fetched, 0);
+
+assert.equal(saveRefreshControl('codex-sessions', false, 3600), true);
+assert.deepEqual(await syncDispatchCodex(dates, true), { files: 0, turns: 0, partial: false });
+assert.equal(saveRefreshControl('github-calendar', false, 3600), true);
+await assert.rejects(readGitHubCalendar(), /manual refresh/);
+assert.equal(saveRefreshControl('codex-skills', false, 30), true);
+let backgroundCalls = 0;
+const stop = watchBackgroundRefresh('codex-skills', async () => { backgroundCalls++; });
+await Promise.resolve();
+stop();
+assert.equal(backgroundCalls, 0);
+const studio = readCity().records.find((building) => building.id === 'creations');
+assert.equal(studio.floors.find((floor) => floor.slug === 'skills').rooms.find((room) => room.slug === 'agency').kind, 'agency');
 console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, Git status, and GitHub contributions.');

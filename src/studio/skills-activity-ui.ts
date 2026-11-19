@@ -1,5 +1,6 @@
 import { skillEvidenceSignals, type ActivityReport } from './skill-types';
 import { element } from '../scripts/render-record';
+import { refreshLabel } from '../data/refresh';
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23',
@@ -188,7 +189,7 @@ export function drawActivity(target: HTMLElement, report: ActivityReport, ui: Ac
   }
   const period = element('div', 'skill-period');
   period.append(element('span', '', report.start + ' – ' + report.end),
-    element('small', '', report.automatic ? 'Auto scan every 30 seconds while preview is running' : 'Automatic scan off'));
+    element('small', '', report.automatic ? 'Auto scan every ' + refreshLabel(report.intervalSeconds) + ' · Agency' : 'Automatic scan off · Agency'));
   if (report.lastSync) {
     period.append(element('small', '', report.lastSync.files + ' sessions checked · ' + dateFormat.format(new Date(report.lastSync.at))
       + (report.lastSync.limited ? ' · Partial scan' : '')));

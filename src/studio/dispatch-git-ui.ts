@@ -1,6 +1,7 @@
 import '../styles/dispatch.css';
 import { addCalendarDays, dateCount, type GitActivity, type GitHubCalendar } from '../data/dispatch';
 import { element } from '../scripts/render-record';
+import { watchVisibleRefresh } from './refresh-client';
 
 const monthName = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
 const beijingTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
@@ -63,6 +64,7 @@ export function mountDispatchGit(target: HTMLElement) {
     refresh.disabled = false;
   }
   refresh.addEventListener('click', () => void load(true), { signal: lifetime.signal });
+  watchVisibleRefresh('github-calendar', lifetime.signal, load);
   void load();
   return () => lifetime.abort();
 }
@@ -139,12 +141,18 @@ export function mountLaboratoryGit(target: HTMLElement) {
   target.append(element('h3', '', 'Git activity'));
   const status = element('p', 'dispatch-muted', 'Reading GitHub contributions…');
   status.setAttribute('role', 'status');
-  target.append(status);
-  void profileCalendar(lifetime.signal).then((data) => {
-    if (!target.isConnected || lifetime.signal.aborted) return;
-    status.replaceWith(gitHeatmap(data));
-  }).catch(() => {
-    if (!lifetime.signal.aborted) status.textContent = 'GitHub contributions are unavailable.';
-  });
+  const history = element('div', '');
+  history.append(status);
+  target.append(history);
+  async function load() {
+    try {
+      const data = await profileCalendar(lifetime.signal);
+      if (target.isConnected && !lifetime.signal.aborted) history.replaceChildren(gitHeatmap(data));
+    } catch {
+      if (!lifetime.signal.aborted && status.isConnected) status.textContent = 'GitHub contributions are unavailable.';
+    }
+  }
+  watchVisibleRefresh('github-calendar', lifetime.signal, load);
+  void load();
   return () => lifetime.abort();
 }

@@ -107,19 +107,41 @@ function addDispatchBoard(db: DatabaseSync) {
     dispatch.accent, dispatch.summary, dispatch.introduction, JSON.stringify(dispatch.cards));
 }
 
+function addAgency(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v5 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v5 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v5 RENAME TO rooms;
+    INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT f.id, 'agency', COALESCE(MAX(r.position), -1) + 1, 'Agency', 'Manage automatic refresh and service activity.',
+      'record', 'agency', 'complete'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id
+    WHERE f.building_id = 'creations' AND f.slug = 'skills' GROUP BY f.id;
+  `);
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
   const db = new DatabaseSync(join(directory, 'city.sqlite'));
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
-    if (db.prepare('PRAGMA user_version').get()?.user_version !== 4) {
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== 5) {
       db.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE');
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
       if (version === 0) {
         db.exec(schema);
         seed(db);
-      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
+      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) {
         throw new Error('Unsupported city database schema version.');
       }
       if (version === 0 || version === 1) {
@@ -128,10 +150,11 @@ function database() {
       if (version === 0 || version === 1 || version === 2) {
         addCityLayout(db);
       }
-      if (version !== 4) {
-        addDispatchBoard(db);
+      if (version !== 4 && version !== 5) addDispatchBoard(db);
+      if (version !== 5) {
+        addAgency(db);
         if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
-        db.exec('PRAGMA user_version = 4');
+        db.exec('PRAGMA user_version = 5');
       }
       db.exec('COMMIT; PRAGMA foreign_keys = ON');
     }

@@ -1,6 +1,5 @@
 const hour = 3_600_000;
 const day = 24 * hour;
-export const codexCheckInterval = hour;
 
 const palette = [
   { span: hour, label: '≈1h', rgb: [248, 154, 143] },

@@ -1,0 +1,93 @@
+import '../styles/agency.css';
+import { refreshIntervals, refreshLabel, refreshServices, type AgencyState, type RefreshControl } from '../data/refresh';
+import { element } from '../scripts/render-record';
+import { readAgencyState, writeRefreshSetting } from './refresh-client';
+
+const timestamp = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
+const outcomes = { success: 'Completed', partial: 'Partial', failed: 'Failed' } as const;
+
+export function mountAgency(target: HTMLElement) {
+  const lifetime = new AbortController();
+  const panel = element('section', 'agency-console');
+  const header = element('header', 'agency-header');
+  const reload = element('button', 'agency-reload', 'Reload status');
+  reload.type = 'button';
+  header.append(element('h3', '', 'Automatic refresh'), reload);
+  const status = element('p', 'agency-message');
+  status.setAttribute('role', 'status');
+  const rows = element('div', 'agency-rows');
+  panel.append(header, status, rows);
+  target.append(panel);
+  let state: AgencyState | null = null;
+  let busy = false;
+
+  function render() {
+    rows.replaceChildren();
+    if (!state) return;
+    for (const control of state.controls) {
+      const { title, scope } = refreshServices[control.id];
+      const row = element('article', 'agency-row');
+      row.dataset.service = control.id;
+      const info = element('div', '');
+      info.append(element('h4', '', title), element('p', 'agency-scope', scope));
+      const toggle = element('input', '');
+      toggle.type = 'checkbox';
+      toggle.checked = control.enabled;
+      toggle.disabled = control.blocked;
+      toggle.setAttribute('aria-label', 'Automatic refresh for ' + title);
+      const auto = element('label', 'agency-toggle');
+      auto.append(toggle, 'Auto');
+      const interval = element('select', '');
+      interval.setAttribute('aria-label', 'Interval for ' + title);
+      interval.disabled = control.blocked;
+      for (const seconds of refreshIntervals(control.id)) interval.append(new Option(refreshLabel(seconds), String(seconds)));
+      interval.value = String(control.seconds);
+      const latest = element('div', 'agency-last');
+      if (control.lastRun) {
+        latest.dataset.outcome = control.lastRun.outcome;
+        const time = element('time', '', timestamp.format(control.lastRun.at));
+        time.dateTime = new Date(control.lastRun.at).toISOString();
+        latest.append(element('span', '', outcomes[control.lastRun.outcome]), time);
+      } else latest.append(element('span', '', 'No check recorded'));
+      if (control.blocked) latest.append(element('small', '', 'Preview collector disabled by configuration.'));
+      if (control.id === 'xunji' && !state.xunjiConfigured) latest.append(element('small', '', 'Local training credential required.'));
+      toggle.addEventListener('change', () => void save(control, toggle.checked, control.seconds, 'input'));
+      interval.addEventListener('change', () => void save(control, control.enabled, Number(interval.value), 'select'));
+      row.append(info, auto, interval, latest);
+      rows.append(row);
+    }
+  }
+
+  async function update(message: string, action: () => Promise<AgencyState>) {
+    if (busy || lifetime.signal.aborted) return false;
+    busy = true;
+    reload.disabled = true;
+    const fields = [...rows.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input:not(:disabled), select:not(:disabled)')];
+    for (const field of fields) field.disabled = true;
+    status.textContent = message;
+    try {
+      const current = await action();
+      if (lifetime.signal.aborted) return false;
+      state = current;
+      status.textContent = 'Settings apply to the local preview.';
+      return true;
+    } catch (error) {
+      if (!lifetime.signal.aborted) status.textContent = error instanceof Error ? error.message : 'Agency could not be loaded.';
+      return false;
+    } finally {
+      busy = false;
+      reload.disabled = false;
+      if (!lifetime.signal.aborted) render();
+    }
+  }
+
+  async function save(control: RefreshControl, enabled: boolean, seconds: number, focus: string) {
+    await update('Saving refresh settings…', () => writeRefreshSetting(control.id, enabled, seconds, lifetime.signal));
+    rows.querySelector<HTMLElement>('[data-service="' + control.id + '"] ' + focus)?.focus({ preventScroll: true });
+  }
+
+  const load = () => update('Reading service settings…', () => readAgencyState(lifetime.signal, true));
+  reload.addEventListener('click', () => void load());
+  void load();
+  return () => lifetime.abort();
+}

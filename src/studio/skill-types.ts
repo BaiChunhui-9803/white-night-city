@@ -47,6 +47,7 @@ export interface ActivityReport {
   ranking: { id: string; name: string; count: number; lastDate: string }[];
   lastSync: { at: string; files: number; limited: boolean } | null;
   automatic: boolean;
+  intervalSeconds: number;
   log: { rows: SkillActivityRow[]; total: number; page: number; pageSize: number };
 }
 

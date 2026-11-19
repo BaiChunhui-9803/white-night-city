@@ -1,8 +1,8 @@
 import { dateCount, validDay, type GitHubCalendar } from '../data/dispatch.ts';
+import { noteRefresh, refreshControl } from './refresh-control.ts';
 
 const user = 'BaiChunhui-9803';
 const endpoint = 'https://github.com/users/' + user + '/contributions';
-const refreshMs = 60 * 60_000;
 let snapshot: GitHubCalendar | undefined;
 let pending: Promise<GitHubCalendar> | undefined;
 
@@ -41,7 +41,13 @@ export function parseGitHubCalendar(html: string) {
 
 export async function readGitHubCalendar(force = false) {
   if (pending) return pending;
-  if (!force && snapshot && Date.now() - Date.parse(snapshot.checkedAt) < refreshMs) return snapshot;
+  if (!force) {
+    const policy = refreshControl('github-calendar');
+    if (snapshot && (!policy.enabled || Date.now() - (policy.lastRun?.at ?? Date.parse(snapshot.checkedAt)) < policy.seconds * 1000)) return snapshot;
+    if (!policy.enabled || policy.lastRun?.outcome === 'failed' && Date.now() - policy.lastRun.at < policy.seconds * 1000) {
+      throw new Error('GitHub contributions are waiting for a manual refresh.');
+    }
+  }
   pending = (async () => {
     const response = await fetch(endpoint, {
       headers: { 'Accept-Language': 'en-US,en;q=0.9', 'User-Agent': 'WhiteNightCity' },
@@ -51,8 +57,10 @@ export async function readGitHubCalendar(force = false) {
     const html = await response.text();
     if (html.length > 1_000_000) throw new Error('GitHub returned an oversized contribution calendar.');
     snapshot = { user, ...parseGitHubCalendar(html), checkedAt: new Date().toISOString(), stale: false };
+    noteRefresh('github-calendar', 'success');
     return snapshot;
   })().catch((error: unknown) => {
+    noteRefresh('github-calendar', 'failed');
     if (snapshot) {
       snapshot = { ...snapshot, stale: true };
       return snapshot;

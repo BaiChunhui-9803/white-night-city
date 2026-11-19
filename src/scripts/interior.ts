@@ -4,7 +4,7 @@ import { element, renderRecord } from './render-record';
 
 const dateFormat = new Intl.DateTimeFormat('en', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const floorNumber = (floor: Floor) => 'B' + String(floor.level).padStart(2, '0');
-const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', record: 'Record room', reserved: 'Reserved' } as const;
+const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', record: 'Record room', reserved: 'Reserved' } as const;
 const stairs = '<svg viewBox="0 0 84 164" aria-hidden="true" preserveAspectRatio="none"><path d="M5 155h12v-16h12v-16h12v-16h12V91h12V75h12m-72 63 67-83M7 115l63-78M8 146v-35m25 4V82m25 2V52m20 18V35M2 157h81"/><path d="M8 18h66m-52 0v13m39-13v13"/></svg>';
 
 function stageSign(status: ConstructionStage) {
@@ -76,6 +76,7 @@ export class Interior {
     } else if (room && floor) {
       if (room.kind === 'timeline') this.showWall(room, floor);
       else if (room.kind === 'skills') this.showSkills(room);
+      else if (room.kind === 'agency') this.showAgency(room);
       else if (room.kind === 'reserved') this.showReserved(room);
       else {
         renderRecord(building, this.content);
@@ -101,6 +102,19 @@ export class Interior {
       }
     }
     return this.path;
+  }
+
+  private showAgency(room: Room) {
+    const view = element('section', 'agency-room');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('h2', '', room.title), element('p', '', room.description));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/agency-ui').then(({ mountAgency }) => {
+        if (view.isConnected) this.closeRoom = mountAgency(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', 'Service controls could not be loaded.')); });
+    }
   }
 
   private showBoard(building: CityRecord) {

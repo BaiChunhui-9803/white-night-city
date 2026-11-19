@@ -3,7 +3,7 @@ import { readTaskIndex, safeThreadTitle } from './codex-index.ts';
 import { logsSince, scanFile } from './codex-activity.ts';
 import { storeCodex, type TurnMetric } from './dispatch-db.ts';
 import { dayMilliseconds, midnight, type Dates, type TaskCategory } from '../data/dispatch.ts';
-import { codexCheckInterval } from '../data/codex-recency.ts';
+import { noteRefresh, refreshControl } from './refresh-control.ts';
 
 type Obj = Record<string, unknown>;
 interface Turn {
@@ -159,6 +159,8 @@ const checkedRanges = new Map<string, { at: number; result: ScanResult }>();
 let inFlight: { key: string; operation: Promise<ScanResult> } | null = null;
 
 export async function syncDispatchCodex(dates: Dates, automatic = false): Promise<ScanResult> {
+  const policy = automatic ? refreshControl('codex-sessions') : null;
+  if (policy && !policy.enabled) return { files: 0, turns: 0, partial: false };
   const key = dates.from + '/' + dates.to;
   if (inFlight) {
     const { key: activeKey, operation } = inFlight;
@@ -168,7 +170,7 @@ export async function syncDispatchCodex(dates: Dates, automatic = false): Promis
   }
   const checked = checkedRanges.get(key);
   const startedAt = Date.now();
-  if (automatic && checked && startedAt - checked.at < codexCheckInterval) return checked.result;
+  if (policy && checked && startedAt - checked.at < policy.seconds * 1000) return checked.result;
   const task = async () => {
     const from = midnight(dates.from) - dayMilliseconds, until = midnight(dates.to) + 2 * dayMilliseconds;
     const { files, limited } = logsSince(new Date(from));
@@ -212,7 +214,13 @@ export async function syncDispatchCodex(dates: Dates, automatic = false): Promis
     checkedRanges.set(key, { at: startedAt, result });
     return result;
   };
-  const operation = task().finally(() => { inFlight = null; });
+  const operation = task().then((result) => {
+    noteRefresh('codex-sessions', result.partial ? 'partial' : 'success');
+    return result;
+  }).catch((error: unknown) => {
+    noteRefresh('codex-sessions', 'failed');
+    throw error;
+  }).finally(() => { inFlight = null; });
   inFlight = { key, operation };
   return operation;
 }

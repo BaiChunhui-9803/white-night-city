@@ -1,6 +1,6 @@
 # White Night City / 白夜城
 
-当前版本为 **0.16.0**。英文、桌面优先的个人主页。左侧六处用于科研，右侧六处用于个人内容，Dispatch 位于光暗交界。小猫带访客到入口，随后可探索地下房间或打开 Dispatch 大屏。
+当前版本为 **0.17.0**。英文、桌面优先的个人主页。左侧六处用于科研，右侧六处用于个人内容，Dispatch 位于光暗交界。小猫带访客到入口，随后可探索地下房间或打开 Dispatch 大屏。
 
 ## 本地运行
 
@@ -31,6 +31,8 @@ npm run preview
 [Dispatch](http://127.0.0.1:4321/#dispatch) 提供 Activity、月度日程工作台和训记训练月历。Activity 上方是 GitHub 贡献日历和本地 Git 状态，下方是 Codex 用量。Codex 默认区间是上周一到本周日。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
 
 本地开发版的 **Studio → B02 Skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill。开发预览自动采集活动，矩形树图显示频次，日志可追溯到会话与回合。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
+
+**Studio → B02 Skills → Agency** 集中设置本地自动刷新的开关和间隔，显示训记、GitHub 与 Codex 服务的最近检查状态。
 
 ## 城市与房间
 
@@ -126,6 +128,7 @@ Cabinet、Studio 和 Dispatch 以施工场地显示，其余暂为待建地块�
 - `v0.15.0`：日历、四象限、事项列表和归档共用一个月度日程工作台。
 - `v0.15.1`：月历标出跨月事项，四象限、四列清单和归档覆盖全部日期。
 - `v0.16.0`：GitHub 贡献日历和 Codex 统计合并到 Activity。
+- `v0.17.0`：Agency 统一管理本地刷新策略，训记自动间隔改为一小时。
 
 旧视觉保留在 Git 标签中。私钥、API Key 和私人材料不放入本仓库。
 

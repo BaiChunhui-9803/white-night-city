@@ -1,12 +1,14 @@
 import '../styles/dispatch.css';
 import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, twoCalendarWeeks, validDay,
   type AgendaItem, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
-import { codexCheckInterval, codexRecency, recencyScale } from '../data/codex-recency';
+import { codexRecency, recencyScale } from '../data/codex-recency';
+import { refreshLabel, refreshServices, type RefreshControl, type RefreshService } from '../data/refresh';
 import { element } from '../scripts/render-record';
 import { showAgenda } from './dispatch-agenda-ui';
 import { mountDispatchGit } from './dispatch-git-ui';
 import { metricAmount, renderSunbursts } from './dispatch-sunburst';
 import { showTraining } from './dispatch-training-ui';
+import { onRefreshSettingsChange, readAgencyState } from './refresh-client';
 
 const endpoint = '/studio/dispatch.json';
 const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -70,11 +72,15 @@ export function mountDispatch(board: HTMLElement) {
   let closeGit: (() => void) | undefined;
   let sequence = 0, pending = false, checkingCodex = false;
   let codexTimer: ReturnType<typeof setTimeout> | undefined;
+  let trainingTimer: ReturnType<typeof setTimeout> | undefined;
   let tasksOpen = false;
   let chartGroup: TaskCategory | null = null;
-  let automaticTraining = false;
+  let refreshControls: RefreshControl[] = [];
+  let policyReady = false;
+  let policyRevision = 0;
   let trainingConfigured = false;
-  try { automaticTraining = localStorage.getItem('wnc-xunji-auto') === 'true'; } catch {}
+
+  const policy = (id: RefreshService) => refreshControls.find((control) => control.id === id) ?? refreshServices[id];
 
   function updateDateInputs() {
     fromInput.value = codexDates.from;
@@ -109,10 +115,12 @@ export function mountDispatch(board: HTMLElement) {
   function updateCodexScan(reviewed: DispatchState['reviewed']) {
     const note = content.querySelector('.dispatch-scan-note');
     if (!note) return;
+    const control = policy('codex-sessions');
+    const mode = control.enabled ? 'Every ' + refreshLabel(control.seconds) + ' in this view' : 'Automatic check off';
     note.textContent = reviewed
       ? 'Last check ' + beijingTime.format(new Date(reviewed.at)) + ' · ' + reviewed.files + ' local files'
-        + (reviewed.limited ? ' · Partial scan' : '') + ' · Hourly in this view'
-      : 'Waiting for saved Codex sessions · Hourly in this view';
+        + (reviewed.limited ? ' · Partial scan' : '') + ' · ' + mode
+      : 'Waiting for saved Codex sessions · ' + mode;
   }
 
   async function load({ background = false } = {}) {
@@ -162,11 +170,14 @@ export function mountDispatch(board: HTMLElement) {
 
   function scheduleCodex() {
     clearTimeout(codexTimer);
-    if (panel === 'activity' && !lifetime.signal.aborted) codexTimer = setTimeout(() => void checkCodex(), codexCheckInterval);
+    const control = policy('codex-sessions');
+    if (panel === 'activity' && policyReady && control.enabled && !lifetime.signal.aborted) {
+      codexTimer = setTimeout(() => void checkCodex(), control.seconds * 1000);
+    }
   }
 
   async function checkCodex() {
-    if (panel !== 'activity' || lifetime.signal.aborted) return;
+    if (panel !== 'activity' || !policyReady || !policy('codex-sessions').enabled || lifetime.signal.aborted) return;
     if (pending || checkingCodex || document.visibilityState !== 'visible') { scheduleCodex(); return; }
     const dates = codexDates;
     checkingCodex = true;
@@ -188,12 +199,62 @@ export function mountDispatch(board: HTMLElement) {
         + (result.partial ? ' · Partial scan' : '')).then(scheduleCodex);
   }
 
-  function syncTraining(today = false) {
+  function syncTraining() {
     void act<{ fetched: number; cached: number; failed: number; activityRecorded?: boolean | null }>(
-      { action: 'sync-training', ...monthDates(trainingMonth), today }, 'Reading Xunji training dates…',
+      { action: 'sync-training', ...monthDates(trainingMonth) }, 'Reading Xunji training dates…',
       (result) => result.fetched + ' days read · ' + result.cached + ' cached'
         + (result.failed ? ' · ' + result.failed + ' unavailable. Previous results kept.' : '')
         + (result.activityRecorded === false ? ' · Activity receipt unavailable.' : ''));
+  }
+
+  function scheduleTraining() {
+    clearTimeout(trainingTimer);
+    const control = policy('xunji');
+    if (panel === 'training' && control.enabled && trainingConfigured && !lifetime.signal.aborted) {
+      trainingTimer = setTimeout(() => void checkTraining(), control.seconds * 1000);
+    }
+  }
+
+  async function checkTraining() {
+    if (panel !== 'training' || pending || document.visibilityState !== 'visible' || trainingMonth !== portalDay().slice(0, 7)) {
+      scheduleTraining();
+      return;
+    }
+    pending = true;
+    try {
+      const result = await request<{ fetched: number; failed: number }>('', {
+        action: 'sync-training', ...monthDates(trainingMonth), today: true,
+      });
+      if (panel === 'training' && result.fetched) await load();
+      else if (panel === 'training' && result.failed) say('Automatic Xunji refresh failed. Cached records are available.', true);
+    } catch (error) {
+      if (panel === 'training') say(error instanceof Error ? error.message : 'Automatic Xunji refresh failed.', true);
+    } finally {
+      pending = false;
+      scheduleTraining();
+    }
+  }
+
+  function updateTrainingPolicy() {
+    const link = actions.querySelector('[data-agency-link]');
+    const control = policy('xunji');
+    if (link) link.textContent = control.enabled ? 'Auto today · ' + refreshLabel(control.seconds) + ' · Agency' : 'Auto sync off · Agency';
+  }
+
+  async function loadRefreshPolicy() {
+    const ticket = ++policyRevision;
+    try {
+      const current = await readAgencyState(lifetime.signal, true);
+      if (lifetime.signal.aborted || ticket !== policyRevision) return;
+      const first = !policyReady;
+      policyReady = true;
+      refreshControls = current.controls;
+      updateTrainingPolicy();
+      if (panel === 'activity' && state) updateCodexScan(state.reviewed);
+      scheduleCodex();
+      scheduleTraining();
+      if (first && panel === 'activity' && state) void checkCodex();
+    } catch { /* The service endpoint also checks the saved policy. */ }
   }
 
   function codexPanel(data: DispatchState) {
@@ -293,20 +354,13 @@ export function mountDispatch(board: HTMLElement) {
     next.disabled = trainingMonth >= current;
     monthTools.replaceChildren(prev, element('strong', '', monthName.format(new Date(trainingMonth + '-01T12:00:00Z'))),
       next, makeButton('This month', () => browseTraining(current)));
-    const control = element('label', 'dispatch-auto', 'Auto sync today · 5 min');
-    const toggle = element('input', '');
-    toggle.type = 'checkbox';
-    toggle.checked = automaticTraining;
-    toggle.disabled = !trainingConfigured;
-    toggle.addEventListener('change', () => {
-      automaticTraining = toggle.checked;
-      try { localStorage.setItem('wnc-xunji-auto', String(automaticTraining)); } catch {}
-      if (automaticTraining) syncTraining(true);
-    });
-    control.prepend(toggle);
-    const sync = makeButton('Sync Xunji', () => syncTraining(), true);
+    const agency = element('a', 'dispatch-auto text-link');
+    agency.dataset.agencyLink = '';
+    agency.href = '/#creations/skills/agency';
+    const sync = makeButton('Sync Xunji', syncTraining, true);
     sync.disabled = !trainingConfigured;
-    actions.append(control, sync);
+    actions.append(agency, sync);
+    updateTrainingPolicy();
   }
 
   function render() {
@@ -335,6 +389,7 @@ export function mountDispatch(board: HTMLElement) {
     else if (panel === 'training' && state) {
       showTraining(content, state, trainingMonth, (day) => request<TrainingDayDetail>('', { action: 'training-detail', day }));
     }
+    scheduleTraining();
   }
 
   frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]').forEach((button) => button.addEventListener('click', () => {
@@ -363,14 +418,11 @@ export function mountDispatch(board: HTMLElement) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && panel === 'activity') void checkCodex();
   }, { signal: lifetime.signal });
-  const trainingTimer = setInterval(() => {
-    if (!automaticTraining || !trainingConfigured || document.visibilityState !== 'visible') return;
-    if (panel === 'training') syncTraining(true);
-    else void request('', { action: 'sync-training', ...monthDates(trainingMonth), today: true }).catch(() => {});
-  }, 300_000);
+  onRefreshSettingsChange(() => void loadRefreshPolicy(), lifetime.signal);
+  void loadRefreshPolicy();
   const ageTimer = setInterval(() => { if (panel === 'activity' && document.visibilityState === 'visible') updateRecency(); }, 60_000);
   updateDateInputs();
   render();
   refresh('Connecting to local Dispatch data…', { check: true });
-  return () => { closeGit?.(); lifetime.abort(); clearTimeout(codexTimer); clearInterval(trainingTimer); clearInterval(ageTimer); };
+  return () => { closeGit?.(); lifetime.abort(); clearTimeout(codexTimer); clearTimeout(trainingTimer); clearInterval(ageTimer); };
 }

@@ -5,6 +5,7 @@ import { syncDispatchCodex } from './dispatch-codex';
 import { readGitActivity } from './dispatch-git';
 import { readGitHubCalendar } from './github-contributions';
 import { readTrainingDetail, syncXunji, trainingConnected } from './dispatch-xunji';
+import { agencyControls, noteRefresh, saveRefreshControl } from './refresh-control';
 
 export const prerender = false;
 
@@ -36,6 +37,7 @@ export const GET: APIRoute = async (context) => {
     catch { return json({ error: 'GitHub contributions are unavailable.' }, 502); }
   }
   try {
+    if (context.url.searchParams.get('view') === 'agency') return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });
     const fallback = twoCalendarWeeks();
     const dates = dateRange(context.url.searchParams.get('from') ?? fallback.from, context.url.searchParams.get('to') ?? fallback.to);
     const month = context.url.searchParams.get('month') ?? currentMonth();
@@ -57,7 +59,16 @@ export const POST: APIRoute = async (context) => {
     const data = await request.json() as Record<string, unknown> | null;
     switch (data?.action) {
       case 'sync-codex': return json(await syncDispatchCodex(dateRange(data.from, data.to), data.automatic === true));
-      case 'sync-training': return json(await syncXunji(dateRange(data.from, data.to), data.today === true));
+      case 'sync-training': return json(await syncXunji(dateRange(data.from, data.to), data.today === true, undefined, data.today === true));
+      case 'refresh-setting':
+        if (!saveRefreshControl(String(data.service), data.enabled, data.seconds, data.migrate === true)) {
+          throw new DispatchInputError('Choose a service and a listed refresh interval.');
+        }
+        return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });
+      case 'report-commit-refresh':
+        if (data.outcome !== 'success' && data.outcome !== 'failed') throw new DispatchInputError('Choose a valid refresh outcome.');
+        noteRefresh('github-commits', data.outcome);
+        break;
       case 'training-detail': return json(await readTrainingDetail(data.day));
       case 'category': categorizeTask(String(data.id), String(data.category)); break;
       case 'save-agenda': setAgenda(data); break;

@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { codexHome, pathKey, trackedSkillPaths } from './codex-skills.ts';
 import { activityDay, readOffsets, writeEvidence, type LogOffset, type SkillEvidence } from './skills-db.ts';
 import type { SkillSummary } from './skill-types.ts';
+import { noteRefresh, watchBackgroundRefresh } from './refresh-control.ts';
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const MAX_SYNC_BYTES = 512 * 1024 * 1024;
@@ -271,7 +272,13 @@ async function importActivity(now: Date) {
 
 let pending: ReturnType<typeof importActivity> | undefined;
 export function syncActivity(now = new Date()) {
-  pending ??= importActivity(now).finally(() => { pending = undefined; });
+  pending ??= importActivity(now).then((result) => {
+    noteRefresh('codex-skills', result.limited ? 'partial' : 'success');
+    return result;
+  }).catch((error: unknown) => {
+    noteRefresh('codex-skills', 'failed');
+    throw error;
+  }).finally(() => { pending = undefined; });
   return pending;
 }
 
@@ -295,12 +302,5 @@ export async function activeSkillContext(thread = validThreadId(process.env.CODE
 }
 
 export function startSkillCollector(options: { keepAlive?: boolean; onError?: () => void; onSync?: () => void } = {}) {
-  let stopped = false;
-  const tick = () => {
-    if (!stopped) void syncActivity().then(() => options.onSync?.()).catch(() => options.onError?.());
-  };
-  const timer = setInterval(tick, 30_000);
-  if (!options.keepAlive) timer.unref();
-  tick();
-  return () => { stopped = true; clearInterval(timer); };
+  return watchBackgroundRefresh('codex-skills', () => syncActivity().then(() => options.onSync?.()), options);
 }

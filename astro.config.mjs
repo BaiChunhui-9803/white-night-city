@@ -8,7 +8,7 @@ const cityContent = {
       let stop;
       let closed = false;
       server.httpServer.once('close', () => { closed = true; stop?.(); });
-      void import('./src/studio/codex-activity.ts').then(({ startSkillCollector }) => {
+      void server.ssrLoadModule('/src/studio/codex-activity.ts').then(({ startSkillCollector }) => {
         if (!closed) stop = startSkillCollector({ onError: () => logger.warn('The local skill activity scan did not finish.') });
       }).catch(() => logger.warn('The local skill activity collector could not start.'));
     },

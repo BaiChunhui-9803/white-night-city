@@ -8,7 +8,7 @@
 
 **Activity** 上半部分是 GitHub 贡献日历和本地 Git 状态，下半部分是 Codex 使用统计。日期筛选只应用于 Codex。 [打开 Activity](http://127.0.0.1:4321/?view=activity#dispatch)
 
-Activity 可见时按小时检查本机已保存的 Codex 会话文件。首次打开时，如果当前区间尚未检查或上次检查已满一小时，会立即检查。**Sync Codex** 可随时手动检查。两种方式识别新增、变化和区间扩大后需要补扫的文件。会话和回合 ID 用于去重。标题取本机索引的任务名并清理链接与凭据。数据库保存汇总字段，原始会话文本留在本地日志中。
+Activity 可见时按 Agency 所设间隔检查本机已保存的 Codex 会话文件，默认一小时。首次打开时，如果当前区间尚未检查或上次检查已满所选间隔，会立即检查。**Sync Codex** 可随时手动检查。两种方式识别新增、变化和区间扩大后需要补扫的文件。会话和回合 ID 用于去重。标题取本机索引的任务名并清理链接与凭据。数据库保存汇总字段，原始会话文本留在本地日志中。
 
 - 时间累计已完成或中断的主回合，跨日期边界按选定区间截取。同一时间并行的不同任务可能重叠。
 - 问答量按同时具有用户输入和最终回复的已完成主回合计数。
@@ -24,7 +24,7 @@ Activity 可见时按小时检查本机已保存的 Codex 会话文件。首次�
 
 Agenda 的月份选择器用于浏览左侧日历。显示范围内跨到上月或下月的日期及事项用灰色区分。右侧四象限和下方四列始终显示全部未归档计划，包含未排期和已完成事项。**Archived** 可展开查看全部归档。点击日历日期可在指定日期新建计划，**New plan** 默认使用今天。各视图中的事项均可点击编辑，完成的计划仍可重开。 [打开 Agenda](http://127.0.0.1:4321/?view=agenda#dispatch)
 
-**Sync Xunji** 用训练读取接口拉取所选月份截至今天的记录。**Auto sync today · 5 min** 可选，在大屏打开且可见时每五分钟检查当天。历史月份可手动同步。
+**Sync Xunji** 用训练读取接口补齐所选月份的记录。历史日期在所设刷新间隔内复用缓存。训练页的自动同步由 Agency 管理，默认每小时检查当天。先前已开启的浏览器选项会迁移到 Agency，时长使用新默认值。
 
 训练页以月历显示训练名称和时长，顶部统计当月总训练、健身和游泳时长。单次时长用起止时间计算，缺失起止时刻时使用训记提供的时长。相邻月已有缓存的训练以淡色显示。 [Dispatch → Training](http://127.0.0.1:4321/?view=training#dispatch)
 
@@ -32,13 +32,17 @@ Agenda 的月份选择器用于浏览左侧日历。显示范围内跨到上月�
 
 ## Git
 
-Git 热力图读取 BaiChunhui-9803 的 GitHub 公开贡献日历，沿用 GitHub 返回的日期、贡献数和色阶。打开时可复用一小时内的缓存，**Refresh Git** 会重新检查。读取失败时会标记最近一次成功的缓存时间。日历下方显示本地分支、上游比较、已跟踪的变动文件和未跟踪的文件。上游比较基于本机已获取的引用。 [Dispatch → Activity](http://127.0.0.1:4321/?view=activity#dispatch) · [GitHub 贡献规则](https://docs.github.com/en/account-and-profile/reference/profile-contributions-reference)
+Git 热力图读取 BaiChunhui-9803 的 GitHub 公开贡献日历，沿用 GitHub 返回的日期、贡献数和色阶。自动刷新按 Agency 设置执行，**Refresh Git** 会手动检查。读取失败时会标记最近一次成功的缓存时间。日历下方显示本地分支、上游比较、已跟踪的变动文件和未跟踪的文件。上游比较基于本机已获取的引用。 [Dispatch → Activity](http://127.0.0.1:4321/?view=activity#dispatch) · [GitHub 贡献规则](https://docs.github.com/en/account-and-profile/reference/profile-contributions-reference)
 
 本地预览的 Laboratory → B01 Records → Experiments & code 在仓库目录前显示同一份热力图。 [打开 Laboratory](http://127.0.0.1:4321/#projects/records/archive)
 
 按仓库或作者筛选需要独立的提交视图。PR、Issue 和评审的逐条详情可通过 GitHub 授权连接读取。
 
 本地 Skill 中保存脱敏的说明和接口格式。服务器使用训练专属凭据，优先读取环境变量 `XUNJI_TRAINING_KEY`，也可读 Git 忽略的 `local-content/xunji-training.key`。训练页入口能直达已安装的训记 Skill。
+
+## Agency
+
+在 After Hours 的 **Studio → B02 Skills → Agency** 设置各服务的自动开关和间隔。面板显示上次检查结果和北京时间，状态来自本地数据。手动同步和读取日期详情可按需使用。配置保存在 `local-content/refresh.sqlite`。面板管理本地预览的调度，页面内显示时钟、已缓存结果和状态的轮询独立运行。 [打开 Agency](http://127.0.0.1:4321/#creations/skills/agency)
 
 ## 本地表
 

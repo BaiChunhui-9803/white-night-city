@@ -23,7 +23,7 @@ export interface Room {
   slug: string;
   title: string;
   description: string;
-  kind: 'record' | 'timeline' | 'skills' | 'reserved';
+  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'reserved';
   entries: TimelineEntry[];
   stage: ConstructionStage;
 }

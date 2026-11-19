@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { contentDirectory } from '../db/content.ts';
 import { addCalendarDays, portalDay } from '../data/dispatch.ts';
 import type { ActivityReport, SkillActivityRow, SkillActivitySource, SkillEvidenceSignal, SkillOutcome } from './skill-types.ts';
+import { refreshControl } from './refresh-control.ts';
 
 export interface ArchivedSkill {
   id: string;
@@ -165,8 +166,6 @@ export function writeEvidence(entries: SkillEvidence[], offsets: LogOffset[], fi
   }
 }
 
-export const autoSkillCollectionEnabled = () => process.env.WNC_SKILL_AUTOCOLLECT !== '0';
-
 export function activityReport(range: 7 | 30, now = new Date(), source: SkillActivitySource = 'all', skill = '', page = 1): ActivityReport {
   const today = activityDay(now);
   const days = Array.from({ length: range }, (_, i) => ({ date: addCalendarDays(today, i - range + 1), count: 0 }));
@@ -199,10 +198,11 @@ export function activityReport(range: 7 | 30, now = new Date(), source: SkillAct
       WHERE ${logCondition} ORDER BY occurred_on DESC, observed_ms DESC, skill_name, evidence_id LIMIT ? OFFSET ?
     `).all(...logParams, pageSize, (currentPage - 1) * pageSize) as unknown as SkillActivityRow[];
     const sync = db.prepare('SELECT synced_at, files, limited FROM skill_sync WHERE provider = ?').get(CODEX_PROVIDER);
+    const policy = refreshControl('codex-skills');
     return {
       start, end, total: days.reduce((total, day) => total + day.count, 0), activeSkills: ranking.length, bySignal, days, ranking,
       lastSync: sync ? { at: String(sync.synced_at), files: Number(sync.files), limited: !!sync.limited } : null,
-      automatic: autoSkillCollectionEnabled(),
+      automatic: policy.enabled, intervalSeconds: policy.seconds,
       log: { rows, total, page: currentPage, pageSize },
     };
   } finally {
