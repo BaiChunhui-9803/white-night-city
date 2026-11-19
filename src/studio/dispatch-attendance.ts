@@ -1,0 +1,168 @@
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+import { attendanceSlots, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance.ts';
+import { addCalendarDays, mondayOf, monthDates, portalDay, validDay, type Dates } from '../data/dispatch.ts';
+
+const baseUrl = 'https://backend.maisblog.cn/api/attendance/';
+const pageSize = 100;
+const cacheMs = 5 * 60_000;
+const cache = new Map<string, { expiresAt: number; report: Promise<AttendanceReport> }>();
+const sourceSlots = ['上午上班卡', '上午下班卡', '下午上班卡', '下午下班卡', '晚上上班卡', '晚上下班卡'];
+
+const states = new Map<string, AttendancePunch['state']>([
+  ['normal', 'normal'], ['late', 'late'], ['seriouslate', 'late'], ['early', 'early'],
+  ['earlyleave', 'early'], ['notsigned', 'unsigned'], ['not signed', 'unsigned'],
+  ['business trip', 'trip'], ['leave', 'leave'], ['rest', 'rest'], ['rest day', 'rest'],
+]);
+
+export class AttendanceError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function credentials() {
+  let token = process.env.WNC_ATTENDANCE_TOKEN?.trim();
+  let secret = process.env.WNC_ATTENDANCE_SECRET?.trim();
+  if (!token || !secret) {
+    try {
+      const env = parseEnv(readFileSync(new URL('../../.env.development.local', import.meta.url), 'utf8'));
+      token ||= env.WNC_ATTENDANCE_TOKEN?.trim();
+      secret ||= env.WNC_ATTENDANCE_SECRET?.trim();
+    } catch { /* Process variables can supply the credentials without a file. */ }
+  }
+  if (!token || !secret) throw new AttendanceError('Attendance credentials are missing from the local environment.', 503);
+  let dingtalkId: number;
+  let expires: number;
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    dingtalkId = Number(JSON.parse(payload.user).dingtalkId);
+    expires = Number(payload.exp);
+    if (!Number.isSafeInteger(dingtalkId) || dingtalkId <= 0) throw new Error();
+  } catch {
+    throw new AttendanceError('The local attendance token is invalid.', 503);
+  }
+  if (Number.isFinite(expires) && expires * 1000 <= Date.now()) {
+    throw new AttendanceError('Attendance authorization has expired. Update the local token and refresh.', 401);
+  }
+  return { dingtalkId, token, secret };
+}
+
+type Credentials = ReturnType<typeof credentials>;
+type Row = Record<string, unknown>;
+
+async function request(path: string, auth: Credentials, fields: Row) {
+  const init: RequestInit = {
+    method: 'POST', redirect: 'error',
+    headers: { 'Content-Type': 'application/json', 'X-Token': auth.token, 'X-Secret': auth.secret },
+    body: JSON.stringify({ ...fields, dingtalkId: auth.dingtalkId }),
+  };
+  const send = () => fetch(baseUrl + path, { ...init, signal: AbortSignal.timeout(6_000) });
+  const response = await send().catch(send).catch(() => {
+    throw new AttendanceError('The attendance service could not be reached.', 502);
+  });
+  if (response.status === 401 || response.status === 403) {
+    throw new AttendanceError('The attendance service rejected the local credentials.', 401);
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.code !== 20041) throw new AttendanceError('The attendance service could not return these records.', 502);
+  return body.data as unknown;
+}
+
+function record(value: unknown): Row | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : null;
+}
+
+function punch(time: unknown, state: unknown): AttendancePunch {
+  return {
+    time: typeof time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time) ? time : null,
+    state: typeof state === 'string' && state.trim() ? states.get(state.trim().toLowerCase()) ?? 'other' : null,
+  };
+}
+
+function ownDays(rows: unknown[], userId: number) {
+  const days: AttendanceDay[] = [];
+  for (const item of rows) {
+    const row = record(item);
+    if (!row || String(row.dingtalkId) !== String(userId) || typeof row.date !== 'string'
+        || !validDay(row.date) || !('checktime1' in row || 'state1' in row)) continue;
+    const punches = attendanceSlots.map((_, index) => punch(row['checktime' + (index + 1)], row['state' + (index + 1)]));
+    days.push({ date: row.date, punches });
+  }
+  return days;
+}
+
+async function queryDays(auth: Credentials, dates: Dates) {
+  async function page(number: number) {
+    const data = record(await request('query?currentPage=' + number + '&pageSize=' + pageSize, auth, {}));
+    const total = data?.totalCount;
+    if (!data || typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 || !Array.isArray(data.rows)) {
+      throw new AttendanceError('The weekly attendance response has an unexpected format.', 502);
+    }
+    return { total, days: ownDays(data.rows, auth.dingtalkId) };
+  }
+  const first = await page(1);
+  const days = new Map<string, AttendanceDay>();
+  const include = (items: AttendanceDay[]) => {
+    for (const item of items) if (item.date >= dates.from && item.date <= dates.to) days.set(item.date, item);
+  };
+  include(first.days);
+  // The query returns oldest records first. Walk back from its newest page until the range is covered.
+  if ((first.days.at(-1)?.date ?? '') < dates.to) {
+    for (let number = Math.ceil(first.total / pageSize); number > 1; number--) {
+      const next = await page(number);
+      include(next.days);
+      if (next.days.some(({ date }) => date <= dates.from)) break;
+    }
+  }
+  return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+async function report(period: AttendancePeriod, dates: Dates, auth: Credentials): Promise<AttendanceReport> {
+  if (period === 'day') {
+    const data = await request('dayDetail', auth, { date: dates.from });
+    if (!Array.isArray(data)) throw new AttendanceError('The daily attendance response has an unexpected format.', 502);
+    const slots = new Map(data.map(record).filter((item): item is Row => item !== null).map((item) => [item.signRun, item]));
+    const punches = sourceSlots.map((slot) => punch(slots.get(slot)?.signTime, slots.get(slot)?.signState));
+    return { period, dates, days: [{ date: dates.from, punches }], source: 'day-detail' };
+  }
+  if (period === 'month') {
+    try {
+      const data = await request('statistics', auth, { date: dates.from.slice(0, 7) });
+      const rows = Array.isArray(data) ? data : record(data)?.rows;
+      if (Array.isArray(rows)) {
+        const days = ownDays(rows, auth.dingtalkId).filter(({ date }) => date >= dates.from && date <= dates.to);
+        if (days.length) return { period, dates, days, source: 'statistics' };
+      }
+    } catch (error) {
+      if (!(error instanceof AttendanceError) || error.status !== 502) throw error;
+    }
+  }
+  return { period, dates, days: await queryDays(auth, dates), source: 'query' };
+}
+
+export async function readAttendance(period: AttendancePeriod, date: string, refresh = false) {
+  if (!validDay(date) || date > portalDay()) throw new AttendanceError('Choose an attendance date up to today.', 400);
+  const auth = credentials();
+  const monday = mondayOf(date);
+  const dates = period === 'day' ? { from: date, to: date } : period === 'week'
+    ? { from: monday, to: addCalendarDays(monday, 6) } : monthDates(date.slice(0, 7));
+  const key = auth.dingtalkId + '/' + period + '/' + dates.from;
+  const saved = cache.get(key);
+  if (saved && (saved.expiresAt === Infinity || !refresh && Date.now() < saved.expiresAt)) return saved.report;
+  const entry = { expiresAt: Infinity, report: report(period, dates, auth) };
+  cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size > 24) cache.delete(cache.keys().next().value!);
+  try {
+    const result = await entry.report;
+    entry.expiresAt = Date.now() + cacheMs;
+    return result;
+  } catch (error) {
+    if (cache.get(key) === entry) cache.delete(key);
+    throw error;
+  }
+}

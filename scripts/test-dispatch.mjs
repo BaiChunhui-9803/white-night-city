@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempDisposableSync, utimesSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
+import { mock } from 'node:test';
 import { addCalendarDays, calendarGrid, midnight, monthDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
 import { codexRecency, recencyScale } from '../src/data/codex-recency.ts';
 import { readAgenda, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
@@ -11,6 +12,7 @@ import { parseGitHubCalendar, readGitHubCalendar } from '../src/studio/github-co
 import { agencyControls, refreshControl, saveRefreshControl, watchBackgroundRefresh } from '../src/studio/refresh-control.ts';
 import { readCity } from '../src/db/content.ts';
 import { parseTraining, syncXunji } from '../src/studio/dispatch-xunji.ts';
+import { readAttendance } from '../src/studio/dispatch-attendance.ts';
 
 const work = resolve('work');
 mkdirSync(work, { recursive: true });
@@ -200,4 +202,53 @@ try {
   assert.equal(moved.id, agencyId, 'The upgrade preserves the existing Agency room.');
   assert.equal(moved.slug, 'services');
 } finally { city.close(); }
-console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, Git status, and GitHub contributions.');
+
+const attendanceKeys = ['WNC_ATTENDANCE_TOKEN', 'WNC_ATTENDANCE_SECRET'];
+const priorAttendance = attendanceKeys.map((key) => process.env[key]);
+const personalId = 123;
+const fixturePayload = Buffer.from(JSON.stringify({ user: JSON.stringify({ dingtalkId: personalId }) })).toString('base64url');
+process.env.WNC_ATTENDANCE_TOKEN = `fixture.${fixturePayload}.signature`;
+process.env.WNC_ATTENDANCE_SECRET = 'fixture-secret';
+const own = (date) => ({ date, dingtalkId: personalId, checktime1: '08:50:00', state1: 'Late' });
+const pages = {
+  1: [own('2025-10-01')],
+  2: [own('2025-10-31'), own('2025-11-17')],
+  3: [own('2025-11-19'), { ...own('2025-11-20'), dingtalkId: 456, name: 'Another person' }],
+};
+const upstream = mock.method(globalThis, 'fetch', async (address, options) => {
+  const url = new URL(address);
+  assert.equal(url.origin, 'https://backend.maisblog.cn');
+  assert.equal(options.method, 'POST');
+  const payload = JSON.parse(options.body);
+  assert.equal(payload.dingtalkId, personalId);
+  let data;
+  if (url.pathname.endsWith('/dayDetail')) {
+    assert.equal(payload.date, '2025-11-19');
+    data = [{ signRun: '晚上下班卡', signState: 'Normal', signTime: '21:30:00' }];
+  } else if (url.pathname.endsWith('/statistics')) {
+    assert.equal(payload.date, '2025-11');
+    data = [];
+  } else data = { totalCount: 201, rows: pages[url.searchParams.get('currentPage')] };
+  return Response.json({ code: 20041, data });
+});
+try {
+  const day = await readAttendance('day', '2025-11-19');
+  assert.equal(day.days[0].punches.length, 6);
+  assert.equal(day.days[0].punches[5].time, '21:30:00');
+  const week = await readAttendance('week', '2025-11-19');
+  assert.deepEqual(week.dates, { from: '2025-11-17', to: '2025-11-23' });
+  assert.deepEqual(week.days.map(({ date }) => date), ['2025-11-17', '2025-11-19']);
+  assert.deepEqual(Object.keys(week.days[0]), ['date', 'punches']);
+  const month = await readAttendance('month', '2025-11-19');
+  assert.equal(month.source, 'query');
+  assert.deepEqual(month.days, week.days);
+  await readAttendance('month', '2025-11-12');
+  assert.equal(upstream.mock.callCount(), 8, 'The same month uses one cached report.');
+} finally {
+  upstream.mock.restore();
+  for (const [index, key] of attendanceKeys.entries()) {
+    if (priorAttendance[index] === undefined) delete process.env[key];
+    else process.env[key] = priorAttendance[index];
+  }
+}
+console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, Git status, GitHub contributions, and private attendance.');

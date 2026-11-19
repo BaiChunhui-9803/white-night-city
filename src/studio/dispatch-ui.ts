@@ -6,6 +6,7 @@ import { agencyScene, sceneHash } from '../data/interiors';
 import { refreshLabel, refreshServices, type RefreshControl, type RefreshService } from '../data/refresh';
 import { element } from '../scripts/render-record';
 import { showAgenda } from './dispatch-agenda-ui';
+import { mountAttendance } from './dispatch-attendance-ui';
 import { mountDispatchGit } from './dispatch-git-ui';
 import { metricAmount, renderSunbursts } from './dispatch-sunburst';
 import { showTraining } from './dispatch-training-ui';
@@ -31,7 +32,10 @@ export function mountDispatch(board: HTMLElement) {
       <button type="button" data-panel="agenda" aria-pressed="false">Agenda</button>
       <button type="button" data-panel="training" aria-pressed="false">Training</button>
     </nav>
-    <div class="dispatch-content dispatch-activity-git" data-git-activity hidden></div>
+    <div class="dispatch-content dispatch-activity-top" data-activity-top hidden>
+      <div data-attendance></div>
+      <div class="dispatch-activity-git" data-git-activity></div>
+    </div>
     <div class="dispatch-toolbar">
       <h3 class="dispatch-codex-heading" data-codex-heading>Codex activity</h3>
       <form class="dispatch-range" aria-label="Codex date range">
@@ -49,6 +53,8 @@ export function mountDispatch(board: HTMLElement) {
   const content = frame.querySelector<HTMLElement>('[data-panel-content]')!;
   const datesForm = frame.querySelector<HTMLFormElement>('.dispatch-range')!;
   const toolbar = frame.querySelector<HTMLElement>('.dispatch-toolbar')!;
+  const activityTop = frame.querySelector<HTMLElement>('[data-activity-top]')!;
+  const attendanceHost = frame.querySelector<HTMLElement>('[data-attendance]')!;
   const gitHost = frame.querySelector<HTMLElement>('[data-git-activity]')!;
   const codexHeading = frame.querySelector<HTMLElement>('[data-codex-heading]')!;
   const monthTools = frame.querySelector<HTMLElement>('[data-training-month]')!;
@@ -70,7 +76,7 @@ export function mountDispatch(board: HTMLElement) {
   let archiveOpen = false;
   let editing: Partial<AgendaItem> | null = null;
   let state: DispatchState | null = null;
-  let closeGit: (() => void) | undefined;
+  let closeActivity: (() => void) | undefined;
   let sequence = 0, pending = false, checkingCodex = false;
   let codexTimer: ReturnType<typeof setTimeout> | undefined;
   let trainingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -367,12 +373,15 @@ export function mountDispatch(board: HTMLElement) {
   function render() {
     if (lifetime.signal.aborted) return;
     const activity = panel === 'activity';
-    gitHost.hidden = !activity;
-    if (activity && !closeGit) closeGit = mountDispatchGit(gitHost);
-    if (!activity && closeGit) {
-      closeGit();
-      closeGit = undefined;
-      gitHost.replaceChildren();
+    activityTop.hidden = !activity;
+    if (activity && !closeActivity) {
+      const closeAttendance = mountAttendance(attendanceHost);
+      const closeGit = mountDispatchGit(gitHost);
+      closeActivity = () => { closeAttendance(); closeGit(); attendanceHost.replaceChildren(); gitHost.replaceChildren(); };
+    }
+    if (!activity && closeActivity) {
+      closeActivity();
+      closeActivity = undefined;
     }
     toolbar.hidden = panel === 'agenda';
     codexHeading.hidden = !activity;
@@ -425,5 +434,5 @@ export function mountDispatch(board: HTMLElement) {
   updateDateInputs();
   render();
   refresh('Connecting to local Dispatch data…', { check: true });
-  return () => { closeGit?.(); lifetime.abort(); clearTimeout(codexTimer); clearTimeout(trainingTimer); clearInterval(ageTimer); };
+  return () => { closeActivity?.(); lifetime.abort(); clearTimeout(codexTimer); clearTimeout(trainingTimer); clearInterval(ageTimer); };
 }

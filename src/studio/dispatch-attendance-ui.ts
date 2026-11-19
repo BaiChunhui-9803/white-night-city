@@ -1,0 +1,197 @@
+import { attendanceLabels, attendancePeriods, attendanceSlots, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance';
+import { addCalendarDays, calendarGrid, dateCount, portalDay, validDay, weekdays } from '../data/dispatch';
+import { element } from '../scripts/render-record';
+
+const shortDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const utcDate = (day: string) => new Date(day + 'T12:00:00Z');
+const stateLabel = (punch?: AttendancePunch) => punch?.state ? attendanceLabels[punch.state] : '—';
+
+function daily(day: AttendanceDay) {
+  const list = element('ul', 'attendance-punches');
+  for (const [index, slot] of attendanceSlots.entries()) {
+    const punch = day.punches[index];
+    const row = element('li', '');
+    const state = element('span', 'attendance-state', stateLabel(punch));
+    if (punch?.state) state.dataset.state = punch.state;
+    row.append(element('span', '', slot), element('span', 'attendance-time', punch?.time ?? '—'), state);
+    list.append(row);
+  }
+  return list;
+}
+
+function weekly(report: AttendanceReport, today: string, openDay: (day: string) => void) {
+  const table = element('table', 'attendance-week');
+  const header = table.createTHead().insertRow();
+  for (const title of ['Day', 'Morning', 'Afternoon', 'Evening']) {
+    const cell = element('th', '', title);
+    cell.scope = 'col';
+    header.append(cell);
+  }
+  const days = new Map(report.days.map((day) => [day.date, day]));
+  const rows = table.createTBody();
+  for (const [index, weekday] of weekdays.entries()) {
+    const date = addCalendarDays(report.dates.from, index);
+    const row = rows.insertRow();
+    const day = days.get(date);
+    const dayCell = element('th', '');
+    dayCell.scope = 'row';
+    const label = weekday + ' ' + shortDate.format(utcDate(date));
+    const open = element('button', 'attendance-date-link', label);
+    open.type = 'button';
+    open.disabled = date > today;
+    open.setAttribute('aria-label', 'Open daily attendance for ' + date);
+    open.addEventListener('click', () => openDay(date));
+    dayCell.append(open);
+    row.append(dayCell);
+    for (let slot = 0; slot < attendanceSlots.length; slot += 2) {
+      const cell = row.insertCell();
+      for (const punch of [day?.punches[slot], day?.punches[slot + 1]]) {
+        const time = element('span', 'attendance-time', punch?.time?.slice(0, 5) ?? '—');
+        if (punch?.state) time.dataset.state = punch.state;
+        if (punch?.state || punch?.time) time.title = [punch.time, stateLabel(punch)].filter(Boolean).join(' · ');
+        cell.append(time);
+      }
+    }
+  }
+  return table;
+}
+
+function monthly(report: AttendanceReport, today: string, openDay: (day: string) => void) {
+  const days = new Map(report.days.map((day) => [day.date, day]));
+  const punches = report.days.flatMap((day) => day.punches);
+  const totals = element('dl', 'attendance-totals');
+  for (const [label, count] of [
+    ['Days with punches', report.days.filter((day) => day.punches.some((punch) => punch.time)).length],
+    ['Punches', punches.filter((punch) => punch.time).length],
+    ['Late / early', punches.filter(({ state }) => state === 'late' || state === 'early').length],
+  ] as const) {
+    const stat = element('div', '');
+    stat.append(element('dt', '', label), element('dd', '', report.days.length ? String(count) : '—'));
+    totals.append(stat);
+  }
+  const calendar = element('div', 'attendance-month');
+  calendar.setAttribute('role', 'group');
+  calendar.setAttribute('aria-label', 'Days in ' + monthName.format(utcDate(report.dates.from)));
+  for (const weekday of weekdays) calendar.append(element('span', 'attendance-weekday', weekday));
+  const grid = calendarGrid(report.dates.from.slice(0, 7));
+  for (let index = 0; index < dateCount(grid); index++) {
+    const date = addCalendarDays(grid.from, index);
+    if (date < report.dates.from || date > report.dates.to) {
+      const gap = element('span', '');
+      gap.setAttribute('aria-hidden', 'true');
+      calendar.append(gap);
+      continue;
+    }
+    const day = days.get(date);
+    const count = day?.punches.filter((punch) => punch.time).length ?? 0;
+    const flags = day?.punches.filter(({ state }) => state === 'late' || state === 'early').length ?? 0;
+    const button = element('button', 'attendance-month-day attendance-time', String(Number(date.slice(-2))));
+    button.type = 'button';
+    button.disabled = date > today;
+    button.style.setProperty('--attendance-count', String(count));
+    button.toggleAttribute('data-flags', flags > 0);
+    button.title = date + (day ? ' · ' + count + ' punches' + (flags ? ' · ' + flags + ' late or early' : '') : ' · No record');
+    button.setAttribute('aria-label', button.title);
+    button.addEventListener('click', () => openDay(date));
+    calendar.append(button);
+  }
+  const view = element('div', '');
+  view.append(totals, calendar);
+  return view;
+}
+
+export function mountAttendance(target: HTMLElement) {
+  const section = element('section', 'dispatch-attendance');
+  const header = element('header', 'dispatch-git-tools');
+  const refresh = element('button', 'dispatch-button', 'Refresh attendance');
+  refresh.type = 'button';
+  header.append(element('h3', '', 'Attendance'), refresh);
+  const controls = element('div', 'attendance-controls');
+  const periods = element('div', 'attendance-periods');
+  periods.setAttribute('role', 'group');
+  periods.setAttribute('aria-label', 'Attendance period');
+  const dateInput = element('input', '');
+  dateInput.type = 'date';
+  dateInput.setAttribute('aria-label', 'Attendance date');
+  dateInput.value = dateInput.max = portalDay();
+  const status = element('p', 'attendance-status');
+  status.setAttribute('role', 'status');
+  const content = element('div', 'attendance-content');
+  controls.append(periods, dateInput);
+  const card = element('div', 'attendance-card');
+  card.append(controls, status, content);
+  section.append(header, card);
+  target.append(section);
+
+  let period: AttendancePeriod = 'day';
+  let date = dateInput.value;
+  let pending: AbortController | undefined;
+
+  function openDay(day: string) {
+    period = 'day';
+    dateInput.value = date = day;
+    void load();
+    periods.querySelector<HTMLButtonElement>('[data-period="day"]')?.focus();
+  }
+
+  async function load(force = false) {
+    pending?.abort();
+    const request = new AbortController();
+    pending = request;
+    const today = portalDay();
+    dateInput.max = today;
+    for (const button of periods.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.period === period));
+    const query = new URLSearchParams({ view: 'attendance', period, date });
+    if (force) query.set('refresh', '1');
+    refresh.disabled = true;
+    status.dataset.error = 'false';
+    status.textContent = 'Reading ' + period + ' attendance…';
+    if (!force) content.replaceChildren();
+    try {
+      const response = await fetch('/studio/dispatch.json?' + query.toString(), { signal: request.signal });
+      const data = await response.json();
+      if (request.signal.aborted) return;
+      if (!response.ok) throw new Error(data.error ?? 'Attendance could not be loaded.');
+      const report = data as AttendanceReport;
+      const from = shortDate.format(utcDate(report.dates.from));
+      if (report.period === 'day' && report.days[0]) {
+        status.textContent = from + ' · Asia/Shanghai';
+        content.replaceChildren(daily(report.days[0]));
+      } else if (report.period === 'week') {
+        status.textContent = from + ' – ' + shortDate.format(utcDate(report.dates.to)) + (report.days.length ? '' : ' · No records');
+        content.replaceChildren(weekly(report, today, openDay));
+      } else if (report.period === 'month') {
+        status.textContent = monthName.format(utcDate(report.dates.from)) + (report.source === 'query' ? ' · From daily records' : '')
+          + (report.days.length ? '' : ' · No records');
+        content.replaceChildren(monthly(report, today, openDay));
+      }
+    } catch (error) {
+      if (request.signal.aborted) return;
+      status.dataset.error = 'true';
+      status.textContent = error instanceof Error ? error.message : 'Attendance could not be loaded.';
+    } finally {
+      if (!request.signal.aborted) refresh.disabled = false;
+    }
+  }
+
+  for (const id of Object.keys(attendancePeriods) as AttendancePeriod[]) {
+    const button = element('button', 'dispatch-button', attendancePeriods[id]);
+    button.type = 'button';
+    button.dataset.period = id;
+    button.addEventListener('click', () => {
+      if (period === id) return;
+      period = id;
+      void load();
+    });
+    periods.append(button);
+  }
+  dateInput.addEventListener('change', () => {
+    if (!validDay(dateInput.value) || dateInput.value > portalDay()) { dateInput.value = date; return; }
+    date = dateInput.value;
+    void load();
+  });
+  refresh.addEventListener('click', () => void load(true));
+  void load();
+  return () => pending?.abort();
+}

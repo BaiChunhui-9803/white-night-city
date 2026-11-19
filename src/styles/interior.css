@@ -67,9 +67,9 @@
   overflow: auto;
   overflow-anchor: none;
   overscroll-behavior-y: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #52636b transparent;
+  scrollbar-width: none;
 }
+.basement-viewport::-webkit-scrollbar { display: none; }
 .basement-viewport:focus-visible { outline-offset: -1px; }
 .basement-stack { display: grid; border-inline: 1px solid #394b50; }
 .basement-level {

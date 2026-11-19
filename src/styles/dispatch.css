@@ -1,4 +1,5 @@
 .dispatch-console {
+  container: dispatch / inline-size;
   --screen-edge: #395655;
   --screen-paper: #0c181d;
   --screen-accent: #8fc7bb;
@@ -44,7 +45,17 @@
 }
 .dispatch-status[data-error='true'] { color: #edb5a0; }
 .dispatch-content { padding: 13px clamp(16px, 2vw, 31px) 25px; }
-.dispatch-activity-git { padding-bottom: 17px; border-bottom: 1px solid var(--screen-edge); }
+.dispatch-activity-top {
+  display: grid;
+  grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr);
+  gap: clamp(12px, 1.6vw, 24px);
+  padding-bottom: 17px;
+  border-bottom: 1px solid var(--screen-edge);
+}
+.dispatch-activity-top > * { min-inline-size: 0; }
+@container dispatch (max-width: 690px) {
+  .dispatch-activity-top { grid-template-columns: minmax(0, 1fr); }
+}
 .dispatch-codex-heading { flex-basis: 100%; margin: 0; color: #e0eee5; font: 400 21px/1.3 var(--font-panel-heading); }
 .dispatch-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(8px, 1.5vw, 22px); }
 .dispatch-chart {
@@ -234,7 +245,7 @@ button.dispatch-plan-title:hover { color: var(--screen-accent); }
 }
 .dispatch-git-history { --git-cell: clamp(10px, calc((100cqw - 66px) / 53 - var(--git-gap)), 20px); }
 .laboratory-git { margin: 0 0 16px; }
-.dispatch-git h3 { margin-bottom: 12px; color: #e0eee5; font: 400 21px/1.3 var(--font-panel-heading); }
+.dispatch-git h3, .dispatch-attendance h3 { margin-bottom: 12px; color: #e0eee5; font: 400 21px/1.3 var(--font-panel-heading); }
 .dispatch-git-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .dispatch-git-tools h3 { margin: 0; }
 .dispatch-git-status { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin: 10px 0 0; }
@@ -267,11 +278,13 @@ button.dispatch-plan-title:hover { color: var(--screen-accent); }
 .dispatch-git-cell:is(:hover, :focus-visible) { outline: 1px solid #cbdfce; outline-offset: 0; }
 .dispatch-git-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 18px; margin-top: 8px; }
 .dispatch-git-key { display: flex; align-items: center; gap: 4px; }
+.dispatch-activity-git .dispatch-git { --git-gap: 2px; }
 .dispatch-activity-git .dispatch-git-history {
+  --git-cell: clamp(5px, calc((100cqw - 64px) / 54 - var(--git-gap)), 14px);
   display: grid;
   grid-template-rows: 22px minmax(0, 1fr) 20px;
   gap: 8px;
-  block-size: calc(7 * var(--git-cell) + 6 * var(--git-gap) + 126px);
+  block-size: calc(7 * var(--git-cell) + 6 * var(--git-gap) + 114px);
 }
 .dispatch-activity-git .dispatch-git-heading, .dispatch-activity-git .dispatch-git-caption {
   margin: 0;
@@ -283,9 +296,60 @@ button.dispatch-plan-title:hover { color: var(--screen-accent); }
 .dispatch-activity-git .dispatch-git-heading .text-link { display: block; }
 .dispatch-activity-git .dispatch-git-heading .dispatch-muted { margin: 0; }
 .dispatch-activity-git .dispatch-git-viewport { grid-template-rows: 17px auto; align-content: start; scrollbar-width: thin; }
+.dispatch-activity-git :is(.dispatch-git-months, .dispatch-git-weekdays) { align-items: center; font-size: 9px; line-height: 1; }
 .dispatch-activity-git .dispatch-git-key { flex-shrink: 0; }
 .dispatch-git-history[data-placeholder] .dispatch-git-viewport { opacity: .55; }
 .dispatch-git-history[data-placeholder] .dispatch-git-caption { visibility: hidden; }
+.attendance-card {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 6px;
+  block-size: 254px;
+  padding: 9px 12px;
+  border: 1px solid #3b5653;
+  background: #101d24;
+}
+.attendance-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 9px; }
+.attendance-periods { display: inline-flex; gap: 3px; }
+.attendance-card .dispatch-button, .attendance-card input[type='date'] { min-height: 28px; padding-block: 3px; }
+.attendance-status { min-width: 0; color: #a8c0b8; font: 10px/1.4 var(--font-feedback); }
+.attendance-status[data-error='true'] { color: #edb5a0; }
+.attendance-content { min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #42605d transparent; }
+.attendance-punches { list-style: none; margin: 0; padding: 0; }
+.attendance-punches li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(65px, 1fr) minmax(68px, .8fr);
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid #304748;
+  padding: 5px 0;
+  color: var(--ink);
+  font: 11px/1.4 var(--font-table-text);
+}
+.attendance-time { font: 11px/1.4 var(--font-date); font-variant-numeric: tabular-nums; }
+.attendance-state { justify-self: start; color: #99b4ab; font: 10px/1.4 var(--font-feedback); }
+.attendance-state[data-state='normal'] { color: #a4d6b7; }
+.attendance-card :is([data-state='late'], [data-state='early']) { color: #e6b87c; }
+.attendance-card [data-state='unsigned'] { color: #819594; }
+.attendance-week { width: 100%; min-width: 302px; border-collapse: collapse; }
+.attendance-week :is(th, td) { padding: 3px 4px; text-align: left; border-bottom: 1px solid #304748; white-space: nowrap; }
+.attendance-week thead th { color: #a8c0b8; font: 10px/1.4 var(--font-table-heading); }
+.attendance-week td .attendance-time + .attendance-time::before { content: ' / '; color: #698783; }
+.attendance-date-link { border: 0; color: var(--ink); background: transparent; padding: 2px; font: 10px/1.35 var(--font-date); }
+.attendance-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 0 0 5px; }
+.attendance-totals > div { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid #304748; }
+.attendance-totals dt, .attendance-weekday { color: #a8c0b8; font: 10px/1.3 var(--font-label); }
+.attendance-totals dd { margin: 0; color: #d5e9db; font: 12px/1.2 var(--font-metrics); }
+.attendance-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.attendance-month-day {
+  min-height: 21px;
+  padding: 0;
+  border: 1px solid #375151;
+  background: color-mix(in srgb, #142329, #528470 calc(var(--attendance-count) * 10%));
+  color: var(--ink);
+}
+.attendance-month-day[data-flags] { border-color: #8b6a49; }
+.attendance-month-day:hover:enabled { border-color: var(--screen-accent); }
 @media (max-width: 700px) {
   .dispatch-charts { grid-template-columns: 1fr; }
   .dispatch-training-card { padding: 8px; }

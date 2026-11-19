@@ -1,5 +1,7 @@
 import type { APIContext, APIRoute } from 'astro';
+import { attendancePeriods, type AttendancePeriod } from '../data/attendance';
 import { portalDay, twoCalendarWeeks, validDay } from '../data/dispatch';
+import { AttendanceError, readAttendance } from './dispatch-attendance';
 import { readAgenda, categorizeTask, changeAgenda, codexStats, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
 import { syncDispatchCodex } from './dispatch-codex';
 import { readGitActivity } from './dispatch-git';
@@ -28,6 +30,16 @@ function errorResponse(error: unknown) {
 
 export const GET: APIRoute = async (context) => {
   if (!local(context)) return json({ error: 'Dispatch data is available on the local preview.' }, 403);
+  if (context.url.searchParams.get('view') === 'attendance') {
+    const query = context.url.searchParams;
+    const period = query.get('period') ?? 'day';
+    if (!Object.hasOwn(attendancePeriods, period)) return json({ error: 'Choose day, week, or month.' }, 400);
+    try {
+      return json(await readAttendance(period as AttendancePeriod, query.get('date') ?? portalDay(), query.get('refresh') === '1'));
+    } catch (error) {
+      return error instanceof AttendanceError ? json({ error: error.message }, error.status) : errorResponse(error);
+    }
+  }
   if (context.url.searchParams.get('view') === 'git') {
     try { return json(await readGitActivity()); }
     catch { return json({ error: 'The local Git repository could not be read.' }, 500); }
