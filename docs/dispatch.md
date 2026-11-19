@@ -6,7 +6,7 @@
 
 ## Codex 指标
 
-**Activity** 上半部分是 GitHub 贡献日历和本地 Git 状态，下半部分是 Codex 使用统计。日期筛选只应用于 Codex。 [打开 Activity](http://127.0.0.1:4321/?view=activity#dispatch)
+**Activity** 上半部分是 GitHub 贡献日历和本地 Git 状态，下半部分是 Codex 使用统计。加载 Git 时预留日历和状态卡位置，Codex 可先显示。日期筛选只应用于 Codex。 [打开 Activity](http://127.0.0.1:4321/?view=activity#dispatch)
 
 Activity 可见时按 Agency 所设间隔检查本机已保存的 Codex 会话文件，默认一小时。首次打开时，如果当前区间尚未检查或上次检查已满所选间隔，会立即检查。**Sync Codex** 可随时手动检查。两种方式识别新增、变化和区间扩大后需要补扫的文件。会话和回合 ID 用于去重。标题取本机索引的任务名并清理链接与凭据。数据库保存汇总字段，原始会话文本留在本地日志中。
 
@@ -42,7 +42,7 @@ Git 热力图读取 BaiChunhui-9803 的 GitHub 公开贡献日历，沿用 GitHu
 
 ## Agency
 
-在 After Hours 的 **Studio → B02 Skills → Agency** 设置各服务的自动开关和间隔。面板显示上次检查结果和北京时间，状态来自本地数据。手动同步和读取日期详情可按需使用。配置保存在 `local-content/refresh.sqlite`。面板管理本地预览的调度，页面内显示时钟、已缓存结果和状态的轮询独立运行。 [打开 Agency](http://127.0.0.1:4321/#creations/skills/agency)
+在 After Hours 的 **Studio → B03 Services → Agency** 设置各服务的自动开关和间隔。面板显示上次检查结果和北京时间，状态来自本地数据。手动同步和读取日期详情可按需使用。配置保存在 `local-content/refresh.sqlite`。面板管理本地预览的调度，页面内显示时钟、已缓存结果和状态的轮询独立运行。 [打开 Agency](http://127.0.0.1:4321/#creations/services/agency)
 
 ## 本地表
 

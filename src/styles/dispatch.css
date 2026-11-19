@@ -266,6 +266,25 @@ button.dispatch-plan-title:hover { color: var(--screen-accent); }
 .dispatch-git-cell:is(:hover, :focus-visible) { outline: 1px solid #cbdfce; outline-offset: 0; }
 .dispatch-git-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 18px; margin-top: 8px; }
 .dispatch-git-key { display: flex; align-items: center; gap: 4px; }
+.dispatch-activity-git .dispatch-git-history {
+  display: grid;
+  grid-template-rows: 22px minmax(0, 1fr) 20px;
+  gap: 8px;
+  block-size: calc(7 * var(--git-cell) + 6 * var(--git-gap) + 126px);
+}
+.dispatch-activity-git .dispatch-git-heading, .dispatch-activity-git .dispatch-git-caption {
+  margin: 0;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.dispatch-activity-git .dispatch-git-heading > *, .dispatch-activity-git .dispatch-git-day-note,
+.dispatch-activity-git .dispatch-git-status dd { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dispatch-activity-git .dispatch-git-heading .text-link { display: block; }
+.dispatch-activity-git .dispatch-git-heading .dispatch-muted { margin: 0; }
+.dispatch-activity-git .dispatch-git-viewport { grid-template-rows: 17px auto; align-content: start; scrollbar-width: thin; }
+.dispatch-activity-git .dispatch-git-key { flex-shrink: 0; }
+.dispatch-git-history[data-placeholder] .dispatch-git-viewport { opacity: .55; }
+.dispatch-git-history[data-placeholder] .dispatch-git-caption { visibility: hidden; }
 @media (max-width: 700px) {
   .dispatch-charts { grid-template-columns: 1fr; }
   .dispatch-training-card { padding: 8px; }

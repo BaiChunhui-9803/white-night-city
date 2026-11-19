@@ -1,7 +1,7 @@
 import { CatController } from './cat-controller';
 import { Interior } from './interior';
 import { RecordStore } from './record-store';
-import { constructionLabels, sceneHash, type CityRecord, type ConstructionStage, type ScenePath } from '../data/interiors';
+import { agencyScene, constructionLabels, sceneHash, type CityRecord, type ConstructionStage, type ScenePath } from '../data/interiors';
 import { districtLabels, type CityDistrict } from '../data/world';
 import { sites } from '../lib/city-layout';
 
@@ -134,6 +134,7 @@ function parsePath(): ScenePath | null {
   const [id, floor, room, extra] = location.hash.slice(1).split('/');
   const building = sites.find((item) => item.id === (id === 'updates' ? 'journal' : id));
   if (!building || extra !== undefined) return null;
+  if (building.id === agencyScene.building && floor === 'skills' && room === agencyScene.room) return agencyScene;
   return { building: building.id, floor, room };
 }
 function renderInside(building: CityRecord, path: ScenePath, focus = true) {

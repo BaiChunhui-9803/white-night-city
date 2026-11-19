@@ -21,16 +21,18 @@ async function loadGitActivity(signal: AbortSignal, refresh = false) {
   return { local: local.status === 'fulfilled' ? local.value : null, profile: profile.status === 'fulfilled' ? profile.value : null };
 }
 
-function workingTree(data: GitActivity) {
+function workingTree(data: GitActivity | null | undefined) {
   const stats = element('dl', 'dispatch-git-status');
   for (const [label, value] of [
-    ['Branch', data.branch],
-    ['Upstream', data.upstream ? data.upstream + ' · +' + data.ahead + ' / −' + data.behind : '—'],
-    ['Changed', String(data.changed)],
-    ['Untracked', String(data.untracked)],
+    ['Branch', data?.branch ?? (data === null ? 'Unavailable' : '—')],
+    ['Upstream', data?.upstream ? data.upstream + ' · +' + data.ahead + ' / −' + data.behind : '—'],
+    ['Changed', data ? String(data.changed) : '—'],
+    ['Untracked', data ? String(data.untracked) : '—'],
   ]) {
     const item = element('div', '');
-    item.append(element('dt', '', label), element('dd', '', value));
+    const detail = element('dd', '', value);
+    detail.title = value;
+    item.append(element('dt', '', label), detail);
     stats.append(item);
   }
   return stats;
@@ -43,24 +45,21 @@ export function mountDispatchGit(target: HTMLElement) {
   const refresh = element('button', 'dispatch-button', 'Refresh Git');
   refresh.type = 'button';
   header.append(element('h3', '', 'Git activity'), refresh);
-  const status = element('p', 'dispatch-muted');
+  const status = element('p', 'sr-only');
   status.setAttribute('role', 'status');
   const content = element('div', '');
+  content.append(gitHeatmap(undefined), workingTree(undefined));
   section.append(header, status, content);
   target.append(section);
 
   async function load(force = false) {
     if (refresh.disabled || lifetime.signal.aborted) return;
     refresh.disabled = true;
-    status.hidden = false;
     status.textContent = 'Reading GitHub contributions and the local working tree…';
     const { local, profile } = await loadGitActivity(lifetime.signal, force);
     if (lifetime.signal.aborted || !section.isConnected) return;
-    content.replaceChildren(
-      profile ? gitHeatmap(profile) : element('p', 'dispatch-muted', 'GitHub contributions are unavailable. Use Refresh Git to retry.'),
-      local ? workingTree(local) : element('p', 'dispatch-muted', 'Local working tree unavailable.'),
-    );
-    status.hidden = true;
+    content.replaceChildren(gitHeatmap(profile), workingTree(local));
+    status.textContent = profile ? 'Git activity updated.' : 'GitHub contributions are unavailable. Use Refresh Git to retry.';
     refresh.disabled = false;
   }
   refresh.addEventListener('click', () => void load(true), { signal: lifetime.signal });
@@ -69,19 +68,23 @@ export function mountDispatchGit(target: HTMLElement) {
   return () => lifetime.abort();
 }
 
-function gitHeatmap(data: GitHubCalendar) {
+function gitHeatmap(data: GitHubCalendar | null | undefined) {
   const history = element('figure', 'dispatch-git-history');
-  const total = Object.values(data.days).reduce((sum, day) => sum + day.count, 0);
-  const firstWeek = addCalendarDays(data.dates.from, -new Date(data.dates.from + 'T12:00:00Z').getUTCDay());
-  const days = dateCount({ from: firstWeek, to: data.dates.to });
-  const weeks = Math.ceil(days / 7);
+  const firstWeek = data ? addCalendarDays(data.dates.from, -new Date(data.dates.from + 'T12:00:00Z').getUTCDay()) : '';
+  const weeks = data ? Math.ceil(dateCount({ from: firstWeek, to: data.dates.to }) / 7) : 53;
   const heading = element('figcaption', 'dispatch-git-heading');
-  const profile = element('a', 'text-link', 'GitHub · ' + data.user + ' ↗');
-  profile.href = 'https://github.com/' + encodeURIComponent(data.user);
-  profile.target = '_blank';
-  profile.rel = 'noopener noreferrer';
-  heading.append(element('span', '', total + (total === 1 ? ' contribution' : ' contributions') + ' · Past year'), profile);
-  if (data.stale) heading.append(element('span', 'dispatch-muted', 'Cached · ' + beijingTime.format(new Date(data.checkedAt))));
+  if (data) {
+    const total = Object.values(data.days).reduce((sum, day) => sum + day.count, 0);
+    const profile = element('a', 'text-link', 'GitHub · ' + data.user + ' ↗');
+    profile.href = 'https://github.com/' + encodeURIComponent(data.user);
+    profile.target = '_blank';
+    profile.rel = 'noopener noreferrer';
+    heading.append(element('span', '', total + (total === 1 ? ' contribution' : ' contributions') + ' · Past year'), profile);
+    if (data.stale) heading.append(element('span', 'dispatch-muted', 'Cached · ' + beijingTime.format(new Date(data.checkedAt))));
+  } else {
+    history.dataset.placeholder = 'true';
+    heading.append(element('span', '', data === null ? 'GitHub contributions unavailable' : 'Reading GitHub contributions…'));
+  }
   history.append(heading);
   const viewport = element('div', 'dispatch-git-viewport');
   const months = element('div', 'dispatch-git-months');
@@ -91,11 +94,14 @@ function gitHeatmap(data: GitHubCalendar) {
   months.style.setProperty('--weeks', String(weeks));
   graph.setAttribute('role', 'group');
   graph.setAttribute('aria-label', 'Daily GitHub contributions');
+  if (!data) viewport.setAttribute('aria-hidden', 'true');
   const focus = element('p', 'dispatch-git-day-note', 'GitHub contribution dates');
   let lastMonth = '';
   for (let index = 0; index < weeks * 7; index++) {
-    const date = addCalendarDays(firstWeek, index);
     const cell = element('span', 'dispatch-git-cell');
+    graph.append(cell);
+    if (!data) continue;
+    const date = addCalendarDays(firstWeek, index);
     const activity = data.days[date];
     if (!activity) {
       cell.dataset.outside = 'true';
@@ -118,7 +124,6 @@ function gitHeatmap(data: GitHubCalendar) {
       cell.addEventListener('pointerenter', () => { focus.textContent = summary; });
       cell.addEventListener('focus', () => { focus.textContent = summary; });
     }
-    graph.append(cell);
   }
   const legend = element('div', 'dispatch-git-key');
   legend.append(element('span', '', 'Less'));
@@ -131,6 +136,7 @@ function gitHeatmap(data: GitHubCalendar) {
   legend.append(element('span', '', 'More'));
   viewport.append(months, weekdays, graph);
   const caption = element('div', 'dispatch-git-caption');
+  if (!data) caption.setAttribute('aria-hidden', 'true');
   caption.append(focus, legend);
   history.append(viewport, caption);
   return history;

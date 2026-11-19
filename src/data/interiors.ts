@@ -47,4 +47,5 @@ export interface ScenePath {
   room?: string;
 }
 
+export const agencyScene = { building: 'creations', floor: 'services', room: 'agency' } as const;
 export const sceneHash = (path: ScenePath) => '#' + [path.building, path.floor, path.room].filter(Boolean).join('/');

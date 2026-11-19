@@ -18,7 +18,7 @@
 
 ## 自动采集
 
-开发预览按 Agency 设置扫描本机 Codex 主目录的 `sessions` 与 `archived_sessions`，默认每 30 秒一次。活动页可见时每 15 秒读取本地统计并刷新显示。关闭浏览器标签不会停止开发服务器中的采集。手动同步仍可用。升级后首次扫描会重新读取最近 30 天的日志，补全旧记录的时间和会话，并恢复能确认的漏记。 [打开 Agency](http://127.0.0.1:4321/#creations/skills/agency)
+开发预览按 Agency 设置扫描本机 Codex 主目录的 `sessions` 与 `archived_sessions`，默认每 30 秒一次。活动页可见时每 15 秒读取本地统计并刷新显示。关闭浏览器标签不会停止开发服务器中的采集。手动同步仍可用。升级后首次扫描会重新读取最近 30 天的日志，补全旧记录的时间和会话，并恢复能确认的漏记。 [打开 Agency](http://127.0.0.1:4321/#creations/services/agency)
 
 如果主要在终端工作，可以用 `npm run skills:collect -- --watch` 单独运行采集器，按 Ctrl+C 结束。只扫一次用 `npm run skills:collect`。两种采集用相同的 SQLite 记录和增量位置。旧记录的日期和计数保留，只有原始事件可读时补充细节。
 

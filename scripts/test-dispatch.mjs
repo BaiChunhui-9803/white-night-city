@@ -181,5 +181,23 @@ await Promise.resolve();
 stop();
 assert.equal(backgroundCalls, 0);
 const studio = readCity().records.find((building) => building.id === 'creations');
-assert.equal(studio.floors.find((floor) => floor.slug === 'skills').rooms.find((room) => room.slug === 'agency').kind, 'agency');
+const services = studio.floors.find((floor) => floor.slug === 'services');
+assert.equal(services.level, 3);
+assert.equal(services.rooms.find((room) => room.slug === 'agency').kind, 'agency');
+assert.deepEqual(studio.floors.find((floor) => floor.slug === 'skills').rooms.map((room) => room.slug), ['codex']);
+
+const city = new DatabaseSync(join(space.path, 'city.sqlite'));
+try {
+  const agencyId = city.prepare("SELECT id FROM rooms WHERE workspace = 'agency'").get().id;
+  city.exec(`
+    UPDATE rooms SET floor_id = (SELECT id FROM floors WHERE building_id = 'creations' AND slug = 'skills'), position = 1
+    WHERE workspace = 'agency';
+    DELETE FROM floors WHERE building_id = 'creations' AND slug = 'services';
+    PRAGMA user_version = 5;
+  `);
+  readCity();
+  const moved = city.prepare("SELECT r.id, f.slug FROM rooms r JOIN floors f ON f.id = r.floor_id WHERE r.workspace = 'agency'").get();
+  assert.equal(moved.id, agencyId, 'The upgrade preserves the existing Agency room.');
+  assert.equal(moved.slug, 'services');
+} finally { city.close(); }
 console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, Git status, and GitHub contributions.');

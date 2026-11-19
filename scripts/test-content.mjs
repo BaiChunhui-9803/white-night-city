@@ -26,7 +26,7 @@ assert.deepEqual(cabinet.floors.map((floor) => floor.level), [1, 2, 3]);
 assert.deepEqual(cabinet.floors[0].rooms.map((room) => room.slug), ['city-walks', 'further-afield']);
 assert.ok(initial.records.every((building) => building.floors.every((floor) => floor.rooms.length > 0)));
 const workshop = initial.records.find((building) => building.id === 'creations');
-assert.deepEqual(workshop.floors.map((floor) => floor.slug), ['records', 'skills']);
+assert.deepEqual(workshop.floors.map((floor) => floor.slug), ['records', 'skills', 'services']);
 assert.equal(workshop.floors[1].rooms[0].kind, 'skills');
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9dyW4AAAAASUVORK5CYII=', 'base64');

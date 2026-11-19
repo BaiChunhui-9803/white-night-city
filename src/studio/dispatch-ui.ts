@@ -2,6 +2,7 @@ import '../styles/dispatch.css';
 import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, twoCalendarWeeks, validDay,
   type AgendaItem, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
 import { codexRecency, recencyScale } from '../data/codex-recency';
+import { agencyScene, sceneHash } from '../data/interiors';
 import { refreshLabel, refreshServices, type RefreshControl, type RefreshService } from '../data/refresh';
 import { element } from '../scripts/render-record';
 import { showAgenda } from './dispatch-agenda-ui';
@@ -356,7 +357,7 @@ export function mountDispatch(board: HTMLElement) {
       next, makeButton('This month', () => browseTraining(current)));
     const agency = element('a', 'dispatch-auto text-link');
     agency.dataset.agencyLink = '';
-    agency.href = '/#creations/skills/agency';
+    agency.href = '/' + sceneHash(agencyScene);
     const sync = makeButton('Sync Xunji', syncTraining, true);
     sync.disabled = !trainingConfigured;
     actions.append(agency, sync);
