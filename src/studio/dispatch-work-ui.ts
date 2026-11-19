@@ -1,0 +1,183 @@
+import { workWeights, type ClockSpan, type WorkDay, type WorkReport } from '../data/dispatch-work';
+import { categories, dayMilliseconds, type Dates, type TaskCategory } from '../data/dispatch';
+import { element } from '../scripts/render-record';
+import { metricAmount } from './dispatch-sunburst';
+
+const colors: Record<TaskCategory, string> = { research: '#ee8078', minigame: '#f0c85f', misc: '#72a6f4' };
+const ids = Object.keys(categories) as TaskCategory[];
+const dateLabel = new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const percent = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 });
+const pageSize = 14;
+
+function gradient(shares: NonNullable<WorkReport['shares']>) {
+  const present = ids.filter((id) => shares[id] > 0);
+  let position = 0;
+  let blend = 0;
+  const stops: string[] = [];
+  for (const [index, id] of present.entries()) {
+    const start = position + blend;
+    position += shares[id] * 100;
+    const next = present[index + 1];
+    blend = next ? Math.min(.7, shares[id] * 15, shares[next] * 15) : 0;
+    stops.push(`${colors[id]} ${start}%`, `${colors[id]} ${position - blend}%`);
+  }
+  return 'linear-gradient(90deg, ' + stops.join(', ') + ')';
+}
+
+function roundedShares(shares: NonNullable<WorkReport['shares']>) {
+  const parts = ids.map((id) => {
+    const scaled = shares[id] * 1000;
+    const whole = Math.floor(scaled);
+    return { id, whole, remainder: scaled - whole };
+  });
+  const remaining = 1000 - parts.reduce((sum, { whole }) => sum + whole, 0);
+  parts.sort((a, b) => b.remainder - a.remainder);
+  return new Map(parts.map(({ id, whole }, index) => [id, (whole + Number(index < remaining)) / 1000]));
+}
+
+function clock(offset: number) {
+  const minutes = Math.floor(offset / 60_000);
+  return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+}
+
+function piece([from, to]: ClockSpan, color: string, label: string) {
+  const segment = element('span', 'work-timeline-piece');
+  segment.style.setProperty('--span-from', from / dayMilliseconds * 100 + '%');
+  segment.style.setProperty('--span-size', (to - from) / dayMilliseconds * 100 + '%');
+  segment.style.setProperty('--span-color', color);
+  segment.title = label + ' · ' + clock(from) + '–' + clock(to);
+  return segment;
+}
+
+function timelineDay(day: WorkDay) {
+  const row = element('div', 'work-timeline-day');
+  const label = element('div', 'work-timeline-label');
+  const date = element('time', '', dateLabel.format(new Date(day.date + 'T12:00:00Z')));
+  date.dateTime = day.date;
+  label.append(date, element('span', '', day.reason ?? (day.work.length ? 'Workday' : 'No paired punches')));
+  const chart = element('div', 'work-timeline-tracks');
+  const work = element('div', 'work-timeline-work');
+  let start = 0;
+  const workDescription: string[] = [];
+  for (const [from, to] of day.work) {
+    if (start < from) work.append(piece([start, from], 'var(--timeline-off)', 'Off work'));
+    work.append(piece([from, to], 'var(--timeline-work)', 'At work'));
+    workDescription.push(clock(from) + '–' + clock(to));
+    start = to;
+  }
+  if (start < day.visibleUntil) work.append(piece([start, day.visibleUntil], 'var(--timeline-off)', 'Off work'));
+  chart.append(work);
+  for (const id of ids) {
+    const lane = element('div', 'work-timeline-lane');
+    lane.append(...day.activity[id].map((span) => piece(span, colors[id], categories[id].title)));
+    chart.append(lane);
+  }
+  const elapsed = element('p', 'work-timeline-elapsed', day.elapsed ? metricAmount('milliseconds', day.elapsed) : '—');
+  if (day.elapsed) elapsed.title = metricAmount('milliseconds', day.workElapsed) + ' at work · '
+    + metricAmount('milliseconds', day.elapsed - day.workElapsed) + ' off work';
+  chart.setAttribute('role', 'img');
+  chart.setAttribute('aria-label', (workDescription.length ? 'Work intervals ' + workDescription.join(', ') : 'Entire recorded day off work')
+    + '. ' + (elapsed.title ? 'Codex ' + elapsed.title : 'No Codex elapsed time'));
+  row.append(label, chart, elapsed);
+  return row;
+}
+
+export function createWorkAnalysis() {
+  const summary = element('figure', 'dispatch-chart work-mix');
+  summary.append(element('figcaption', '', 'Work-weighted focus'));
+  const mix = element('div', 'work-mix-body');
+  const formula = element('p', 'work-mix-rule', `${workWeights.work} at work · ${workWeights.off} off work`);
+  summary.append(mix, formula);
+  const details = element('details', 'dispatch-details work-timeline-details');
+  const timeline = element('div', 'work-timeline');
+  details.append(element('summary', '', 'Work hours and Codex timeline'), timeline);
+  let key = '';
+  let report: WorkReport | undefined;
+  let message = 'Reading attendance…';
+  let page = 0;
+
+  function drawTimeline() {
+    if (!details.open) return;
+    timeline.replaceChildren();
+    if (!report?.days.length) {
+      timeline.append(element('p', 'dispatch-muted', report ? 'No past dates in this range.' : message));
+      return;
+    }
+    const subset = report.days.slice(page * pageSize, (page + 1) * pageSize);
+    const head = element('div', 'work-timeline-head');
+    const legend = element('div', 'work-timeline-legend');
+    for (const [label, color] of [['At work', 'var(--timeline-work)'], ['Off work', 'var(--timeline-off)'], ...ids.map((id) => [categories[id].title, colors[id]])]) {
+      const item = element('span', '', label);
+      const mark = element('i', '');
+      mark.style.backgroundColor = color;
+      item.prepend(mark);
+      legend.append(item);
+    }
+    head.append(legend);
+    if (report.days.length > pageSize) {
+      const buttons = element('div', 'work-timeline-pages');
+      for (const [direction, label, disabled] of [[-1, 'Earlier', page === 0], [1, 'Later', (page + 1) * pageSize >= report.days.length]] as const) {
+        const button = element('button', 'dispatch-button', label);
+        button.type = 'button';
+        button.disabled = disabled;
+        button.addEventListener('click', () => {
+          page += direction;
+          drawTimeline();
+          const available = [...timeline.querySelectorAll<HTMLButtonElement>('.work-timeline-pages button:enabled')];
+          (available.find((item) => item.textContent === label) ?? available[0])?.focus({ preventScroll: true });
+        });
+        buttons.append(button);
+      }
+      head.append(buttons);
+    }
+    const ruler = element('div', 'work-timeline-ruler');
+    ruler.append(element('span', '', 'Asia/Shanghai'));
+    const ticks = element('div', 'work-timeline-ticks');
+    for (const hour of [0, 4, 8, 12, 16, 20, 24]) ticks.append(element('span', '', clock(hour * 3_600_000)));
+    ruler.append(ticks, element('span', '', 'Elapsed'));
+    timeline.append(head, ruler, ...subset.map(timelineDay));
+    if (report.missingHolidayYear) timeline.append(element('p', 'dispatch-muted', 'Some dates are outside the published holiday calendar. Saturday and Sunday still count as off work.'));
+  }
+
+  function draw() {
+    const shares = report?.shares;
+    if (!shares) mix.replaceChildren(element('p', 'dispatch-muted', report ? 'No Codex activity in this range.' : message));
+    else {
+      const bar = element('div', 'work-mix-bar');
+      bar.style.backgroundImage = gradient(shares);
+      bar.setAttribute('aria-hidden', 'true');
+      const list = element('dl', 'work-mix-list');
+      const labels = roundedShares(shares);
+      for (const id of ids) {
+        const item = element('div', '');
+        const label = element('dt', '', categories[id].title);
+        label.style.setProperty('--category-color', colors[id]);
+        item.append(label, element('dd', '', percent.format(labels.get(id)!)));
+        list.append(item);
+      }
+      mix.replaceChildren(bar, list);
+    }
+    drawTimeline();
+  }
+  details.addEventListener('toggle', drawTimeline);
+  draw();
+  return {
+    summary, details,
+    pending(dates: Dates) {
+      const next = dates.from + '/' + dates.to;
+      if (key === next && report) return;
+      if (key !== next) page = -1;
+      key = next;
+      report = undefined;
+      message = 'Reading attendance…';
+      draw();
+    },
+    update(result: WorkReport) {
+      report = result;
+      const last = Math.max(0, Math.ceil(result.days.length / pageSize) - 1);
+      page = page < 0 ? last : Math.min(last, page);
+      draw();
+    },
+    fail(error: string) { report = undefined; message = error; draw(); },
+  };
+}

@@ -57,7 +57,10 @@
   .dispatch-activity-top { grid-template-columns: minmax(0, 1fr); }
 }
 .dispatch-codex-heading { flex-basis: 100%; margin: 0; color: #e0eee5; font: 400 21px/1.3 var(--font-panel-heading); }
-.dispatch-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(8px, 1.5vw, 22px); }
+.dispatch-charts { display: grid; grid-template-columns: minmax(0, 1.12fr) repeat(3, minmax(0, 1fr)); gap: clamp(8px, 1.5vw, 22px); }
+@container dispatch (max-width: 790px) {
+  .dispatch-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .dispatch-chart {
   min-width: 0;
   margin: 0;
@@ -76,6 +79,38 @@
 .dispatch-chart-label strong { color: #def0e6; font: 400 clamp(13px, 1.6vw, 18px)/1.1 var(--font-metrics); }
 .dispatch-chart-label span { color: #a8bfbb; margin-top: 3px; font: 7px/1.3 var(--font-chart-label); }
 .dispatch-chart-detail { color: var(--muted); min-height: 26px; overflow-wrap: anywhere; font: 10px/1.4 var(--font-chart-label); }
+.work-mix { display: flex; flex-direction: column; text-align: start; padding: 11px clamp(10px, 1.3vw, 18px); }
+.work-mix figcaption { text-align: center; }
+.work-mix-body { display: grid; align-content: center; flex: 1; gap: 12px; }
+.work-mix-bar { height: 16px; border: 1px solid #d9efe35c; border-radius: 2px; }
+.work-mix-list { margin: 0; }
+.work-mix-list > div { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 7px 0; border-bottom: 1px solid #334c4d; }
+.work-mix-list dt { display: flex; align-items: center; gap: 7px; color: #bfd4cf; font: 10px/1.4 var(--font-chart-label); }
+.work-mix-list dt::before { content: ''; flex: 0 0 6px; height: 6px; background: var(--category-color); }
+.work-mix-list dd { margin: 0; color: #e1efe9; font: 12px/1.25 var(--font-metrics); }
+.work-mix-rule { margin-top: 10px; text-align: center; color: var(--muted); font: 10px/1.4 var(--font-chart-label); }
+.work-timeline { --timeline-work: #55aa92; --timeline-off: #586574; padding: 3px 0 10px; }
+.work-timeline-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.work-timeline-legend, .work-timeline-pages { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.work-timeline-legend span { display: inline-flex; gap: 6px; align-items: center; color: #bcd0ca; font: 10px/1.4 var(--font-chart-label); }
+.work-timeline-legend i { inline-size: 8px; block-size: 7px; }
+.work-timeline-ruler, .work-timeline-day { display: grid; grid-template-columns: minmax(80px, 12%) minmax(0, 1fr) minmax(56px, 9%); gap: clamp(6px, 1vw, 15px); align-items: center; }
+.work-timeline-ruler { padding: 5px 0; color: #a8c0b8; font: 10px/1.2 var(--font-date); }
+.work-timeline-ruler > :last-child, .work-timeline-elapsed { text-align: end; }
+.work-timeline-ticks { display: flex; justify-content: space-between; }
+.work-timeline-day { padding: 6px 0; border-top: 1px solid #294043; }
+.work-timeline-label time, .work-timeline-elapsed { color: #dce8e3; font: 11px/1.4 var(--font-date); }
+.work-timeline-label span { display: block; color: #8fa9a2; font: 9px/1.35 var(--font-label); }
+.work-timeline-tracks {
+  display: grid;
+  grid-template-rows: 10px repeat(3, 5px);
+  gap: 2px;
+  background: linear-gradient(90deg, #67818436 1px, transparent 1px) 0 0 / calc(100% / 6) 100%, #0b181e;
+  border-right: 1px solid #67818436;
+}
+.work-timeline-work, .work-timeline-lane { position: relative; background: #ffffff06; }
+.work-timeline-piece { position: absolute; inset: 0 auto 0 var(--span-from); width: var(--span-size); background: var(--span-color); }
+.work-timeline-piece:hover { filter: brightness(1.3); }
 .dispatch-legend { display: flex; gap: 12px 21px; flex-wrap: wrap; margin: 14px 0 8px; }
 .dispatch-legend button { display: inline-flex; gap: 6px; align-items: center; color: #bed1cb; border: 1px solid transparent; background: transparent; padding: 3px 5px; font-size: 11px; font-family: var(--font-chart-label); }
 .dispatch-legend button:hover, .dispatch-legend button[aria-pressed='true'] { border-color: #52736d; background: #263a39; color: #e2eee7; }
@@ -331,11 +366,30 @@ button.dispatch-plan-title:hover { color: var(--screen-accent); }
 .attendance-state[data-state='normal'] { color: #a4d6b7; }
 .attendance-card :is([data-state='late'], [data-state='early']) { color: #e6b87c; }
 .attendance-card [data-state='unsigned'] { color: #819594; }
-.attendance-week { width: 100%; min-width: 302px; border-collapse: collapse; }
-.attendance-week :is(th, td) { padding: 3px 4px; text-align: left; border-bottom: 1px solid #304748; white-space: nowrap; }
+.attendance-week { table-layout: fixed; width: 100%; border-collapse: collapse; }
+.attendance-week :is(th, td) { padding: 4px 1px; text-align: center; border-bottom: 1px solid #304748; }
+.attendance-week th:first-child { width: 18%; text-align: left; overflow-wrap: anywhere; }
 .attendance-week thead th { color: #a8c0b8; font: 10px/1.4 var(--font-table-heading); }
-.attendance-week td .attendance-time + .attendance-time::before { content: ' / '; color: #698783; }
-.attendance-date-link { border: 0; color: var(--ink); background: transparent; padding: 2px; font: 10px/1.35 var(--font-date); }
+.attendance-week tbody th, .attendance-week tfoot th { color: var(--shift-color, #bfd4cc); font: 10px/1.3 var(--font-table-heading); }
+.attendance-week tr[data-shift='morning'] { --shift-color: #ed8ba5; }
+.attendance-week tr[data-shift='afternoon'] { --shift-color: #71b8ed; }
+.attendance-week tr[data-shift='evening'] { --shift-color: #b7d87a; }
+.attendance-week td { position: relative; isolation: isolate; height: 24px; color: #8aa09d; font: 11px/1.2 var(--font-date); }
+.attendance-week td[data-logged] { color: var(--shift-color); }
+.attendance-week tfoot td { color: var(--ink); }
+.attendance-week td .attendance-time { font-size: clamp(8px, 1cqw, 11px); }
+.attendance-duration-bar {
+  position: absolute;
+  z-index: -1;
+  inset: auto auto 2px 3px;
+  width: calc(var(--attendance-duration) * .88);
+  height: 2px;
+  background: var(--shift-color);
+  opacity: .65;
+}
+.attendance-date-link { display: grid; justify-items: center; width: 100%; padding: 1px 0; border: 0; color: var(--ink); background: transparent; font: 9px/1.2 var(--font-date); }
+.attendance-date-link time { color: #9ab5ac; }
+.attendance-week-note { margin-top: 5px; color: #a8c0b8; font: 9px/1.35 var(--font-feedback); }
 .attendance-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 0 0 5px; }
 .attendance-totals > div { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid #304748; }
 .attendance-totals dt, .attendance-weekday { color: #a8c0b8; font: 10px/1.3 var(--font-label); }

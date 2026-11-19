@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { contentDirectory } from '../db/content.ts';
+import type { WorkTurn } from '../data/dispatch-work.ts';
 import {
   categories, dateCount, dayMilliseconds, midnight, portalDay, validDay,
   type AgendaItem, type Dates, type TaskCategory, type TaskStats, type TrainingDayDetail, type TrainingItem, type TrainingSessionDetail,
@@ -159,6 +160,24 @@ export function categorizeTask(id: string, category: string) {
     if (!db.prepare('UPDATE codex_tasks SET category_override = ? WHERE id = ?').run(category, id).changes) {
       throw new DispatchInputError('The task is not in the local catalogue.');
     }
+  } finally { db.close(); }
+}
+
+export function codexWorkTurns(dates: Dates) {
+  const db = dispatchDatabase();
+  try {
+    const from = midnight(dates.from), until = midnight(dates.to) + dayMilliseconds;
+    return db.prepare(`
+      SELECT COALESCE(m.category_override, m.category) AS category,
+        t.started_ms AS started, CASE WHEN t.main = 1 THEN t.ended_ms ELSE 0 END AS ended,
+        CASE WHEN t.main = 1 THEN t.exchange ELSE 0 END AS exchanges,
+        t.tokens, t.usage_ms AS usageAt
+      FROM codex_turns t JOIN codex_tasks m ON m.id = t.task_id
+      CROSS JOIN (SELECT ? AS from_ms, ? AS until_ms)
+      WHERE (t.main = 1 AND t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms)
+        OR (t.main = 1 AND t.exchange > 0 AND t.ended_ms >= from_ms AND t.ended_ms < until_ms)
+        OR (t.tokens > 0 AND t.usage_ms >= from_ms AND t.usage_ms < until_ms)
+    `).all(from, until) as unknown as WorkTurn[];
   } finally { db.close(); }
 }
 

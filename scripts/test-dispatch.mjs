@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { mock } from 'node:test';
 import { addCalendarDays, calendarGrid, midnight, monthDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
 import { codexRecency, recencyScale } from '../src/data/codex-recency.ts';
-import { readAgenda, cacheTraining, categorizeTask, changeAgenda, codexStats, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
+import { readAgenda, cacheTraining, categorizeTask, changeAgenda, codexStats, codexWorkTurns, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
 import { rolloutParser, syncDispatchCodex, taskMetadata } from '../src/studio/dispatch-codex.ts';
 import { parseGitStatus } from '../src/studio/dispatch-git.ts';
 import { parseGitHubCalendar, readGitHubCalendar } from '../src/studio/github-contributions.ts';
@@ -13,6 +13,8 @@ import { agencyControls, refreshControl, saveRefreshControl, watchBackgroundRefr
 import { readCity } from '../src/db/content.ts';
 import { parseTraining, syncXunji } from '../src/studio/dispatch-xunji.ts';
 import { readAttendance } from '../src/studio/dispatch-attendance.ts';
+import { attendanceIntervals } from '../src/data/attendance.ts';
+import { buildWorkReport } from '../src/studio/dispatch-work.ts';
 
 const work = resolve('work');
 mkdirSync(work, { recursive: true });
@@ -242,8 +244,9 @@ try {
   const month = await readAttendance('month', '2025-11-19');
   assert.equal(month.source, 'query');
   assert.deepEqual(month.days, week.days);
+  assert.equal(upstream.mock.callCount(), 5, 'Weekly and monthly views share private history pages.');
   await readAttendance('month', '2025-11-12');
-  assert.equal(upstream.mock.callCount(), 8, 'The same month uses one cached report.');
+  assert.equal(upstream.mock.callCount(), 5, 'The same month uses one cached report.');
 } finally {
   upstream.mock.restore();
   for (const [index, key] of attendanceKeys.entries()) {
@@ -251,4 +254,31 @@ try {
     else process.env[key] = priorAttendance[index];
   }
 }
-console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, Git status, GitHub contributions, and private attendance.');
+
+const hour = 3_600_000;
+const workDate = '2026-10-08';
+const holiday = '2026-10-07';
+const weekend = '2026-10-10'; // An official make-up workday that the site still counts as a weekend.
+const workPunches = (date) => ({ date, punches: ['08:00:00', '13:40:00', '14:30:00', '18:30:00', '20:00:00', '01:00:00']
+  .map((time) => ({ time, state: 'normal' })) });
+const shifts = attendanceIntervals(workPunches(workDate));
+assert.deepEqual(shifts.map(({ credited }) => credited), [5 * hour, 3.5 * hour, 5 * hour]);
+assert.equal(shifts[0].to - shifts[0].from, 5 * hour + 40 * 60_000);
+const at = (day, time) => Date.parse(`${day}T${time}:00+08:00`);
+const workRange = { from: holiday, to: weekend };
+const workReport = buildWorkReport(workRange, [workPunches(holiday), workPunches(workDate), workPunches(weekend)], [
+  { category: 'research', started: at(workDate, '13:10'), ended: at(workDate, '14:10'), exchanges: 1, tokens: 100, usageAt: at(workDate, '13:30') },
+  { category: 'minigame', started: at(workDate, '18:40'), ended: at(workDate, '19:40'), exchanges: 1, tokens: 100, usageAt: at(workDate, '19:20') },
+  { category: 'misc', started: 0, ended: 0, exchanges: 0, tokens: 100, usageAt: at(weekend, '10:00') },
+], at('2026-10-11', '00:00'));
+assert.deepEqual(workReport.days[0].work, [], 'A holiday stays off even with punches.');
+assert.deepEqual(workReport.days[3].work, [], 'A weekend stays off even on a make-up workday.');
+assert.deepEqual(workReport.days[2].work, [[0, hour]], 'The preceding weekday evening can extend into the next date.');
+assert.equal(workReport.days[1].elapsed, 2 * hour);
+assert.equal(workReport.days[1].workElapsed, .5 * hour, 'Only overlap with confirmed work contributes to work elapsed.');
+assert.ok(Math.abs(workReport.shares.research - (.25 + .1 + .8 / 3) / .95) < 1e-12);
+assert.ok(Math.abs(workReport.shares.minigame - (.1 + .1 + .2 / 3) / .95) < 1e-12);
+assert.ok(Math.abs(workReport.shares.misc - (.2 / 3) / .95) < 1e-12);
+const workTurns = codexWorkTurns(dates);
+assert.equal(workTurns.reduce((sum, turn) => sum + turn.tokens, 0), codexStats(dates).tasks.reduce((sum, task) => sum + task.tokens, 0));
+console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, Git activity, private attendance, and work-weighted Codex activity.');

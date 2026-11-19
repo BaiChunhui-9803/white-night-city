@@ -1,12 +1,13 @@
 import type { APIContext, APIRoute } from 'astro';
 import { attendancePeriods, type AttendancePeriod } from '../data/attendance';
-import { portalDay, twoCalendarWeeks, validDay } from '../data/dispatch';
-import { AttendanceError, readAttendance } from './dispatch-attendance';
-import { readAgenda, categorizeTask, changeAgenda, codexStats, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
+import { addCalendarDays, portalDay, twoCalendarWeeks, validDay } from '../data/dispatch';
+import { AttendanceError, readAttendance, readAttendanceRange } from './dispatch-attendance';
+import { readAgenda, categorizeTask, changeAgenda, codexStats, codexWorkTurns, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
 import { syncDispatchCodex } from './dispatch-codex';
 import { readGitActivity } from './dispatch-git';
 import { readGitHubCalendar } from './github-contributions';
 import { readTrainingDetail, syncXunji, trainingConnected } from './dispatch-xunji';
+import { buildWorkReport } from './dispatch-work';
 import { agencyControls, noteRefresh, saveRefreshControl } from './refresh-control';
 
 export const prerender = false;
@@ -52,11 +53,18 @@ export const GET: APIRoute = async (context) => {
     if (context.url.searchParams.get('view') === 'agency') return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });
     const fallback = twoCalendarWeeks();
     const dates = dateRange(context.url.searchParams.get('from') ?? fallback.from, context.url.searchParams.get('to') ?? fallback.to);
+    if (context.url.searchParams.get('view') === 'work-analysis') {
+      const today = portalDay();
+      if (dates.from > today) return json(buildWorkReport(dates, [], []));
+      const attendance = await readAttendanceRange({ from: addCalendarDays(dates.from, -1), to: dates.to < today ? dates.to : today },
+        context.url.searchParams.get('refresh') === '1');
+      return json(buildWorkReport(dates, attendance, codexWorkTurns(dates)));
+    }
     const month = context.url.searchParams.get('month') ?? currentMonth();
     if (!validDay(month + '-01')) throw new DispatchInputError('Choose a valid calendar month.');
     const agenda = readAgenda(context.url.searchParams.get('view') === 'agenda' ? undefined : month);
     return json({ dates, today: portalDay(), ...codexStats(dates), ...agenda, training: trainingStats(dates, trainingConnected()) });
-  } catch (error) { return errorResponse(error); }
+  } catch (error) { return error instanceof AttendanceError ? json({ error: error.message }, error.status) : errorResponse(error); }
 };
 
 export const POST: APIRoute = async (context) => {

@@ -1,6 +1,7 @@
 import '../styles/dispatch.css';
 import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, twoCalendarWeeks, validDay,
-  type AgendaItem, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
+  type AgendaItem, type Dates, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
+import type { WorkReport } from '../data/dispatch-work';
 import { codexRecency, recencyScale } from '../data/codex-recency';
 import { agencyScene, sceneHash } from '../data/interiors';
 import { refreshLabel, refreshServices, type RefreshControl, type RefreshService } from '../data/refresh';
@@ -10,6 +11,7 @@ import { mountAttendance } from './dispatch-attendance-ui';
 import { mountDispatchGit } from './dispatch-git-ui';
 import { metricAmount, renderSunbursts } from './dispatch-sunburst';
 import { showTraining } from './dispatch-training-ui';
+import { createWorkAnalysis } from './dispatch-work-ui';
 import { onRefreshSettingsChange, readAgencyState } from './refresh-client';
 
 const endpoint = '/studio/dispatch.json';
@@ -86,6 +88,8 @@ export function mountDispatch(board: HTMLElement) {
   let policyReady = false;
   let policyRevision = 0;
   let trainingConfigured = false;
+  let workSequence = 0;
+  const workAnalysis = createWorkAnalysis();
 
   const policy = (id: RefreshService) => refreshControls.find((control) => control.id === id) ?? refreshServices[id];
 
@@ -108,6 +112,20 @@ export function mountDispatch(board: HTMLElement) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'The local request failed.');
     return data as T;
+  }
+
+  async function syncWorkAnalysis(dates: Dates, force = false) {
+    const ticket = ++workSequence;
+    workAnalysis.pending(dates);
+    const query = new URLSearchParams({ view: 'work-analysis', ...dates });
+    if (force) query.set('refresh', '1');
+    const current = () => !lifetime.signal.aborted && panel === 'activity' && ticket === workSequence && dates === codexDates;
+    try {
+      const result = await request<WorkReport>('?' + query.toString());
+      if (current()) workAnalysis.update(result);
+    } catch (error) {
+      if (current()) workAnalysis.fail(error instanceof Error ? error.message : 'Work-weighted activity is unavailable.');
+    }
   }
 
   function updateRecency() {
@@ -138,6 +156,7 @@ export function mountDispatch(board: HTMLElement) {
     const current = await request<DispatchState>('?' + query.toString());
     if (lifetime.signal.aborted || ticket !== sequence) return false;
     trainingConfigured = current.training.configured;
+    if (panel === 'activity') void syncWorkAnalysis(dates);
     if (background && state && (content.querySelector('select:focus')
       || JSON.stringify(state.tasks) === JSON.stringify(current.tasks))) {
       updateCodexScan(current.reviewed);
@@ -265,9 +284,10 @@ export function mountDispatch(board: HTMLElement) {
   }
 
   function codexPanel(data: DispatchState) {
-    renderSunbursts(content, data.tasks, chartGroup, (selected) => { chartGroup = selected; });
+    renderSunbursts(content, data.tasks, chartGroup, (selected) => { chartGroup = selected; }, workAnalysis.summary);
     content.append(element('p', 'dispatch-muted dispatch-scan-note'));
     updateCodexScan(data.reviewed);
+    content.append(workAnalysis.details);
     const details = element('details', 'dispatch-details');
     details.open = tasksOpen;
     details.addEventListener('toggle', () => { if (details.isConnected) tasksOpen = details.open; });
@@ -375,7 +395,7 @@ export function mountDispatch(board: HTMLElement) {
     const activity = panel === 'activity';
     activityTop.hidden = !activity;
     if (activity && !closeActivity) {
-      const closeAttendance = mountAttendance(attendanceHost);
+      const closeAttendance = mountAttendance(attendanceHost, (source) => void syncWorkAnalysis(codexDates, source !== 'query'));
       const closeGit = mountDispatchGit(gitHost);
       closeActivity = () => { closeAttendance(); closeGit(); attendanceHost.replaceChildren(); gitHost.replaceChildren(); };
     }

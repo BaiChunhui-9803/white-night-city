@@ -6,7 +6,9 @@ import { addCalendarDays, mondayOf, monthDates, portalDay, validDay, type Dates 
 const baseUrl = 'https://backend.maisblog.cn/api/attendance/';
 const pageSize = 100;
 const cacheMs = 5 * 60_000;
-const cache = new Map<string, { expiresAt: number; report: Promise<AttendanceReport> }>();
+type Cached<T> = { expiresAt: number; result: Promise<T> };
+const reports = new Map<string, Cached<AttendanceReport>>();
+const pages = new Map<string, Cached<{ total: number; days: AttendanceDay[] }>>();
 const sourceSlots = ['上午上班卡', '上午下班卡', '下午上班卡', '下午下班卡', '晚上上班卡', '晚上下班卡'];
 
 const states = new Map<string, AttendancePunch['state']>([
@@ -95,15 +97,32 @@ function ownDays(rows: unknown[], userId: number) {
   return days;
 }
 
-async function queryDays(auth: Credentials, dates: Dates) {
-  async function page(number: number) {
+async function cached<T>(cache: Map<string, Cached<T>>, key: string, refresh: boolean, load: () => Promise<T>) {
+  const saved = cache.get(key);
+  if (saved && (saved.expiresAt === Infinity || !refresh && Date.now() < saved.expiresAt)) return saved.result;
+  const entry = { expiresAt: Infinity, result: load() };
+  cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size > 24) cache.delete(cache.keys().next().value!);
+  try {
+    const result = await entry.result;
+    entry.expiresAt = Date.now() + cacheMs;
+    return result;
+  } catch (error) {
+    if (cache.get(key) === entry) cache.delete(key);
+    throw error;
+  }
+}
+
+async function queryDays(auth: Credentials, dates: Dates, refresh: boolean) {
+  const page = (number: number) => cached(pages, `${auth.dingtalkId}/${number}`, refresh, async () => {
     const data = record(await request('query?currentPage=' + number + '&pageSize=' + pageSize, auth, {}));
     const total = data?.totalCount;
     if (!data || typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 || !Array.isArray(data.rows)) {
-      throw new AttendanceError('The weekly attendance response has an unexpected format.', 502);
+      throw new AttendanceError('The attendance history response has an unexpected format.', 502);
     }
     return { total, days: ownDays(data.rows, auth.dingtalkId) };
-  }
+  });
   const first = await page(1);
   const days = new Map<string, AttendanceDay>();
   const include = (items: AttendanceDay[]) => {
@@ -121,7 +140,11 @@ async function queryDays(auth: Credentials, dates: Dates) {
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-async function report(period: AttendancePeriod, dates: Dates, auth: Credentials): Promise<AttendanceReport> {
+export function readAttendanceRange(dates: Dates, refresh = false) {
+  return queryDays(credentials(), dates, refresh);
+}
+
+async function report(period: AttendancePeriod, dates: Dates, auth: Credentials, refresh: boolean): Promise<AttendanceReport> {
   if (period === 'day') {
     const data = await request('dayDetail', auth, { date: dates.from });
     if (!Array.isArray(data)) throw new AttendanceError('The daily attendance response has an unexpected format.', 502);
@@ -141,7 +164,7 @@ async function report(period: AttendancePeriod, dates: Dates, auth: Credentials)
       if (!(error instanceof AttendanceError) || error.status !== 502) throw error;
     }
   }
-  return { period, dates, days: await queryDays(auth, dates), source: 'query' };
+  return { period, dates, days: await queryDays(auth, dates, refresh), source: 'query' };
 }
 
 export async function readAttendance(period: AttendancePeriod, date: string, refresh = false) {
@@ -151,18 +174,5 @@ export async function readAttendance(period: AttendancePeriod, date: string, ref
   const dates = period === 'day' ? { from: date, to: date } : period === 'week'
     ? { from: monday, to: addCalendarDays(monday, 6) } : monthDates(date.slice(0, 7));
   const key = auth.dingtalkId + '/' + period + '/' + dates.from;
-  const saved = cache.get(key);
-  if (saved && (saved.expiresAt === Infinity || !refresh && Date.now() < saved.expiresAt)) return saved.report;
-  const entry = { expiresAt: Infinity, report: report(period, dates, auth) };
-  cache.delete(key);
-  cache.set(key, entry);
-  if (cache.size > 24) cache.delete(cache.keys().next().value!);
-  try {
-    const result = await entry.report;
-    entry.expiresAt = Date.now() + cacheMs;
-    return result;
-  } catch (error) {
-    if (cache.get(key) === entry) cache.delete(key);
-    throw error;
-  }
+  return cached(reports, key, refresh, () => report(period, dates, auth, refresh));
 }

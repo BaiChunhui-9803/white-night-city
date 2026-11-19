@@ -107,7 +107,7 @@ function makeChart(metric: Metric, title: string, tasks: TaskStats[]) {
   return figure;
 }
 
-export function renderSunbursts(target: HTMLElement, tasks: TaskStats[], selected: TaskCategory | null, onSelect: (value: TaskCategory | null) => void) {
+export function renderSunbursts(target: HTMLElement, tasks: TaskStats[], selected: TaskCategory | null, onSelect: (value: TaskCategory | null) => void, leading: HTMLElement) {
   const charts = element('div', 'dispatch-charts');
   const legend = element('div', 'dispatch-legend');
   let focus = selected;
@@ -129,7 +129,7 @@ export function renderSunbursts(target: HTMLElement, tasks: TaskStats[], selecte
   }
   function update() {
     const shown = focus ? tasks.filter((task) => task.category === focus) : tasks;
-    charts.replaceChildren(...options.map(([metric, title]) => makeChart(metric, title, shown)));
+    charts.replaceChildren(leading, ...options.map(([metric, title]) => makeChart(metric, title, shown)));
     for (const key of legend.querySelectorAll('button')) key.setAttribute('aria-pressed', String(key.dataset.category === focus));
   }
   update();

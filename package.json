@@ -1,6 +1,6 @@
 {
   "name": "white-night-city",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,7 +16,8 @@
     "@fontsource/cinzel": "5.3.0",
     "@fontsource/geist": "5.3.0",
     "@fontsource/ibm-plex-mono": "5.3.0",
-    "astro": "^7.4.12"
+    "astro": "^7.4.12",
+    "chinese-days": "2.0.0"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",

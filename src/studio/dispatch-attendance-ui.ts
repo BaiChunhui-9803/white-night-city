@@ -1,4 +1,4 @@
-import { attendanceLabels, attendancePeriods, attendanceSlots, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance';
+import { attendanceIntervals, attendanceLabels, attendancePeriods, attendanceShifts, attendanceSlots, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance';
 import { addCalendarDays, calendarGrid, dateCount, portalDay, validDay, weekdays } from '../data/dispatch';
 import { element } from '../scripts/render-record';
 
@@ -6,6 +6,15 @@ const shortDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric'
 const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const utcDate = (day: string) => new Date(day + 'T12:00:00Z');
 const stateLabel = (punch?: AttendancePunch) => punch?.state ? attendanceLabels[punch.state] : '—';
+
+function duration(ms: number, compact = false) {
+  const minutes = Math.floor(ms / 60_000);
+  if (ms > 0 && !minutes) return '<1m';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!hours) return rest + 'm';
+  return rest ? hours + 'h' + (compact ? '' : ' ') + rest + 'm' : hours + 'h';
+}
 
 function daily(day: AttendanceDay) {
   const list = element('ul', 'attendance-punches');
@@ -22,39 +31,65 @@ function daily(day: AttendanceDay) {
 
 function weekly(report: AttendanceReport, today: string, openDay: (day: string) => void) {
   const table = element('table', 'attendance-week');
-  const header = table.createTHead().insertRow();
-  for (const title of ['Day', 'Morning', 'Afternoon', 'Evening']) {
-    const cell = element('th', '', title);
-    cell.scope = 'col';
-    header.append(cell);
-  }
+  table.setAttribute('aria-label', 'Attendance duration by day and shift');
   const days = new Map(report.days.map((day) => [day.date, day]));
-  const rows = table.createTBody();
-  for (const [index, weekday] of weekdays.entries()) {
+  const columns = weekdays.map((weekday, index) => {
     const date = addCalendarDays(report.dates.from, index);
-    const row = rows.insertRow();
     const day = days.get(date);
-    const dayCell = element('th', '');
-    dayCell.scope = 'row';
-    const label = weekday + ' ' + shortDate.format(utcDate(date));
-    const open = element('button', 'attendance-date-link', label);
+    const shifts = day ? attendanceIntervals(day) : [];
+    const total = shifts.some(Boolean) ? shifts.reduce((sum, interval) => sum + (interval?.credited ?? 0), 0) : null;
+    return { weekday, date, shifts, total };
+  });
+  const header = table.createTHead().insertRow();
+  const shiftHeading = element('th', '', 'Shift');
+  shiftHeading.scope = 'col';
+  header.append(shiftHeading);
+  for (const { weekday, date } of columns) {
+    const cell = element('th', '');
+    cell.scope = 'col';
+    const open = element('button', 'attendance-date-link');
     open.type = 'button';
     open.disabled = date > today;
+    open.append(element('span', '', weekday), element('time', '', date.slice(-2)));
+    open.querySelector('time')!.dateTime = date;
     open.setAttribute('aria-label', 'Open daily attendance for ' + date);
     open.addEventListener('click', () => openDay(date));
-    dayCell.append(open);
-    row.append(dayCell);
-    for (let slot = 0; slot < attendanceSlots.length; slot += 2) {
+    cell.append(open);
+    header.append(cell);
+  }
+  const rows = table.createTBody();
+  const maxShift = Math.max(attendanceShifts[0].limit, ...columns.flatMap(({ shifts }) => shifts.map((shift) => shift?.credited ?? 0)));
+  for (const [index, shift] of attendanceShifts.entries()) {
+    const row = rows.insertRow();
+    row.dataset.shift = shift.id;
+    const label = element('th', '', shift.label);
+    label.scope = 'row';
+    row.append(label);
+    for (const { shifts } of columns) {
       const cell = row.insertCell();
-      for (const punch of [day?.punches[slot], day?.punches[slot + 1]]) {
-        const time = element('span', 'attendance-time', punch?.time?.slice(0, 5) ?? '—');
-        if (punch?.state) time.dataset.state = punch.state;
-        if (punch?.state || punch?.time) time.title = [punch.time, stateLabel(punch)].filter(Boolean).join(' · ');
-        cell.append(time);
+      const interval = shifts[index];
+      const time = element('span', 'attendance-time', interval ? duration(interval.credited, true) : '—');
+      if (interval) {
+        cell.dataset.logged = 'true';
+        const bar = element('i', 'attendance-duration-bar');
+        bar.setAttribute('aria-hidden', 'true');
+        bar.style.setProperty('--attendance-duration', interval.credited / maxShift * 100 + '%');
+        cell.append(bar);
+        if (interval.credited < interval.to - interval.from) time.title = duration(interval.to - interval.from) + ' recorded · ' + duration(interval.credited) + ' credited';
       }
+      cell.append(time);
     }
   }
-  return table;
+  const totals = table.createTFoot().insertRow();
+  const totalLabel = element('th', '', 'Total');
+  totalLabel.scope = 'row';
+  totals.append(totalLabel);
+  for (const { total } of columns) totals.insertCell().append(element('span', 'attendance-time', total === null ? '—' : duration(total, true)));
+  const weeklyTotal = columns.reduce((sum, { total }) => sum + (total ?? 0), 0);
+  const view = element('div', 'attendance-week-view');
+  view.append(table, element('p', 'attendance-week-note',
+    (columns.some(({ total }) => total !== null) ? 'Week total ' + duration(weeklyTotal) + ' · ' : '') + 'Morning max 5h · Afternoon max 3h30m · Evening uncapped'));
+  return view;
 }
 
 function monthly(report: AttendanceReport, today: string, openDay: (day: string) => void) {
@@ -101,7 +136,7 @@ function monthly(report: AttendanceReport, today: string, openDay: (day: string)
   return view;
 }
 
-export function mountAttendance(target: HTMLElement) {
+export function mountAttendance(target: HTMLElement, onRefresh: (source: AttendanceReport['source']) => void) {
   const section = element('section', 'dispatch-attendance');
   const header = element('header', 'dispatch-git-tools');
   const refresh = element('button', 'dispatch-button', 'Refresh attendance');
@@ -166,6 +201,7 @@ export function mountAttendance(target: HTMLElement) {
           + (report.days.length ? '' : ' · No records');
         content.replaceChildren(monthly(report, today, openDay));
       }
+      if (force) onRefresh(report.source);
     } catch (error) {
       if (request.signal.aborted) return;
       status.dataset.error = 'true';
