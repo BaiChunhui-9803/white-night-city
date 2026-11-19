@@ -18,7 +18,7 @@ function gradient(shares: NonNullable<WorkReport['shares']>) {
     const start = position + blend;
     position += shares[id] * 100;
     const next = present[index + 1];
-    blend = next ? Math.min(.7, shares[id] * 15, shares[next] * 15) : 0;
+    blend = next && (id === 'minigame' || next === 'minigame') ? Math.min(.7, shares[id] * 15, shares[next] * 15) : 0;
     stops.push(`${colors[id]} ${start}%`, `${colors[id]} ${position - blend}%`);
   }
   return 'linear-gradient(90deg, ' + stops.join(', ') + ')';
@@ -36,20 +36,82 @@ function roundedShares(shares: NonNullable<WorkReport['shares']>) {
 }
 
 function clock(offset: number) {
-  const minutes = Math.floor(offset / 60_000);
-  return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+  const seconds = Math.floor(offset / 1000);
+  const fields = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60];
+  if (seconds % 60) fields.push(seconds % 60);
+  return fields.map((part) => String(part).padStart(2, '0')).join(':');
 }
 
-function piece([from, to]: ClockSpan, color: string, label: string) {
+function timelineTooltip() {
+  const card = element('div', 'work-timeline-tooltip');
+  card.id = 'work-timeline-tooltip';
+  card.setAttribute('role', 'tooltip');
+  card.setAttribute('popover', 'manual');
+  let owner: HTMLElement | undefined;
+  let dismiss: ReturnType<typeof setTimeout> | undefined;
+
+  function hide() {
+    clearTimeout(dismiss);
+    owner?.removeAttribute('aria-describedby');
+    owner = undefined;
+    if (card.matches(':popover-open')) card.hidePopover();
+  }
+
+  function bind(target: HTMLElement, color: string, label: string, detail: string, conversations: string[] = []) {
+    target.tabIndex = 0;
+    target.setAttribute('aria-label', label);
+    const show = (x: number, y: number) => {
+      if (!card.isConnected) return;
+      clearTimeout(dismiss);
+      if (owner !== target) {
+        owner?.removeAttribute('aria-describedby');
+        owner = target;
+        card.style.setProperty('--tooltip-color', color);
+        card.replaceChildren(element('strong', '', label), element('p', '', detail));
+        if (conversations.length) {
+          const list = element('ul', '');
+          list.append(...conversations.map((title) => element('li', '', title)));
+          card.append(list);
+        }
+        target.setAttribute('aria-describedby', card.id);
+      }
+      if (!card.matches(':popover-open')) card.showPopover();
+      const { width, height } = card.getBoundingClientRect();
+      const edge = 8, gap = 12;
+      const left = Math.max(edge, Math.min(x + gap, window.innerWidth - width - edge));
+      const top = y + gap + height <= window.innerHeight - edge ? y + gap : Math.max(edge, y - height - gap);
+      card.style.left = left + 'px';
+      card.style.top = top + 'px';
+    };
+    target.addEventListener('pointerenter', (event) => show(event.clientX, event.clientY));
+    target.addEventListener('pointerleave', () => {
+      if (owner === target && !target.matches(':focus-visible')) dismiss = setTimeout(hide, 140);
+    });
+    target.addEventListener('focus', () => {
+      const bounds = target.getBoundingClientRect();
+      show(bounds.left + bounds.width / 2, bounds.bottom);
+    });
+    target.addEventListener('blur', () => { if (owner === target) hide(); });
+  }
+
+  card.addEventListener('pointerenter', () => clearTimeout(dismiss));
+  card.addEventListener('pointerleave', () => { if (!owner?.matches(':focus-visible')) hide(); });
+  return { card, hide, bind };
+}
+
+type TooltipBinder = ReturnType<typeof timelineTooltip>['bind'];
+
+function piece([from, to]: ClockSpan, color: string, label: string, bind: TooltipBinder, conversations?: string[]) {
   const segment = element('span', 'work-timeline-piece');
   segment.style.setProperty('--span-from', from / dayMilliseconds * 100 + '%');
   segment.style.setProperty('--span-size', (to - from) / dayMilliseconds * 100 + '%');
   segment.style.setProperty('--span-color', color);
-  segment.title = label + ' · ' + clock(from) + '–' + clock(to);
+  segment.setAttribute('role', 'img');
+  bind(segment, color, label, clock(from) + '–' + clock(to) + ' · ' + metricAmount('milliseconds', to - from), conversations);
   return segment;
 }
 
-function timelineDay(day: WorkDay) {
+function timelineDay(day: WorkDay, titles: WorkReport['conversationTitles'], bind: TooltipBinder) {
   const row = element('div', 'work-timeline-day');
   const label = element('div', 'work-timeline-label');
   const date = element('time', '', dateLabel.format(new Date(day.date + 'T12:00:00Z')));
@@ -60,24 +122,26 @@ function timelineDay(day: WorkDay) {
   let start = 0;
   const workDescription: string[] = [];
   for (const [from, to] of day.work) {
-    if (start < from) work.append(piece([start, from], 'var(--timeline-off)', 'Off work'));
-    work.append(piece([from, to], 'var(--timeline-work)', 'At work'));
+    if (start < from) work.append(piece([start, from], 'var(--timeline-off)', 'Off work', bind));
+    work.append(piece([from, to], 'var(--timeline-work)', 'At work', bind));
     workDescription.push(clock(from) + '–' + clock(to));
     start = to;
   }
-  if (start < day.visibleUntil) work.append(piece([start, day.visibleUntil], 'var(--timeline-off)', 'Off work'));
+  if (start < day.visibleUntil) work.append(piece([start, day.visibleUntil], 'var(--timeline-off)', 'Off work', bind));
   chart.append(work);
   for (const id of ids) {
     const lane = element('div', 'work-timeline-lane');
-    lane.append(...day.activity[id].map((span) => piece(span, colors[id], categories[id].title)));
+    lane.append(...day.activity[id].map(({ from, to, conversationIds }) => piece([from, to], colors[id], categories[id].title, bind,
+      conversationIds.map((id) => titles[id] || 'Codex task ' + id.slice(-6)))));
     chart.append(lane);
   }
   const elapsed = element('p', 'work-timeline-elapsed', day.elapsed ? metricAmount('milliseconds', day.elapsed) : '—');
-  if (day.elapsed) elapsed.title = metricAmount('milliseconds', day.workElapsed) + ' at work · '
+  const breakdown = metricAmount('milliseconds', day.workElapsed) + ' at work · '
     + metricAmount('milliseconds', day.elapsed - day.workElapsed) + ' off work';
-  chart.setAttribute('role', 'img');
+  if (day.elapsed) bind(elapsed, 'var(--timeline-work)', 'Codex elapsed · ' + elapsed.textContent, breakdown);
+  chart.setAttribute('role', 'group');
   chart.setAttribute('aria-label', (workDescription.length ? 'Work intervals ' + workDescription.join(', ') : 'Entire recorded day off work')
-    + '. ' + (elapsed.title ? 'Codex ' + elapsed.title : 'No Codex elapsed time'));
+    + '. ' + (day.elapsed ? 'Codex ' + breakdown : 'No Codex elapsed time'));
   row.append(label, chart, elapsed);
   return row;
 }
@@ -90,13 +154,15 @@ export function createWorkAnalysis() {
   summary.append(mix, formula);
   const details = element('details', 'dispatch-details work-timeline-details');
   const timeline = element('div', 'work-timeline');
-  details.append(element('summary', '', 'Work hours and Codex timeline'), timeline);
+  const tooltip = timelineTooltip();
+  details.append(element('summary', '', 'Work hours and Codex timeline'), timeline, tooltip.card);
   let key = '';
   let report: WorkReport | undefined;
   let message = 'Reading attendance…';
   let page = 0;
 
   function drawTimeline() {
+    tooltip.hide();
     if (!details.open) return;
     timeline.replaceChildren();
     if (!report?.days.length) {
@@ -135,7 +201,8 @@ export function createWorkAnalysis() {
     const ticks = element('div', 'work-timeline-ticks');
     for (const hour of [0, 4, 8, 12, 16, 20, 24]) ticks.append(element('span', '', clock(hour * 3_600_000)));
     ruler.append(ticks, element('span', '', 'Elapsed'));
-    timeline.append(head, ruler, ...subset.map(timelineDay));
+    const titles = report.conversationTitles;
+    timeline.append(head, ruler, ...subset.map((day) => timelineDay(day, titles, tooltip.bind)));
     if (report.missingHolidayYear) timeline.append(element('p', 'dispatch-muted', 'Some dates are outside the published holiday calendar. Saturday and Sunday still count as off work.'));
   }
 
@@ -159,6 +226,12 @@ export function createWorkAnalysis() {
     }
     drawTimeline();
   }
+  details.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !tooltip.card.matches(':popover-open')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    tooltip.hide();
+  });
   details.addEventListener('toggle', drawTimeline);
   draw();
   return {

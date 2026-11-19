@@ -3,6 +3,8 @@ import type { TaskCategory } from './dispatch';
 export const workWeights = { work: .8, off: .2 } as const;
 
 export interface WorkTurn {
+  conversationId: string;
+  title: string;
   category: TaskCategory;
   started: number;
   ended: number;
@@ -13,11 +15,17 @@ export interface WorkTurn {
 
 export type ClockSpan = [from: number, to: number];
 
+export interface WorkActivitySpan {
+  from: number;
+  to: number;
+  conversationIds: string[];
+}
+
 export interface WorkDay {
   date: string;
   reason: string | null;
   work: ClockSpan[];
-  activity: Record<TaskCategory, ClockSpan[]>;
+  activity: Record<TaskCategory, WorkActivitySpan[]>;
   elapsed: number;
   workElapsed: number;
   visibleUntil: number;
@@ -26,5 +34,6 @@ export interface WorkDay {
 export interface WorkReport {
   shares: Record<TaskCategory, number> | null;
   days: WorkDay[];
+  conversationTitles: Record<string, string>;
   missingHolidayYear: boolean;
 }

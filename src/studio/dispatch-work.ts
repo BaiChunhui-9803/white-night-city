@@ -1,6 +1,6 @@
 import calendar from 'chinese-days/dist/chinese-days.json' with { type: 'json' };
 import { attendanceIntervals, type AttendanceDay } from '../data/attendance.ts';
-import { workWeights, type ClockSpan, type WorkDay, type WorkReport, type WorkTurn } from '../data/dispatch-work.ts';
+import { workWeights, type ClockSpan, type WorkActivitySpan, type WorkDay, type WorkReport, type WorkTurn } from '../data/dispatch-work.ts';
 import { addCalendarDays, categories, dateCount, dayMilliseconds, midnight, portalDay, type Dates, type Metric, type TaskCategory } from '../data/dispatch.ts';
 
 const categoryIds = Object.keys(categories) as TaskCategory[];
@@ -25,10 +25,33 @@ function merge(spans: ClockSpan[]) {
   return result;
 }
 
+function conversationSpans(spans: WorkActivitySpan[]) {
+  const changes = spans.flatMap(({ from, to, conversationIds }) => conversationIds.flatMap((id) => [
+    { at: from, id, delta: 1 }, { at: to, id, delta: -1 },
+  ])).sort((a, b) => a.at - b.at);
+  const active = new Map<string, number>();
+  const result: WorkActivitySpan[] = [];
+  let previous = changes[0]?.at ?? 0;
+  for (const { at, id, delta } of changes) {
+    if (previous < at && active.size) {
+      const conversationIds = [...active.keys()].sort();
+      const last = result.at(-1);
+      if (last?.to === previous && last.conversationIds.length === conversationIds.length
+          && last.conversationIds.every((value, index) => value === conversationIds[index])) last.to = at;
+      else result.push({ from: previous, to: at, conversationIds });
+    }
+    previous = at;
+    const count = (active.get(id) ?? 0) + delta;
+    if (count) active.set(id, count);
+    else active.delete(id);
+  }
+  return result;
+}
+
 export function buildWorkReport(dates: Dates, attendance: AttendanceDay[], turns: WorkTurn[], now = Date.now()): WorkReport {
   const today = portalDay(new Date(now));
   const to = dates.to < today ? dates.to : today;
-  if (dates.from > to) return { shares: null, days: [], missingHolidayYear: false };
+  if (dates.from > to) return { shares: null, days: [], conversationTitles: {}, missingHolidayYear: false };
   const from = midnight(dates.from);
   const until = Math.min(midnight(to) + dayMilliseconds, now);
   const records = new Map(attendance.map((day) => [day.date, attendanceIntervals(day)]));
@@ -64,24 +87,26 @@ export function buildWorkReport(dates: Dates, attendance: AttendanceDay[], turns
     add(category, metric, value, days[index].work.some(([a, b]) => a <= clock && clock < b) ? value : 0);
   };
 
-  for (const { category, started, ended, exchanges, tokens, usageAt } of turns) {
+  const conversationTitles = new Map<string, string>();
+  for (const { conversationId, title, category, started, ended, exchanges, tokens, usageAt } of turns) {
     if (!Object.hasOwn(weighted, category)) continue;
     tallyPoint(category, 'exchanges', exchanges, ended);
     tallyPoint(category, 'tokens', tokens, usageAt);
     const start = Math.max(from, started), end = Math.min(until, ended);
     if (started <= 0 || end <= start) continue;
+    conversationTitles.set(conversationId, title);
     for (let index = indexAt(start); index <= indexAt(end - 1); index++) {
       const day = days[index];
       const midnightAt = from + index * dayMilliseconds;
       const a = Math.max(0, start - midnightAt), b = Math.min(day.visibleUntil, end - midnightAt);
       const overlap = day.work.reduce((sum, [left, right]) => sum + Math.max(0, Math.min(right, b) - Math.max(left, a)), 0);
-      day.activity[category].push([a, b]);
+      day.activity[category].push({ from: a, to: b, conversationIds: [conversationId] });
       day.elapsed += b - a;
       day.workElapsed += overlap;
       add(category, 'milliseconds', b - a, overlap);
     }
   }
-  for (const day of days) for (const category of categoryIds) day.activity[category] = merge(day.activity[category]);
+  for (const day of days) for (const category of categoryIds) day.activity[category] = conversationSpans(day.activity[category]);
 
   const included = metrics.filter((metric) => totals[metric] > 0);
   const average = (category: TaskCategory) => included.reduce((sum, metric) => sum + weighted[category][metric] / totals[metric], 0) / included.length;
@@ -91,5 +116,6 @@ export function buildWorkReport(dates: Dates, attendance: AttendanceDay[], turns
     const sum = shares.research + shares.minigame + shares.misc;
     for (const category of categoryIds) shares[category] /= sum;
   }
-  return { shares, days, missingHolidayYear: days.some(({ date }) => !holidayYears.has(date.slice(0, 4))) };
+  return { shares, days, conversationTitles: Object.fromEntries(conversationTitles),
+    missingHolidayYear: days.some(({ date }) => !holidayYears.has(date.slice(0, 4))) };
 }

@@ -168,7 +168,7 @@ export function codexWorkTurns(dates: Dates) {
   try {
     const from = midnight(dates.from), until = midnight(dates.to) + dayMilliseconds;
     return db.prepare(`
-      SELECT COALESCE(m.category_override, m.category) AS category,
+      SELECT t.task_id AS conversationId, m.title, COALESCE(m.category_override, m.category) AS category,
         t.started_ms AS started, CASE WHEN t.main = 1 THEN t.ended_ms ELSE 0 END AS ended,
         CASE WHEN t.main = 1 THEN t.exchange ELSE 0 END AS exchanges,
         t.tokens, t.usage_ms AS usageAt

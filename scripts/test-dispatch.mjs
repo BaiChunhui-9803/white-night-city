@@ -267,9 +267,9 @@ assert.equal(shifts[0].to - shifts[0].from, 5 * hour + 40 * 60_000);
 const at = (day, time) => Date.parse(`${day}T${time}:00+08:00`);
 const workRange = { from: holiday, to: weekend };
 const workReport = buildWorkReport(workRange, [workPunches(holiday), workPunches(workDate), workPunches(weekend)], [
-  { category: 'research', started: at(workDate, '13:10'), ended: at(workDate, '14:10'), exchanges: 1, tokens: 100, usageAt: at(workDate, '13:30') },
-  { category: 'minigame', started: at(workDate, '18:40'), ended: at(workDate, '19:40'), exchanges: 1, tokens: 100, usageAt: at(workDate, '19:20') },
-  { category: 'misc', started: 0, ended: 0, exchanges: 0, tokens: 100, usageAt: at(weekend, '10:00') },
+  { conversationId: 'research', title: 'Research fixture', category: 'research', started: at(workDate, '13:10'), ended: at(workDate, '14:10'), exchanges: 1, tokens: 100, usageAt: at(workDate, '13:30') },
+  { conversationId: 'game', title: 'Game fixture', category: 'minigame', started: at(workDate, '18:40'), ended: at(workDate, '19:40'), exchanges: 1, tokens: 100, usageAt: at(workDate, '19:20') },
+  { conversationId: 'misc', title: 'Misc fixture', category: 'misc', started: 0, ended: 0, exchanges: 0, tokens: 100, usageAt: at(weekend, '10:00') },
 ], at('2026-10-11', '00:00'));
 assert.deepEqual(workReport.days[0].work, [], 'A holiday stays off even with punches.');
 assert.deepEqual(workReport.days[3].work, [], 'A weekend stays off even on a make-up workday.');
@@ -281,4 +281,17 @@ assert.ok(Math.abs(workReport.shares.minigame - (.1 + .1 + .2 / 3) / .95) < 1e-1
 assert.ok(Math.abs(workReport.shares.misc - (.2 / 3) / .95) < 1e-12);
 const workTurns = codexWorkTurns(dates);
 assert.equal(workTurns.reduce((sum, turn) => sum + turn.tokens, 0), codexStats(dates).tasks.reduce((sum, task) => sum + task.tokens, 0));
+assert.ok(workTurns.every(({ conversationId, title }) => conversationId && title));
+const overlapReport = buildWorkReport({ from: workDate, to: workDate }, [], [
+  ['first', 'First chat', '08:00', '10:00'], ['first', 'First chat', '09:00', '10:30'],
+  ['second', 'Second chat', '09:30', '11:00'], ['third', 'Third chat', '11:00', '12:00'],
+].map(([conversationId, title, startTime, endTime]) => ({ conversationId, title, category: 'research',
+  started: at(workDate, startTime), ended: at(workDate, endTime), exchanges: 0, tokens: 0, usageAt: 0 })), at('2026-10-09', '00:00'));
+assert.deepEqual(overlapReport.conversationTitles, { first: 'First chat', second: 'Second chat', third: 'Third chat' });
+assert.deepEqual(overlapReport.days[0].activity.research, [
+  { from: 8 * hour, to: 9.5 * hour, conversationIds: ['first'] },
+  { from: 9.5 * hour, to: 10.5 * hour, conversationIds: ['first', 'second'] },
+  { from: 10.5 * hour, to: 11 * hour, conversationIds: ['second'] },
+  { from: 11 * hour, to: 12 * hour, conversationIds: ['third'] },
+]);
 console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, Git activity, private attendance, and work-weighted Codex activity.');
