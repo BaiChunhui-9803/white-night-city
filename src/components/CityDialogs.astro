@@ -38,17 +38,21 @@ const { records: places } = readCity();
     {designFontRoles.map((group) => (
       <fieldset class="font-design-group">
         <legend>{group.label}</legend>
-        {group.roles.map((role) => (
-          <label class="font-choice">
-            {role.label}
+        {group.roles.filter((role) => !('fixed' in role)).map((role) => (
+          <div class="font-choice" data-font-role={role.id}>
+            <label for={'font-' + role.id}>{role.label}</label>
             <select id={'font-' + role.id}>
-              {designFontFamilies.filter(({ label }) => role.id !== 'chinese' || label === 'Chinese system fonts').map(({ label, fonts }) => (
+              {designFontFamilies.filter(({ label }) => !('chineseOnly' in role) || label === 'Chinese system fonts').map(({ label, fonts }) => (
                 <optgroup label={label}>
                   {fonts.map(([id, family]) => <option value={id} selected={id === role.defaultFamily}>{family}</option>)}
                 </optgroup>
               ))}
             </select>
-          </label>
+            {'size' in role && <>
+              <label for={'font-size-' + role.id}>Size <output for={'font-size-' + role.id}>{role.size.value} px</output></label>
+              <input type="range" id={'font-size-' + role.id} min={role.size.min} max={role.size.max} value={role.size.value} />
+            </>}
+          </div>
         ))}
       </fieldset>
     ))}

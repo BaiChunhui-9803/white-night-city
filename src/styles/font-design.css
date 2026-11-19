@@ -33,6 +33,9 @@
   font: 11px/1.45 var(--font-field);
 }
 .font-choice[data-current] { border-color: #977d59; background: #3c322744; color: #f0d5a9; }
+.font-choice:has(input[type='range']) { row-gap: 3px; padding-block: 4px; }
+.font-choice output { color: var(--accent); font-family: var(--font-metrics); }
+.font-choice input[type='range'] { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
 .font-choice select {
   width: 100%;
   min-width: 0;

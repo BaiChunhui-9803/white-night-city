@@ -49,17 +49,19 @@ export const designFontRoles = [
   {
     label: 'Site defaults',
     roles: [
-      { id: 'interface', label: 'Interface text', defaultFamily: 'ibm-plex-mono' },
-      { id: 'monospace', label: 'Monospace', defaultFamily: 'ibm-plex-mono' },
-      { id: 'chinese', label: 'Chinese fallback', defaultFamily: 'yahei' },
+      { id: 'interface', label: 'Interface text', defaultFamily: 'ibm-plex-mono', fixed: true },
+      { id: 'monospace', label: 'Monospace', defaultFamily: 'ibm-plex-mono', fixed: true },
+      { id: 'chinese', label: 'Chinese fallback', defaultFamily: 'yahei', chineseOnly: true },
     ],
   },
   {
     label: 'City',
     roles: [
       { id: 'city-title', label: 'City title', defaultFamily: 'cinzel' },
+      { id: 'han-white', label: '白 · Chinese title', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 84 } },
+      { id: 'han-night', label: '夜 · Chinese title', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 84 } },
       { id: 'city-subtitle', label: 'City subtitle', defaultFamily: 'ibm-plex-mono' },
-      { id: 'building-name', label: 'Building names', defaultFamily: 'cinzel' },
+      { id: 'building-name', label: 'Building names', defaultFamily: 'cinzel', fixed: true },
       { id: 'district', label: 'District names', defaultFamily: 'ibm-plex-mono' },
       { id: 'brand', label: 'Header wordmark', defaultFamily: 'ibm-plex-mono' },
       { id: 'map-number', label: 'Map and plot numbers', defaultFamily: 'ibm-plex-mono' },

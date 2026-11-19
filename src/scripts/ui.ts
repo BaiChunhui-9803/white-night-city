@@ -26,7 +26,10 @@ const reduced = () => root.dataset.motion === 'reduced' || reducePreference.matc
 
 const catElement = document.querySelector<SVGGElement>('#city-cat');
 const cat = catElement ? new CatController(catElement, reduced) : null;
-const interior = stage ? new Interior(stage, reduced) : null;
+const interior = stage ? new Interior(stage, reduced, (path) => {
+  const hash = sceneHash(path);
+  if (location.hash !== hash) history.replaceState(history.state, '', hash);
+}) : null;
 let storage: Storage | null = null;
 try { storage = sessionStorage; } catch {}
 const store = new RecordStore(city?.dataset.recordVersion ?? '', { storage, live: import.meta.env.DEV });

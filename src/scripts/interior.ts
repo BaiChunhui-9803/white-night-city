@@ -27,10 +27,11 @@ export class Interior {
   private reduced: () => boolean;
   private stopPlayback: (() => void) | null = null;
   private closeRoom: (() => void) | null = null;
+  private basement: { go: (floor: Floor, smooth: boolean) => ScenePath; dispose: () => void } | null = null;
   building: CityRecord | null = null;
   path: ScenePath | null = null;
 
-  constructor(private stage: HTMLElement, reduced: () => boolean) {
+  constructor(private stage: HTMLElement, reduced: () => boolean, private onFloorScroll: (path: ScenePath) => void) {
     this.content = stage.querySelector('#interior-content')!;
     this.breadcrumb = stage.querySelector('#interior-path')!;
     this.floors = stage.querySelector('#floor-links')!;
@@ -38,33 +39,27 @@ export class Interior {
   }
 
   show(building: CityRecord, path: ScenePath, focus = true): ScenePath {
+    const floor = building.floors.find((item) => item.slug === path.floor) ?? building.floors[0];
+    const room = floor?.rooms.find((item) => item.slug === path.room);
+    if (this.basement && this.building === building && floor && !room) {
+      return this.basement.go(floor, true);
+    }
+    this.basement?.dispose();
+    this.basement = null;
     this.stopPlayback?.();
     this.stopPlayback = null;
     this.closeRoom?.();
     this.closeRoom = null;
     this.building = building;
-    const floor = building.floors.find((item) => item.slug === path.floor) ?? building.floors[0];
-    const room = floor?.rooms.find((item) => item.slug === path.room);
-    this.path = { building: building.id, floor: floor?.slug, room: room?.slug };
     this.stage.dataset.interiorView = building.layout === 'board' ? 'board' : room?.kind ?? 'basement';
     this.stage.style.setProperty('--room-accent', building.accent);
-    const trail: { title: string; path: ScenePath }[] = [{ title: building.name, path: { building: building.id } }];
-    if (floor) trail.push({ title: floorNumber(floor) + ' ' + floor.title, path: { building: building.id, floor: floor.slug } });
-    if (room) trail.push({ title: room.title, path: this.path });
-    this.breadcrumb.replaceChildren(...trail.map((part, index) => {
-      const current = index === trail.length - 1;
-      const crumb = current ? element('span', 'interior-current', part.title) : sceneLink(part.title, part.path);
-      if (current) crumb.setAttribute('aria-current', 'page');
-      if (index === 0) crumb.id = 'interior-name';
-      return crumb;
-    }));
     this.floors.replaceChildren(...building.floors.map((item) => {
       const link = sceneLink('', { building: building.id, floor: item.slug }, 'floor-link');
       link.append(element('span', 'floor-number', floorNumber(item)), element('span', '', item.title));
       link.title = constructionLabels[item.stage];
-      if (floor === item) link.setAttribute('aria-current', 'location');
       return link;
     }));
+    const location = this.setLocation(building, floor, room);
 
     this.content.replaceChildren();
     if (building.layout === 'board') {
@@ -97,7 +92,27 @@ export class Interior {
         title.focus({ preventScroll: true });
       }
     }
-    return this.path;
+    return location;
+  }
+
+  private setLocation(building: CityRecord, floor?: Floor, room?: Room) {
+    const path = { building: building.id, floor: floor?.slug, room: room?.slug };
+    this.path = path;
+    const trail: { title: string; path: ScenePath }[] = [{ title: building.name, path: { building: building.id } }];
+    if (floor) trail.push({ title: floorNumber(floor) + ' ' + floor.title, path: { building: building.id, floor: floor.slug } });
+    if (room) trail.push({ title: room.title, path });
+    this.breadcrumb.replaceChildren(...trail.map((part, index) => {
+      const current = index === trail.length - 1;
+      const crumb = current ? element('span', 'interior-current', part.title) : sceneLink(part.title, part.path);
+      if (current) crumb.setAttribute('aria-current', 'page');
+      if (index === 0) crumb.id = 'interior-name';
+      return crumb;
+    }));
+    for (const [index, link] of [...this.floors.children].entries()) {
+      if (floor === building.floors[index]) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+    return path;
   }
 
   private showAgency(room: Room) {
@@ -141,20 +156,14 @@ export class Interior {
     const header = element('header', 'basement-header');
     const title = element('div', '');
     title.append(element('p', 'eyebrow', building.floors.length + (building.floors.length === 1 ? ' FLOOR' : ' FLOORS')), element('h2', '', 'Basement'));
-    const controls = element('div', 'basement-controls');
-    controls.append(element('span', '', 'Select floor'));
-    for (const [direction, arrow, label] of [[-1, '↑', 'Move up one floor'], [1, '↓', 'Move down one floor']] as const) {
-      const step = this.floorInDirection(direction);
-      const control = step ? sceneLink(arrow, step, 'basement-step') : element('span', 'basement-step', arrow);
-      control.setAttribute('aria-label', label);
-      if (!step) control.setAttribute('aria-disabled', 'true');
-      controls.append(control);
-    }
-    header.append(title, controls);
+    header.append(title);
+    if (building.floors.length > 1) header.append(element('p', 'basement-hint', 'Scroll or use ↑ ↓'));
+    const viewport = element('div', 'basement-viewport');
+    viewport.tabIndex = 0;
+    viewport.setAttribute('role', 'region');
+    viewport.setAttribute('aria-label', 'Basement cross section');
     const stack = element('div', 'basement-stack');
-    stack.setAttribute('aria-label', 'Basement cross section');
-    const start = Math.max(0, building.floors.indexOf(selected) - 1);
-    for (const floor of building.floors.slice(start, start + 2)) {
+    const levels = building.floors.map((floor) => {
       const level = element('section', 'basement-level');
       level.dataset.floor = floor.slug;
       level.dataset.selected = String(floor === selected);
@@ -185,12 +194,132 @@ export class Interior {
       stairwell.innerHTML = stairs;
       level.append(sign, fixtures, stairwell);
       level.addEventListener('click', (event) => {
-        if (floor !== selected && event.target instanceof Element && !event.target.closest('a')) location.hash = sceneHash(path);
+        if (this.path?.floor !== floor.slug && event.target instanceof Element && !event.target.closest('a')) location.hash = sceneHash(path);
       });
-      stack.append(level);
-    }
-    basement.append(header, stack);
+      return { floor, level, sign, center: 0 };
+    });
+    stack.append(...levels.map(({ level }) => level));
+    viewport.append(stack);
+    basement.append(header, viewport);
     this.content.append(basement);
+
+    let current = selected;
+    let destination: number | null = null;
+    let wheelTarget: number | null = null;
+    let frame = 0;
+    let lastFrame = 0;
+    let focusLine = 0;
+    let lightReach = 1;
+    const events = new AbortController();
+
+    const select = (floor: Floor) => {
+      if (current === floor) return this.path!;
+      current = floor;
+      for (const item of levels) {
+        const active = item.floor === floor;
+        item.level.dataset.selected = String(active);
+        if (active) item.sign.setAttribute('aria-current', 'location');
+        else item.sign.removeAttribute('aria-current');
+      }
+      return this.setLocation(building, floor);
+    };
+    const paint = () => {
+      const focus = viewport.scrollTop + focusLine;
+      let nearest = levels[0];
+      let closest = Infinity;
+      for (const item of levels) {
+        const distance = Math.abs(item.center - focus);
+        const light = Math.max(0, 1 - distance / lightReach);
+        item.level.style.setProperty('--floor-light', light.toFixed(3));
+        if (distance < closest) {
+          nearest = item;
+          closest = distance;
+        }
+      }
+      // Keep the requested URL while a deliberate jump passes other floors.
+      if (destination !== null) {
+        if (Math.abs(viewport.scrollTop - destination) <= 1) destination = null;
+        return;
+      }
+      if (nearest.floor !== current) this.onFloorScroll(select(nearest.floor));
+    };
+    const go = (floor: Floor, smooth: boolean) => {
+      wheelTarget = null;
+      const path = select(floor);
+      const target = levels.find((item) => item.floor === floor)!;
+      destination = Math.max(0, Math.min(viewport.scrollHeight - viewport.clientHeight, target.center - focusLine));
+      viewport.scrollTo({ top: destination, behavior: smooth && !this.reduced() ? 'smooth' : 'instant' });
+      paint();
+      return path;
+    };
+    const measure = () => {
+      const height = viewport.clientHeight;
+      const firstHeight = levels[0].level.offsetHeight;
+      const lastHeight = levels.at(-1)!.level.offsetHeight;
+      focusLine = Math.round(height * .43);
+      lightReach = Math.max(1, height * .5, firstHeight);
+      // Give both ends of the stack room to reach the same focus line.
+      viewport.style.paddingTop = Math.max(0, Math.round(focusLine - firstHeight / 2)) + 'px';
+      viewport.style.paddingBottom = Math.max(0, Math.round(height - focusLine - lastHeight / 2)) + 'px';
+      for (const item of levels) item.center = item.level.offsetTop + item.level.offsetHeight / 2;
+      go(current, false);
+    };
+    const update = (time: number) => {
+      frame = 0;
+      if (wheelTarget !== null) {
+        const remaining = wheelTarget - viewport.scrollTop;
+        if (Math.abs(remaining) <= 1 || this.reduced()) {
+          viewport.scrollTop = wheelTarget;
+          wheelTarget = null;
+        } else {
+          const elapsed = Math.max(1, time - lastFrame);
+          const step = Math.max(1, Math.abs(remaining) * (1 - Math.exp(-elapsed / 42)));
+          viewport.scrollTop += Math.sign(remaining) * step;
+          frame = requestAnimationFrame(update);
+        }
+      }
+      lastFrame = time;
+      paint();
+    };
+    const schedule = () => {
+      if (frame) return;
+      lastFrame = performance.now();
+      frame = requestAnimationFrame(update);
+    };
+    viewport.addEventListener('scroll', schedule, { signal: events.signal, passive: true });
+    const interrupt = () => {
+      wheelTarget = null;
+      if (destination === null) return;
+      viewport.scrollTo({ top: viewport.scrollTop, behavior: 'instant' });
+      destination = null;
+      paint();
+    };
+    viewport.addEventListener('wheel', (event) => {
+      if (event.defaultPrevented || event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      if (destination !== null) interrupt();
+      const limit = viewport.scrollHeight - viewport.clientHeight;
+      if (this.reduced() || !event.cancelable || limit <= 0) {
+        wheelTarget = null;
+        return;
+      }
+      event.preventDefault();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? viewport.clientHeight
+        : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+      wheelTarget = Math.max(0, Math.min(limit, (wheelTarget ?? viewport.scrollTop) + event.deltaY * unit));
+      schedule();
+    }, { signal: events.signal, passive: false });
+    for (const event of ['pointerdown', 'focusin']) {
+      viewport.addEventListener(event, interrupt, { signal: events.signal, passive: true });
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport, { box: 'border-box' });
+    for (const { level } of levels) observer.observe(level);
+    this.basement = { go, dispose: () => {
+      events.abort();
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    } };
   }
 
   private showReserved(room: Room) {
@@ -294,6 +423,8 @@ export class Interior {
   }
 
   clear() {
+    this.basement?.dispose();
+    this.basement = null;
     this.stopPlayback?.();
     this.stopPlayback = null;
     this.closeRoom?.();

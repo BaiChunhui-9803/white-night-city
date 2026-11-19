@@ -23,7 +23,8 @@
   --branch: #263c46;
   --rain: #829ba7;
   --veil: 8, 12, 16;
-  --font-chinese: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC';
+  --font-chinese-default: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC';
+  --font-chinese: var(--font-chinese-default);
   --font-mono-default: 'IBM Plex Mono', var(--font-chinese), Consolas, monospace;
   --font-display-default: 'Cinzel', var(--font-chinese), Georgia, serif;
   --font-reading-default: 'Geist', var(--font-chinese), 'Segoe UI', sans-serif;
@@ -33,6 +34,8 @@
   --font-building-name: var(--font-display-default);
 
   --font-city-title: var(--font-display-default);
+  --font-han-white: var(--font-chinese-default), sans-serif;
+  --font-han-night: var(--font-chinese-default), sans-serif;
   --font-city-subtitle: var(--font-mono-default);
   --font-district: var(--font-mono-default);
   --font-brand: var(--font-mono-default);
