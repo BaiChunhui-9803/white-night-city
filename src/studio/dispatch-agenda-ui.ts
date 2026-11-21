@@ -1,6 +1,10 @@
 import type { AgendaItem } from '../data/dispatch';
 import { addCalendarDays, calendarGrid, dateCount, stepCalendarMonth, validDay, weekdays } from '../data/dispatch';
 import { element } from '../scripts/render-record';
+import { agendaCountdown } from '../data/agenda-countdown';
+
+const beijingTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
+type CountdownBar = (item: AgendaItem) => HTMLElement;
 
 const priorities = [
   { key: 'important-urgent', important: true, urgent: true, title: 'Important · Urgent' },
@@ -31,16 +35,20 @@ function button(text: string, action: () => void, css = 'dispatch-button') {
   return item;
 }
 
-function row(item: AgendaItem, nav?: Navigation) {
+function row(item: AgendaItem, nav?: Navigation, countdown?: CountdownBar) {
   const shell = element('article', 'dispatch-plan-row');
   shell.dataset.done = String(item.done);
   const detail = element('div', 'dispatch-plan-info');
   const title = nav ? button(item.title, () => nav.edit(item), 'dispatch-plan-title') : element('strong', 'dispatch-plan-title', item.title);
-  detail.append(title,
-    element('small', '', [item.day || 'Unscheduled', item.start && (item.start + (item.end ? '–' + item.end : ''))].filter(Boolean).join(' · ')));
+  detail.append(title);
+  if (item.day || !countdown) {
+    const schedule = [item.day || 'Unscheduled', item.start && (item.start + (item.end ? '–' + item.end : ''))];
+    detail.append(element('small', '', schedule.filter(Boolean).join(' · ')));
+  }
   if (item.notes) detail.append(element('p', '', item.notes));
   shell.append(detail);
   if (nav) shell.append(button(item.done ? 'Reopen' : 'Done', () => nav.update('toggle-agenda', item.id)));
+  if (countdown) shell.append(countdown(item));
   return shell;
 }
 
@@ -140,7 +148,7 @@ function calendarPanel(items: AgendaItem[], nav: Navigation) {
   return panel;
 }
 
-function matrix(groups: PrioritySection[], nav: Navigation) {
+function matrix(groups: PrioritySection[], nav: Navigation, countdown: CountdownBar) {
   const grid = element('div', 'dispatch-matrix');
   for (const { priority, items } of groups) {
     const quadrant = element('section', 'dispatch-quadrant');
@@ -161,6 +169,7 @@ function matrix(groups: PrioritySection[], nav: Navigation) {
           day.dateTime = item.day;
           entry.append(day);
         }
+        entry.append(countdown(item));
         list.append(entry);
       }
       quadrant.append(list);
@@ -170,13 +179,13 @@ function matrix(groups: PrioritySection[], nav: Navigation) {
   return grid;
 }
 
-function lists(groups: PrioritySection[], nav: Navigation) {
+function lists(groups: PrioritySection[], nav: Navigation, countdown: CountdownBar) {
   const grid = element('div', 'dispatch-agenda-lists');
   for (const { priority, items } of groups) {
     const list = element('section', 'dispatch-agenda-list');
     list.dataset.priority = priority.key;
     list.append(element('h4', '', priority.title));
-    if (items.length) list.append(...items.map((item) => row(item, nav)));
+    if (items.length) list.append(...items.map((item) => row(item, nav, countdown)));
     else list.append(element('p', 'dispatch-muted', 'No plans.'));
     grid.append(list);
   }
@@ -200,6 +209,34 @@ function archive(entries: AgendaItem[], nav: Navigation) {
 
 export function showAgenda(target: HTMLElement, entries: AgendaItem[], archived: AgendaItem[], nav: Navigation) {
   const workspace = element('div', 'dispatch-agenda-workspace');
+  const updates: ((now: number) => void)[] = [];
+  function countdown(item: AgendaItem) {
+    const bar = element('div', 'dispatch-plan-countdown');
+    const label = element('span');
+    const amount = element('time');
+    bar.append(label, amount);
+    updates.push((now) => {
+      const reading = agendaCountdown(item, now);
+      bar.dataset.state = reading.state;
+      if (label.textContent !== reading.label) label.textContent = reading.label;
+      if ('target' in reading) {
+        amount.hidden = false;
+        if (amount.textContent !== reading.duration) amount.textContent = reading.duration;
+        const dateTime = new Date(reading.target).toISOString();
+        if (amount.dateTime !== dateTime) {
+          amount.dateTime = dateTime;
+          bar.title = beijingTime.format(reading.target) + ' · Asia/Shanghai';
+        }
+        bar.style.setProperty('--countdown-color', reading.color);
+        bar.style.setProperty('--countdown-fill', reading.fill + '%');
+      } else amount.hidden = true;
+    });
+    return bar;
+  }
+  function tick() {
+    const now = Date.now();
+    for (const update of updates) update(now);
+  }
   if (nav.editing) workspace.append(editPlan(nav.editing, nav));
 
   const groups = priorities.map((priority) => ({ priority, items: entries.filter((item) => priorityFor(item) === priority) }));
@@ -208,11 +245,13 @@ export function showAgenda(target: HTMLElement, entries: AgendaItem[], archived:
   const priorityHeader = element('header', 'dispatch-agenda-panel-header');
   priorityHeader.append(element('h3', 'dispatch-agenda-heading', 'Priority matrix'),
     button('New plan', () => nav.edit({ day: nav.today }), 'dispatch-button dispatch-primary'));
-  prioritySection.append(priorityHeader, matrix(groups, nav));
+  prioritySection.append(priorityHeader, matrix(groups, nav, countdown));
   overview.append(calendarPanel(entries, nav), prioritySection);
 
   const plans = element('section', 'dispatch-agenda-plans');
-  plans.append(element('h3', 'dispatch-agenda-heading', 'Plans'), lists(groups, nav));
+  plans.append(element('h3', 'dispatch-agenda-heading', 'Plans'), lists(groups, nav, countdown));
   workspace.append(overview, plans, archive(archived, nav));
+  tick();
   target.append(workspace);
+  return tick;
 }

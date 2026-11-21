@@ -1,21 +1,27 @@
 import type { APIContext, APIRoute } from 'astro';
 import { attendancePeriods, type AttendancePeriod } from '../data/attendance';
-import { addCalendarDays, portalDay, twoCalendarWeeks, validDay } from '../data/dispatch';
+import { addCalendarDays, portalDay, validDay, type Dates } from '../data/dispatch';
+import type { BiweeklyPeriod } from '../data/biweekly';
+import type { DirectionReport } from '../data/dispatch-directions';
 import { AttendanceError, readAttendance, readAttendanceRange } from './dispatch-attendance';
-import { readAgenda, categorizeTask, changeAgenda, codexStats, codexWorkTurns, currentMonth, dateRange, DispatchInputError, setAgenda, trainingStats } from './dispatch-db';
+import { assignDirection, removePeriodDirection, readAgenda, categorizeTask, changeAgenda, codexStats, codexWorkTurns, currentMonth, dateRange, DispatchInputError, saveDirection, setAgenda, trainingStats } from './dispatch-db';
 import { syncDispatchCodex } from './dispatch-codex';
 import { readGitActivity } from './dispatch-git';
-import { readGitHubCalendar } from './github-contributions';
+import { readGitHubCalendar, savedGitHubCalendar } from './github-contributions';
 import { readTrainingDetail, syncXunji, trainingConnected } from './dispatch-xunji';
 import { buildWorkReport } from './dispatch-work';
-import { agencyControls, noteRefresh, saveRefreshControl } from './refresh-control';
+import { readConversationQA } from './dispatch-qa';
+import { agencyControls, saveRefreshControl } from './refresh-control';
+import { moveBiweeklyBoundary, readBiweeklySchedule, readCurrentPeriod, readDirectionHistory, reuseDirections } from './dispatch-periods';
 
 export const prerender = false;
 
 function local(context: APIContext) {
+  const site = context.request.headers.get('sec-fetch-site');
+  const origin = context.request.headers.get('origin');
   return import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(context.url.hostname)
     && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(context.clientAddress)
-    && context.request.headers.get('sec-fetch-site') !== 'cross-site';
+    && (!origin || origin === context.url.origin) && (!site || site === 'same-origin' || site === 'none');
 }
 
 function json(value: unknown, status = 200) {
@@ -27,6 +33,33 @@ function json(value: unknown, status = 200) {
 function errorResponse(error: unknown) {
   if (error instanceof DispatchInputError || error instanceof SyntaxError) return json({ error: error.message }, 400);
   return json({ error: 'Dispatch could not complete this request.' }, 500);
+}
+
+async function workReport(dates: Dates, refresh = false) {
+  const today = portalDay();
+  if (dates.from > today) return buildWorkReport(dates, [], []);
+  const attendance = await readAttendanceRange({ from: addCalendarDays(dates.from, -1), to: dates.to < today ? dates.to : today }, refresh);
+  return buildWorkReport(dates, attendance, codexWorkTurns(dates));
+}
+
+async function directionReport(period: BiweeklyPeriod): Promise<DirectionReport> {
+  const dates = { from: period.from, to: period.to };
+  const { tasks, directions, palette } = codexStats(dates, period.id);
+  const report = { dates, period, tasks, directions, palette };
+  if (!tasks.length) return { ...report, shares: {}, basis: 'count' };
+  try {
+    const work = await workReport(dates);
+    const scores = tasks.map(({ id }) => [id, work.conversationShares[id] ?? 0] as const);
+    const total = scores.reduce((sum, [, score]) => sum + score, 0);
+    if (total > 0) return { ...report,
+      shares: Object.fromEntries(scores.map(([id, score]) => [id, score / total])), basis: 'weighted' };
+  } catch (error) { if (!(error instanceof AttendanceError)) throw error; }
+  const metrics = (['milliseconds', 'exchanges', 'tokens'] as const).map((key) => ({
+    key, total: tasks.reduce((sum, task) => sum + task[key], 0),
+  })).filter(({ total }) => total > 0);
+  const shares = Object.fromEntries(tasks.map((task) => [task.id, metrics.length
+    ? metrics.reduce((sum, { key, total }) => sum + task[key] / total, 0) / metrics.length : 1 / tasks.length]));
+  return { ...report, shares, basis: metrics.length ? 'activity' : 'count' };
 }
 
 export const GET: APIRoute = async (context) => {
@@ -46,24 +79,32 @@ export const GET: APIRoute = async (context) => {
     catch { return json({ error: 'The local Git repository could not be read.' }, 500); }
   }
   if (context.url.searchParams.get('view') === 'github-contributions') {
-    try { return json(await readGitHubCalendar(context.url.searchParams.get('refresh') === '1')); }
+    try {
+      const calendar = context.url.searchParams.get('refresh') === '1' ? await readGitHubCalendar(true) : savedGitHubCalendar();
+      return calendar ? json(calendar) : json({ error: 'GitHub contributions are waiting for the first check.' }, 503);
+    }
     catch { return json({ error: 'GitHub contributions are unavailable.' }, 502); }
   }
   try {
-    if (context.url.searchParams.get('view') === 'agency') return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });
-    const fallback = twoCalendarWeeks();
+    const query = context.url.searchParams;
+    const view = query.get('view');
+    if (view === 'agency') return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });
+    if (view === 'biweekly') return json(readBiweeklySchedule(query.get('period')));
+    if (view === 'direction-history') return json(readDirectionHistory(query.get('period')));
+    const fallback = readCurrentPeriod();
+    if (view === 'directions') return json(await directionReport(fallback));
+    if (context.url.searchParams.get('view') === 'task-qa') {
+      return json(await readConversationQA(context.url.searchParams.get('task'), fallback, context.url.searchParams.get('offset')));
+    }
     const dates = dateRange(context.url.searchParams.get('from') ?? fallback.from, context.url.searchParams.get('to') ?? fallback.to);
     if (context.url.searchParams.get('view') === 'work-analysis') {
-      const today = portalDay();
-      if (dates.from > today) return json(buildWorkReport(dates, [], []));
-      const attendance = await readAttendanceRange({ from: addCalendarDays(dates.from, -1), to: dates.to < today ? dates.to : today },
-        context.url.searchParams.get('refresh') === '1');
-      return json(buildWorkReport(dates, attendance, codexWorkTurns(dates)));
+      return json(await workReport(dates, context.url.searchParams.get('refresh') === '1'));
     }
     const month = context.url.searchParams.get('month') ?? currentMonth();
     if (!validDay(month + '-01')) throw new DispatchInputError('Choose a valid calendar month.');
     const agenda = readAgenda(context.url.searchParams.get('view') === 'agenda' ? undefined : month);
-    return json({ dates, today: portalDay(), ...codexStats(dates), ...agenda, training: trainingStats(dates, trainingConnected()) });
+    return json({ dates, currentPeriod: fallback, today: portalDay(), ...codexStats(dates, fallback.id),
+      ...agenda, training: trainingStats(dates, trainingConnected()) });
   } catch (error) { return error instanceof AttendanceError ? json({ error: error.message }, error.status) : errorResponse(error); }
 };
 
@@ -78,19 +119,23 @@ export const POST: APIRoute = async (context) => {
   try {
     const data = await request.json() as Record<string, unknown> | null;
     switch (data?.action) {
-      case 'sync-codex': return json(await syncDispatchCodex(dateRange(data.from, data.to), data.automatic === true));
+      case 'sync-codex': {
+        const dates = data.from === undefined && data.to === undefined ? readCurrentPeriod() : dateRange(data.from, data.to);
+        return json(await syncDispatchCodex(dates, data.automatic === true));
+      }
       case 'sync-training': return json(await syncXunji(dateRange(data.from, data.to), data.today === true, undefined, data.today === true));
       case 'refresh-setting':
         if (!saveRefreshControl(String(data.service), data.enabled, data.seconds, data.migrate === true)) {
           throw new DispatchInputError('Choose a service and a listed refresh interval.');
         }
         return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });
-      case 'report-commit-refresh':
-        if (data.outcome !== 'success' && data.outcome !== 'failed') throw new DispatchInputError('Choose a valid refresh outcome.');
-        noteRefresh('github-commits', data.outcome);
-        break;
       case 'training-detail': return json(await readTrainingDetail(data.day));
       case 'category': categorizeTask(String(data.id), String(data.category)); break;
+      case 'save-direction': return json(saveDirection(data));
+      case 'delete-direction': removePeriodDirection(String(data.id), data.period); break;
+      case 'reuse-directions': return json(reuseDirections(data.source, data.ids, data.period));
+      case 'move-biweekly-boundary': moveBiweeklyBoundary(data.boundary, data.day, data.expected); break;
+      case 'assign-direction': assignDirection(String(data.task), data.direction); break;
       case 'save-agenda': setAgenda(data); break;
       case 'toggle-agenda': changeAgenda(data.id, 'toggle'); break;
       case 'archive-agenda': changeAgenda(data.id, 'archive'); break;

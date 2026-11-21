@@ -53,7 +53,7 @@ export function skillsDatabase() {
         provider TEXT PRIMARY KEY, synced_at TEXT NOT NULL, files INTEGER NOT NULL, limited INTEGER NOT NULL
       ) STRICT;
     `);
-    if (db.prepare('PRAGMA user_version').get()?.user_version !== 2) {
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== 3) {
       db.exec('BEGIN IMMEDIATE');
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
       if (version === 0) {
@@ -70,9 +70,11 @@ export function skillsDatabase() {
             PRIMARY KEY (provider, file_key)
           ) STRICT;
           CREATE INDEX skill_evidence_activity ON skill_evidence(provider, occurred_on, skill_id);
-          PRAGMA user_version = 2;
         `);
-      } else if (version !== 2) {
+      }
+      if (version === 0 || version === 2) {
+        db.exec('ALTER TABLE skill_capture_offsets ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 3;');
+      } else if (version !== 3) {
         throw new Error('Unsupported skill activity database version.');
       }
       db.exec('COMMIT');
@@ -104,12 +106,14 @@ export interface LogOffset {
   thread?: string | null;
   modified?: number;
   tail?: string | null;
+  parserVersion?: number;
 }
 
 export function readOffsets() {
   const db = skillsDatabase();
   try {
-    const rows = db.prepare('SELECT file_key AS key, byte_offset AS offset, turn_id AS turn, thread_id AS thread, modified_ms AS modified, tail_key AS tail FROM skill_capture_offsets WHERE provider = ?')
+    const rows = db.prepare(`SELECT file_key AS key, byte_offset AS offset, turn_id AS turn, thread_id AS thread,
+      modified_ms AS modified, tail_key AS tail, parser_version AS parserVersion FROM skill_capture_offsets WHERE provider = ?`)
       .all(CODEX_PROVIDER) as unknown as LogOffset[];
     return new Map(rows.map((row) => [row.key, row]));
   } finally {
@@ -148,13 +152,15 @@ export function writeEvidence(entries: SkillEvidence[], offsets: LogOffset[], fi
     db.exec('BEGIN IMMEDIATE');
     const inserted = writeEvents(db, entries);
     const saveOffset = db.prepare(`
-      INSERT INTO skill_capture_offsets VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO skill_capture_offsets VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(provider, file_key) DO UPDATE SET byte_offset = excluded.byte_offset, thread_id = excluded.thread_id,
-        turn_id = excluded.turn_id, modified_ms = excluded.modified_ms, tail_key = excluded.tail_key
-      WHERE excluded.modified_ms > skill_capture_offsets.modified_ms
-        OR (excluded.modified_ms = skill_capture_offsets.modified_ms AND excluded.byte_offset >= skill_capture_offsets.byte_offset)
+        turn_id = excluded.turn_id, modified_ms = excluded.modified_ms, tail_key = excluded.tail_key, parser_version = excluded.parser_version
+      WHERE excluded.parser_version > skill_capture_offsets.parser_version OR (excluded.parser_version = skill_capture_offsets.parser_version
+        AND (excluded.modified_ms > skill_capture_offsets.modified_ms OR
+          (excluded.modified_ms = skill_capture_offsets.modified_ms AND excluded.byte_offset >= skill_capture_offsets.byte_offset)))
     `);
-    for (const offset of offsets) saveOffset.run(CODEX_PROVIDER, offset.key, offset.offset, offset.thread ?? null, offset.turn, offset.modified ?? 0, offset.tail ?? null);
+    for (const offset of offsets) saveOffset.run(CODEX_PROVIDER, offset.key, offset.offset, offset.thread ?? null,
+      offset.turn, offset.modified ?? 0, offset.tail ?? null, offset.parserVersion ?? 0);
     db.prepare(`
       INSERT INTO skill_sync VALUES (?, ?, ?, ?)
       ON CONFLICT(provider) DO UPDATE SET synced_at = excluded.synced_at, files = excluded.files, limited = excluded.limited

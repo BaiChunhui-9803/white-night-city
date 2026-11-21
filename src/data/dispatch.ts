@@ -1,7 +1,10 @@
+import type { PersonalDirection } from './dispatch-directions';
+import type { BiweeklyPeriod } from './biweekly';
+
 export const categories = {
-  research: { title: 'Personal research', color: '#7cc5bc', hue: 172 },
-  minigame: { title: 'Mini-game development', color: '#d9b279', hue: 36 },
-  misc: { title: 'Miscellaneous', color: '#a6a6cb', hue: 240 },
+  research: { title: 'Personal research', color: '#ee8078' },
+  minigame: { title: 'Side projects', color: '#f0c85f' },
+  misc: { title: 'Miscellaneous', color: '#72a6f4' },
 } as const;
 export type TaskCategory = keyof typeof categories;
 export type Metric = 'milliseconds' | 'exchanges' | 'tokens';
@@ -10,6 +13,7 @@ export interface TaskStats {
   id: string;
   title: string;
   category: TaskCategory;
+  directionId: string | null;
   milliseconds: number;
   exchanges: number;
   tokens: number;
@@ -49,8 +53,11 @@ export interface TrainingSessionDetail extends TrainingItem { movements: Workout
 export interface TrainingDayDetail { day: string; sessions: TrainingSessionDetail[] }
 export interface DispatchState {
   dates: Dates;
+  currentPeriod: BiweeklyPeriod;
   today: string;
   tasks: TaskStats[];
+  directions: PersonalDirection[];
+  palette: PersonalDirection[];
   reviewed: { at: string; files: number; limited: boolean } | null;
   agenda: AgendaItem[];
   archivedAgenda: AgendaItem[];
@@ -93,11 +100,6 @@ export const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as con
 export function mondayOf(day: string) {
   const offset = (new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7;
   return addCalendarDays(day, -offset);
-}
-
-export function twoCalendarWeeks(today = portalDay()): Dates {
-  const monday = mondayOf(today);
-  return { from: addCalendarDays(monday, -7), to: addCalendarDays(monday, 6) };
 }
 
 export function stepCalendarMonth(month: string, delta: number) {

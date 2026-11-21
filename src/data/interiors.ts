@@ -23,7 +23,7 @@ export interface Room {
   slug: string;
   title: string;
   description: string;
-  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'reserved';
+  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'biweekly' | 'companion' | 'reserved';
   entries: TimelineEntry[];
   stage: ConstructionStage;
 }
@@ -48,4 +48,8 @@ export interface ScenePath {
 }
 
 export const agencyScene = { building: 'creations', floor: 'services', room: 'agency' } as const;
+export const biweeklyScene = { building: 'creations', floor: 'services', room: 'biweekly' } as const;
+export const panelScene = { building: 'projects', floor: 'records', room: 'archive' } as const;
+export const companionScene = { building: 'links', floor: 'records', room: 'companion' } as const;
+export const entryScene = (building: PlaceId): ScenePath => building === companionScene.building ? companionScene : { building };
 export const sceneHash = (path: ScenePath) => '#' + [path.building, path.floor, path.room].filter(Boolean).join('/');

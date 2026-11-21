@@ -22,6 +22,20 @@ Studio 的 B02 Skills 有 Skills Workshop。城市库只记录它的位置和展
 
 Dispatch 的布局为 `board`，从地图直接打开大屏，无楼层记录。私有数据在独立的 `dispatch.sqlite` 中，见 [Dispatch 数据与操作](dispatch.md)。
 
+After Hours 的 **Outpost → B01 Records → Companion** 是宠物陪伴房间。Dispatch 计划完成时，`dispatch.sqlite` 在同一事务写入 `companion_growth`。宠物档案在 `companion_profile`，每日问候和日程奖励分别有独立的去重键。 [调研及成长规则](companion-research.md)
+
+Laboratory 的 B01 **Experiments & code** 左侧按最近推送排列仓库，默认打开 Active。点击仓库名可在右侧查看实验面板，点击分界线可切换为面板全宽或恢复目录。仓库链接在项目名下方。原 Panel 房间链接会跳转到 Experiments & code。
+
+**Refresh** 会立即检查仓库目录，自动检查间隔由 Agency 设置，默认一小时。Active 仓库的最近五次提交由本地服务定时更新，展开 **Repository activity** 时可以查看和手动刷新。用每个项目的 **Edit sections** 可同时选择 Pinned、Active 和 Archived。
+
+**Bulk edit** 可勾选多个仓库，或使用 **Select shown** 选中当前筛选结果。批量操作支持添加、移除和统一设置分区。切换筛选会保留已选仓库，计数会显示当前筛选之外的选中项。
+
+公开仓库快照与分区分别保存在内容目录的 `github-repositories.json` 和 `repository-sections.json`。公开页面读取公开数据，分区使用最近一次构建的配置。本地预览可用 Git Credential Manager 或 `WNC_GITHUB_TOKEN` 查询已登记的私有仓库，时间保存在独立的 `github-registered-repositories.json`。把小写的仓库全名与本机检出路径登记在 `laboratory-checkouts.json` 后，可以并排查看 GitHub 推送时间和本地 HEAD 提交时间。私有元数据和本地路径由本机读取接口管理。
+
+新增站内展板时，在 `src/data/experiment-panels.ts` 登记编号、仓库、标题、发布日期和简介，并把对应的 HTML 放在 `src/experiment-panels/boards/<id>.html`。Astro 会生成 `/experiment-panels/<id>/`。现有 MM4 展板包含投影、近邻排序、单位位置、重建等势线和配对胜率。
+
+独立实验网站在 `externalExperimentSites` 登记仓库、面板链接和是否允许嵌入。HEX Research Games 由自己的站点维护实验数据和交互，Laboratory 嵌入已有实验入口并提供独立打开的链接。受站点策略限制的面板可以只提供链接。
+
 ## 本地维护和发布
 
 Node.js 24 提供 SQLite。首次运行脚本或启动网站时，项目会以当前配置创建 `local-content/city.sqlite`，后续启动会读取数据库。表结构在 `src/db/schema.ts`，初始化数据和读取逻辑在 `src/db/content.ts`。

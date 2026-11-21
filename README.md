@@ -1,6 +1,6 @@
 # White Night City / 白夜城
 
-当前版本为 **0.18.0**。英文、桌面优先的个人主页。左侧六处用于科研，右侧六处用于个人内容，Dispatch 位于光暗交界。小猫带访客到入口，随后可探索地下房间或打开 Dispatch 大屏。
+当前版本为 **0.22.0**。支持桌面和手机的英文个人主页。左侧六处用于科研，右侧六处用于个人内容，Dispatch 位于光暗交界。小猫带访客到入口，随后可探索地下房间或打开 Dispatch 大屏。
 
 ## 本地运行
 
@@ -22,13 +22,23 @@ npm run preview
 
 `dist/` 是静态构建产物，包含页面、楼栋 JSON 和照片墙引用的图片。首次启动会在 `local-content/` 初始化 SQLite。数据库和照片随这个目录一起备份。
 
+## 外部访问
+
+无独立域名时，可在腾讯云 EdgeOne Makers 导入 GitHub 的 `main` 分支。选择 Node.js 24.11.0，使用 `npm ci` 安装、`npm run build` 构建，发布目录为 `dist`。Makers 分配项目子域名，中国大陆网络需通过控制台生成有效期 3 小时的预览链接。需要持续分享时可绑定自己的域名，或使用 Cloudflare Pages 的 `*.pages.dev` 地址并从目标网络验证访问。 [Makers 构建配置](https://pages.edgeone.ai/zh/document/build-guide) · [Makers 域名规则](https://pages.edgeone.ai/zh/document/domain-overview) · [Cloudflare Pages 的 Astro 指南](https://developers.cloudflare.com/pages/framework-guides/deploy-an-astro-site/)
+
+公开版从 Git 检出直接构建。它展示城市、公开记录和可在浏览器中游玩的 Companion。本机的考勤、Codex 会话、Skills、训记和计划数据由环回地址上的开发工作台读取。把本机照片或记录发布到公开版时，使用专门准备的公开内容目录。
+
+## 设计与模块
+
 楼名默认使用 Cinzel，界面与等宽文字默认使用 IBM Plex Mono。本地的 **Settings → Design fonts** 提供 40 个独立设置，用边框标出当前场景的文字，**This view only** 可筛选这些设置。中文可独立选择系统字族。试选结果保存在当前浏览器。**Settings → Building layout** 可以为每栋楼设置施工状态和层数，新增层预留一个房间，已有楼层和房间保留。
 
 照片墙在 **Cabinet → B01 Places → City walks**，也可在同栋楼的其他照片墙房间查看。**Settings → Photo studio** 用于上传照片、日期和配文。
 
 楼栋、楼层、房间和照片的关系见 [内容模型](docs/content-model.md)。
 
-[Dispatch](http://127.0.0.1:4321/#dispatch) 提供 Activity、月度日程工作台和训记训练月历。Activity 上方是 GitHub 贡献日历和本地 Git 状态，下方是 Codex 用量。Codex 默认区间是上周一到本周日。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
+[Dispatch](http://127.0.0.1:4321/#dispatch) 提供 Activity、月度日程工作台和训记训练月历。Activity 上方是 GitHub 贡献日历和本地 Git 状态，下方是 Codex 用量。Codex 默认使用 [Biweekly Calendar](http://127.0.0.1:4321/#creations/services/biweekly) 中的当前双周。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
+
+[Laboratory → B01 Records → Experiments & code](http://127.0.0.1:4321/#projects/records/archive) 将 GitHub 仓库与实验面板放在同一个工作区。目录默认显示 Active，点击仓库名可打开站内展板或独立实验网站。[MM4 状态编码展板](http://127.0.0.1:4321/experiment-panels/hrl-imcbs-state-encoding/) 也有独立入口。
 
 本地开发版的 **Studio → B02 Skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill。开发预览自动采集活动，矩形树图显示频次，日志可追溯到会话与回合。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
 
@@ -36,7 +46,7 @@ npm run preview
 
 ## 城市与房间
 
-主场景是一片连续夜景。顶灯从画面中间斜照左侧，光束边缘形成明暗过渡。「白 WHITE」「NIGHT 夜」与楼房随照明改变颜色，夜空的彩色点阵沿横纵方向缓慢移动。
+主场景是一片连续夜景。顶灯从画面中间斜照左侧，光束边缘形成明暗过渡。左上角是白色竖排「白夜」。手机上横向滑动地图或通过 Index 选择楼栋，楼内可通过顶部楼层栏切换。
 
 | 科研 / Research | 生活 / After Hours |
 | --- | --- |

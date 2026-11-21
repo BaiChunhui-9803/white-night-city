@@ -1,5 +1,7 @@
 ---
 import Icon from './Icon.astro';
+import CopyLink from './CopyLink.astro';
+import CityReturn from './CityReturn.astro';
 ---
 <section id="city-interior" class="city-interior" aria-label="Building interior" aria-hidden="true" inert>
   <svg class="interior-architecture" viewBox="0 0 1180 820" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
@@ -13,12 +15,11 @@ import Icon from './Icon.astro';
       <path d="M555 552 382 820m306-268-73 268m196-268 19 268m102-268 133 268M707 144v-52m-68 0h136m111 52v-26m-46 0h92" />
     </g>
   </svg>
+  <CityReturn id="city-exit" />
   <header class="interior-header">
-    <a class="interior-exit" id="city-exit" href="/" aria-label="Back to city"><Icon name="arrow" size={16} /> City</a>
-    <nav id="interior-path" aria-label="Current location"></nav>
+    <div class="interior-location"><nav id="interior-path" aria-label="Current location"></nav><CopyLink /></div>
     <div class="interior-actions">
       <button type="button" class="icon-button" id="refresh-building" aria-label="Refresh building contents"><Icon name="reset" size={17} /></button>
-      <button type="button" class="icon-button" id="copy-place-link" aria-label="Copy location link"><Icon name="copy" size={16} /></button>
       <button type="button" class="icon-button" data-open-directory aria-label="Open settings"><Icon name="settings" size={18} /></button>
     </div>
   </header>

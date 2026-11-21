@@ -2,13 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { dispatch, places, type CityPlace } from '../data/world.ts';
-import { constructionLabels, MAX_BASEMENT_FLOORS, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
+import { dispatch, laboratoryPlaceholder, places, type CityPlace } from '../data/world.ts';
+import { researchProjects } from '../data/research-projects.ts';
+import { companionScene, constructionLabels, MAX_BASEMENT_FLOORS, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
 export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
 const mediaDirectory = () => join(contentDirectory(), 'photos');
 const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
+const citySchemaVersion = 10;
 
 type RoomSeed = Omit<Room, 'entries' | 'stage'>;
 type FloorSeed = Omit<Floor, 'rooms' | 'stage'> & { rooms: RoomSeed[] };
@@ -36,7 +38,8 @@ function seed(db: DatabaseSync) {
       place.accent, place.summary, place.introduction, JSON.stringify(place.cards));
     const floors: FloorSeed[] = place.id === 'interests' ? encounters : [{
       slug: 'records', level: 1, title: 'Records', description: place.summary,
-      rooms: [{ slug: 'archive', title: place.category, description: place.summary, kind: 'record' }],
+      rooms: [{ slug: 'archive', title: place.id === companionScene.building ? 'Personal connections' : place.category,
+        description: place.summary, kind: 'record' }],
     }];
     for (const floor of floors) {
       const { lastInsertRowid } = insertFloor.run(place.id, floor.slug, floor.level, floor.title, floor.description);
@@ -152,16 +155,102 @@ function moveAgency(db: DatabaseSync) {
   `);
 }
 
+function addExperimentPanels(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v7 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'panels')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v7 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v7 RENAME TO rooms;
+    INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT f.id, 'panel', COALESCE(MAX(r.position), -1) + 1, 'Panel', 'Experiment dashboards by repository and date.',
+      'record', 'panels', 'complete'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id
+    WHERE f.building_id = 'projects' AND f.slug = 'records' GROUP BY f.id;
+  `);
+}
+
+function mergeExperimentPanels(db: DatabaseSync) {
+  const rooms = db.prepare(`
+    SELECT r.id, r.slug FROM rooms r JOIN floors f ON f.id = r.floor_id
+    WHERE f.building_id = 'projects' AND f.slug = 'records'
+      AND (r.slug = 'archive' OR (r.slug = 'panel' AND r.workspace = 'panels'))
+  `).all();
+  const panel = rooms.find(({ slug }) => slug === 'panel');
+  if (!panel) return;
+  const archive = rooms.find(({ slug }) => slug === 'archive');
+  if (!archive) throw new Error('The Laboratory archive is unavailable.');
+  db.prepare('UPDATE timeline_entries SET room_id = ? WHERE room_id = ?').run(archive.id, panel.id);
+  db.prepare('DELETE FROM rooms WHERE id = ?').run(panel.id);
+}
+
+function addCompanionRoom(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v9 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'panels', 'companion')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v9 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v9 RENAME TO rooms;
+    INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT f.id, 'companion', COALESCE(MAX(r.position), -1) + 1, 'Companion', 'A quiet room for a cat that grows with your plans.',
+      'record', 'companion', 'construction'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id
+    WHERE f.building_id = 'links' AND f.slug = 'records' GROUP BY f.id;
+    UPDATE floors SET stage = 'construction' WHERE building_id = 'links' AND slug = 'records' AND stage = 'planned';
+    UPDATE buildings SET stage = 'construction' WHERE id = 'links' AND stage = 'planned';
+  `);
+  const outpost = places.find(({ id }) => id === companionScene.building)!;
+  db.prepare('UPDATE buildings SET category = ?, label = ?, summary = ?, introduction = ? WHERE id = ?')
+    .run(outpost.category, outpost.english, outpost.summary, outpost.introduction, outpost.id);
+}
+
+function addBiweeklyRoom(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v10 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'panels', 'companion', 'biweekly')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v10 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v10 RENAME TO rooms;
+    INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT f.id, 'biweekly', COALESCE(MAX(r.position), -1) + 1, 'Biweekly Calendar',
+      'Set the shared dates for each period and review Codex activity and companion growth.',
+      'record', 'biweekly', 'construction'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id
+    WHERE f.building_id = 'creations' AND f.slug = 'services' GROUP BY f.id;
+  `);
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
   const db = new DatabaseSync(join(directory, 'city.sqlite'));
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
-    if (db.prepare('PRAGMA user_version').get()?.user_version !== 6) {
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== citySchemaVersion) {
       db.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE');
       const version = Number(db.prepare('PRAGMA user_version').get()?.user_version);
-      if (!Number.isInteger(version) || version < 0 || version > 6) throw new Error('Unsupported city database schema version.');
+      if (!Number.isInteger(version) || version < 0 || version > citySchemaVersion) throw new Error('Unsupported city database schema version.');
       if (version === 0) {
         db.exec(schema);
         seed(db);
@@ -174,11 +263,13 @@ function database() {
       }
       if (version < 4) addDispatchBoard(db);
       if (version < 5) addAgency(db);
-      if (version < 6) {
-        moveAgency(db);
-        if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
-        db.exec('PRAGMA user_version = 6');
-      }
+      if (version < 6) moveAgency(db);
+      if (version < 7) addExperimentPanels(db);
+      if (version < 8) mergeExperimentPanels(db);
+      if (version < 9) addCompanionRoom(db);
+      if (version < 10) addBiweeklyRoom(db);
+      if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
+      db.exec(`PRAGMA user_version = ${citySchemaVersion}`);
       db.exec('COMMIT; PRAGMA foreign_keys = ON');
     }
     return db;
@@ -210,6 +301,16 @@ function withReservedFloors(floors: Floor[], count: number) {
   return floors;
 }
 
+function buildingCards(building: CityPlace['id'], serialized: string): CityPlace['cards'] {
+  const cards = JSON.parse(serialized) as CityPlace['cards'];
+  if (building === companionScene.building) return [{ label: 'COMPANION', title: 'A quiet room',
+    text: 'Visit a cat that grows as you complete your plans.', href: '/' + sceneHash(companionScene), linkText: 'Meet your companion' }, ...cards];
+  if (building !== 'projects') return cards;
+  const existing = cards.filter(({ label, title, text }) =>
+    label !== laboratoryPlaceholder.label || title !== laboratoryPlaceholder.title || text !== laboratoryPlaceholder.text);
+  return [...researchProjects, ...existing];
+}
+
 export function readCity() {
   const db = database();
   try {
@@ -222,7 +323,7 @@ export function readCity() {
     const records: CityRecord[] = buildings.map(({ ordinal, cards, floor_count, ...building }) => ({
       ...building,
       number: String(ordinal).padStart(2, '0'),
-      cards: JSON.parse(cards) as CityPlace['cards'],
+      cards: buildingCards(building.id, cards),
       floors: building.layout === 'board' ? [] : withReservedFloors(floors.filter((floor) => floor.building_id === building.id).map(({ id: floorId, building_id, ...floor }) => ({
         ...floor,
         rooms: rooms.filter((room) => room.floor_id === floorId).map(({ id: roomId, floor_id, ...room }) => ({

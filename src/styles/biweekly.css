@@ -1,0 +1,61 @@
+.biweekly-room .interior-lead h2 { font-size: clamp(36px, 5vw, 75px); }
+.biweekly-panel { --calendar-accent: #91c3b3; color: #dce8e3; display: grid; gap: 18px; padding-bottom: 20px; }
+.biweekly-calendar, .biweekly-records { min-width: 0; border: 1px solid #415957; background: #101b22; padding: clamp(13px, 1.7vw, 24px); }
+.biweekly-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.biweekly-panel h3 { font: 400 23px/1.35 var(--font-panel-heading); }
+.biweekly-toolbar nav, .biweekly-boundary > div { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.biweekly-toolbar button, .biweekly-boundary :is(button, input) {
+  padding: 5px 9px; min-height: 31px; color: #cfdfd8; background: #15282e; border: 1px solid #46665f; font: 11px/1.4 var(--font-button);
+}
+.biweekly-boundary input { font-family: var(--font-field); color-scheme: dark; }
+.biweekly-toolbar button:hover, .biweekly-boundary button:enabled:hover { border-color: var(--calendar-accent); }
+.biweekly-help, .biweekly-preview, .biweekly-status { color: var(--muted); font: 11px/1.55 var(--font-feedback); }
+.biweekly-help { margin-block: 6px 10px; }
+.biweekly-viewport { overflow-x: auto; padding: 0 12px; background: #0b171e; border: 1px solid #354f50; }
+.biweekly-track { position: relative; height: 112px; padding-block: 17px; cursor: grab; user-select: none; touch-action: pan-y; }
+.biweekly-viewport[data-drag='pan'] .biweekly-track, .biweekly-viewport[data-drag='pan'] button { cursor: grabbing; }
+.biweekly-viewport[data-drag='boundary'] .biweekly-track { cursor: ew-resize; }
+.biweekly-rail {
+  position: absolute; inset: auto 0 18px; height: 10px; border-top: 1px solid #63827c;
+  background: repeating-linear-gradient(90deg, #6d9a8a65 0 1px, transparent 1px 14px);
+}
+.biweekly-period {
+  position: absolute; inset: 16px auto auto var(--offset); width: var(--length); height: 60px; overflow: hidden; white-space: nowrap;
+  display: grid; align-content: center; gap: 4px; text-align: left; padding: 0 10px; color: #b8d0c8;
+  background: linear-gradient(180deg, #172a30, #14232b); border: 1px solid #365153; border-inline-end: 0;
+}
+.biweekly-period[data-adjusted='true'] { border-top-color: #a69169; }
+.biweekly-period[data-current='true'] { color: #d4f0e3; background: #1c393a; }
+.biweekly-period[aria-pressed='true'] { border-color: var(--calendar-accent); border-inline-end: 1px solid var(--calendar-accent); z-index: 1; }
+.biweekly-period:hover { background: #254246; }
+.biweekly-period strong { font: 13px/1.25 var(--font-date); }
+.biweekly-period small { font: 9px/1.2 var(--font-label); }
+.biweekly-period[data-compact='true'] { padding-inline: 2px; }
+.biweekly-period[data-compact='true'] strong { text-overflow: ellipsis; overflow: hidden; }
+.biweekly-divider {
+  position: absolute; inset: 9px auto auto var(--offset); translate: -50% 0; width: 18px; height: 90px; z-index: 2;
+  border: 0; padding: 0; background: none; color: #7c9e92; cursor: ew-resize !important; outline-offset: -1px;
+}
+.biweekly-divider::before, .biweekly-divider::after { content: ''; position: absolute; background: currentColor; left: 50%; translate: -50% 0; }
+.biweekly-divider::before { width: 1px; height: 100%; top: 0; }
+.biweekly-divider::after { width: 8px; height: 8px; rotate: 45deg; bottom: 5px; outline: 2px solid #0e1b22; }
+.biweekly-divider[data-custom='true'] { color: #d8b879; }
+.biweekly-divider:is([aria-pressed='true'], :hover, :focus-visible) { color: #b0efd6; background: #9cddc116; }
+.biweekly-boundary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 15px; margin-block-start: 11px; }
+.biweekly-boundary label { font: 11px/1.4 var(--font-label); }
+.biweekly-boundary button[type='submit'] { border-color: #7baf9d; }
+.biweekly-status { min-height: 17px; margin-block-start: 7px; }
+.biweekly-status[data-error='true'] { color: #edab9f; }
+.biweekly-records ol { list-style: none; margin: 9px 0 0 3px; padding: 0 0 0 13px; border-inline-start: 1px solid #3e625c; }
+.biweekly-entry { position: relative; }
+.biweekly-entry::before { content: ''; position: absolute; inset: 17px auto auto -17px; width: 7px; height: 7px; rotate: 45deg; background: #628e7f; }
+.biweekly-entry summary { padding: 9px 7px; border-bottom: 1px solid #334b4a; cursor: pointer; }
+.biweekly-entry-date { font: 12px/1.4 var(--font-date); color: #d5e8db; margin-inline-start: 5px; }
+.biweekly-entry-totals { margin-inline: 12px; color: var(--muted); font: 11px/1.5 var(--font-metrics); }
+.biweekly-current { display: inline-block; padding: 2px 6px; color: #a9dfc4; border: 1px solid #4c7668; font: 9px/1.4 var(--font-label); }
+.biweekly-entry-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; padding: 10px 7px 13px; }
+.biweekly-entry-info h4 { margin: 0; color: #cde5da; font: 400 14px/1.4 var(--font-panel-heading); }
+.biweekly-stats { display: flex; flex-wrap: wrap; gap: 7px 16px; margin-block: 7px; }
+.biweekly-stats dt { color: var(--muted); font: 10px/1.4 var(--font-label); }
+.biweekly-stats dd { color: #bde2d1; margin: 0; font: 13px/1.4 var(--font-metrics); }
+@media (max-width: 700px) { .biweekly-entry-info { grid-template-columns: minmax(0, 1fr); } }

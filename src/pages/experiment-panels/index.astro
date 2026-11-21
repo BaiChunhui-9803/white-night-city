@@ -1,0 +1,21 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { experimentPanelPath } from '../../data/experiment-panels';
+import { panelScene, sceneHash } from '../../data/interiors';
+import { experimentPanelTimeline } from '../../data/repository-catalog';
+import { readRepositoryCatalog } from '../../db/repository-catalog';
+
+const catalog = readRepositoryCatalog();
+const timeline = experimentPanelTimeline(catalog);
+---
+<BaseLayout title="Panel — White Night City" page="reading">
+  <section class="experiment-page">
+    <div class="experiment-navigation"><a class="text-link" href={'/' + sceneHash(panelScene)}>← Experiments &amp; code</a></div>
+    <h1>Experiment panels</h1>
+    <experiment-panel-index data-catalog={JSON.stringify(catalog)}>
+      <ol class="repo-static-list">{timeline.map((panel) => (
+        <li><a href={experimentPanelPath(panel.id)}>{panel.title}</a><time datetime={panel.publishedOn}>{panel.publishedOn}</time></li>
+      ))}</ol>
+    </experiment-panel-index>
+  </section>
+</BaseLayout>

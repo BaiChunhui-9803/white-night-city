@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { mock } from 'node:test';
+import { addCalendarDays, midnight, portalDay } from '../src/data/dispatch.ts';
+import { moveBiweeklyBoundary, readCurrentPeriod } from '../src/studio/dispatch-periods.ts';
+import { refreshServices } from '../src/data/refresh.ts';
+import { readRepositoryCatalog } from '../src/db/repository-catalog.ts';
+import { startAgencyCollectors } from '../src/studio/agency-collectors.ts';
+import { codexStats, trainingStats } from '../src/studio/dispatch-db.ts';
+import { agencyControls, noteRefresh, readRefreshSnapshot, saveRefreshControl, watchBackgroundRefresh } from '../src/studio/refresh-control.ts';
+import { activityReport } from '../src/studio/skills-db.ts';
+
+const work = resolve('work');
+mkdirSync(work, { recursive: true });
+using fixture = mkdtempDisposableSync(join(work, 'agency-test-'));
+process.env.WNC_CONTENT_DIR = join(fixture.path, 'content');
+process.env.WNC_CODEX_HOME = join(fixture.path, 'codex');
+process.env.WNC_USER_SKILLS = join(fixture.path, 'skills');
+process.env.WNC_GITHUB_TOKEN = 'github-fixture';
+process.env.XUNJI_TRAINING_KEY = 'training-fixture';
+delete process.env.WNC_SKILL_AUTOCOLLECT;
+const today = portalDay();
+const regular = readCurrentPeriod();
+const extended = addCalendarDays(regular.from, -3);
+moveBiweeklyBoundary(regular.id, extended, regular.from);
+const at = Date.now();
+const thread = '01a1eb6e-5e4f-7d02-a459-636f8ddcd015';
+const turn = '01a1eb6e-4e8f-7d02-a459-636f8ddcd014';
+const file = join(process.env.WNC_USER_SKILLS, 'local-fixture', 'SKILL.md');
+mkdirSync(join(file, '..'), { recursive: true });
+writeFileSync(file, '---\nname: local-fixture\ndescription: Agency test\n---\n');
+const event = (payload, time = at) => JSON.stringify({ timestamp: new Date(time).toISOString(), type: 'event_msg', payload });
+const sessions = join(process.env.WNC_CODEX_HOME, 'sessions');
+mkdirSync(sessions, { recursive: true });
+writeFileSync(join(sessions, `rollout-fixture-${thread}.jsonl`), [
+  event({ type: 'task_started', turn_id: turn }), event({ type: 'user_message', message: 'Question' }),
+  event({ type: 'item_completed', turn_id: turn, item: { type: 'CommandExecution', status: 'completed', exit_code: 0, parsed_cmd: [{ type: 'read', path: file }] } }),
+  event({ type: 'task_complete', turn_id: turn, last_agent_message: 'Answer' }), '',
+].join('\n'));
+const extendedThread = '01a1eb6e-5e4f-7d02-a459-636f8ddcd066';
+const extendedTime = midnight(extended) + 3_600_000;
+writeFileSync(join(sessions, `rollout-extended-${extendedThread}.jsonl`), [
+  event({ type: 'task_started', turn_id: turn }, extendedTime),
+  event({ type: 'user_message', message: 'Earlier question' }, extendedTime + 1),
+  event({ type: 'task_complete', turn_id: turn, last_agent_message: 'Earlier answer' }, extendedTime + 2), '',
+].join('\n'));
+
+const slug = 'BaiChunhui-9803/hex-research-platform';
+const pushed = new Date(midnight(today)).toISOString();
+const profilePage = Array.from({ length: 365 }, (_, index) => {
+  const date = addCalendarDays(today, index - 364);
+  return `<td class="ContributionCalendar-day" id="d-${index}" data-date="${date}" data-level="0"></td><tool-tip for="d-${index}">No contributions</tool-tip>`;
+}).join('\n');
+const net = new Set();
+const fetcher = mock.method(globalThis, 'fetch', async (address, options) => {
+  const url = new URL(address);
+  if (url.hostname === 'trains.xunjiapp.cn') {
+    net.add('training');
+    assert.deepEqual(JSON.parse(options.body), { schema_version: 'train_open_api_v2', datestr: today, include_full_data: false });
+    return Response.json({ res: { trains: [] } });
+  }
+  if (url.hostname === 'github.com') { net.add('calendar'); return new Response(profilePage); }
+  if (url.pathname.endsWith('/commits')) {
+    net.add('commits');
+    return Response.json([{ sha: 'f'.repeat(40), commit: { committer: { date: pushed }, message: 'A commit' } }]);
+  }
+  if (url.pathname.startsWith('/users/')) {
+    net.add('catalogue');
+    return Response.json([{ full_name: slug, name: 'hex-research-platform', private: false, pushed_at: pushed }]);
+  }
+  return Response.json({ full_name: 'BaiChunhui-9803/HRL-IMCBS', private: true, pushed_at: pushed });
+});
+
+for (const [id, service] of Object.entries(refreshServices)) assert.ok(saveRefreshControl(id, true, service.seconds));
+const stop = startAgencyCollectors();
+try {
+  const deadline = Date.now() + 4000;
+  while (agencyControls().some(({ lastRun }) => !lastRun) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([...net].sort(), ['calendar', 'catalogue', 'commits', 'training']);
+  assert.equal(agencyControls().length, 6);
+  assert.ok(agencyControls().every(({ lastRun }) => lastRun?.outcome === 'success'));
+  assert.ok(readRefreshSnapshot('github-calendar', 'BaiChunhui-9803').days[today]);
+  assert.equal(readRefreshSnapshot('github-commits', slug.toLowerCase()).commits.length, 1);
+  assert.equal(readRepositoryCatalog().repositories.find(({ repository }) => repository === slug).pushedAt, pushed);
+  assert.equal(trainingStats({ from: today, to: today }, true).checkedDays, 1);
+  const tasks = codexStats(readCurrentPeriod()).tasks;
+  assert.equal(tasks.find(({ id }) => id === thread).exchanges, 1);
+  assert.equal(tasks.find(({ id }) => id === extendedThread).exchanges, 1);
+  assert.equal(activityReport(7).ranking.find(({ name }) => name === 'local-fixture').count, 1);
+} finally { stop(); fetcher.mock.restore(); }
+
+mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+let runs = 0;
+noteRefresh('codex-skills', 'success');
+const stopClock = watchBackgroundRefresh('codex-skills', async () => { runs++; noteRefresh('codex-skills', 'success'); }, { keepAlive: true });
+try {
+  mock.timers.tick(15_000);
+  assert.equal(runs, 0);
+  mock.timers.tick(15_000);
+  assert.equal(runs, 1);
+  await Promise.resolve();
+  assert.ok(saveRefreshControl('codex-skills', false, 30));
+  mock.timers.tick(30_000);
+  assert.equal(runs, 1);
+  assert.ok(saveRefreshControl('codex-skills', true, 30));
+  mock.timers.tick(15_000);
+  assert.equal(runs, 2);
+} finally { stopClock(); mock.timers.reset(); }
+console.log('All six Agency collectors ran with no browser, wrote fresh results and honored the timer and enabled setting.');

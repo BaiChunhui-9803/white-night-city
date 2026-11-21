@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, mkdtempDisposableSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { archiveSkill, catalogue, createSkill, readSkill, restoreSkill, saveSkill } from '../src/studio/codex-skills.ts';
 import { skillTurnGroup, syncActivity } from '../src/studio/codex-activity.ts';
@@ -83,9 +84,9 @@ assert.equal(result.total, 2);
 assert.equal(result.activeSkills, 1);
 assert.equal(result.ranking[0].name, 'fixture-reading');
 
-function shell(command, output) {
+function shell(command, output, status = 'completed', exitCode = 0) {
   return record({ type: 'item_completed', item: {
-    type: 'CommandExecution', status: 'completed', exit_code: 0, parsed_cmd: [{ type: 'unknown' }],
+    type: 'CommandExecution', status, exit_code: exitCode, parsed_cmd: [{ type: 'unknown' }],
     command: ['powershell.exe', '-Command', command], aggregated_output: output,
   } });
 }
@@ -101,6 +102,23 @@ const backfilled = activityReport(7, now, 'all', id);
 assert.equal(backfilled.total, 3);
 assert.ok(backfilled.log.rows.some((row) => row.turnId === 'alternate-read' && row.method === 'powershell-read'));
 assert.equal(activityReport(7, now, 'skill-selected').total, 1);
+
+const batchRead = `Get-Content -Raw -Encoding utf8 '${file}'; git status --short; rg --files -g 'AGENTS.md'`;
+appendFileSync(log, turn('failed-batch-read') + shell(batchRead, edited + '\n## main\n', 'failed', 1)
+  + turn('failed-batch-no-read') + shell(batchRead, 'Get-Content failed\n' + edited, 'failed', 1)
+  + turn('unverified-later-read') + shell('Get-Date; ' + batchRead, edited, 'failed', 1));
+const processed = skillsDatabase();
+try {
+  const stat = statSync(log);
+  const key = createHash('sha256').update('rollout-test-one.jsonl').digest('hex');
+  processed.prepare('UPDATE skill_capture_offsets SET byte_offset = ?, modified_ms = ?, parser_version = 0 WHERE file_key = ?')
+    .run(stat.size, Math.trunc(stat.mtimeMs), key);
+} finally { processed.close(); }
+assert.equal((await syncActivity(now)).added, 1, 'An old cursor is replayed and the proven read in the failed batch is recovered.');
+assert.equal((await syncActivity(now)).added, 0, 'The recovered evidence is deduplicated on later syncs.');
+const recovered = activityReport(7, now, 'skill-file-read', id).log.rows;
+assert.ok(recovered.some((row) => row.turnId === 'failed-batch-read' && row.method === 'powershell-read' && row.threadId === threadId));
+assert.ok(!recovered.some((row) => ['failed-batch-no-read', 'unverified-later-read'].includes(row.turnId)));
 
 const xunjiId = createSkill(markdown.replace('fixture-reading', 'xunji-all-skills'));
 const xunjiFile = join(userRoot, 'xunji-all-skills', 'SKILL.md');

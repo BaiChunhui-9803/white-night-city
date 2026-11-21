@@ -1,9 +1,8 @@
 import { dateCount, validDay, type GitHubCalendar } from '../data/dispatch.ts';
-import { noteRefresh, refreshControl } from './refresh-control.ts';
+import { noteRefresh, readRefreshSnapshot, refreshControl, storeRefreshSnapshot } from './refresh-control.ts';
 
 const user = 'BaiChunhui-9803';
 const endpoint = 'https://github.com/users/' + user + '/contributions';
-let snapshot: GitHubCalendar | undefined;
 let pending: Promise<GitHubCalendar> | undefined;
 
 function attribute(tag: string, name: string) {
@@ -41,6 +40,7 @@ export function parseGitHubCalendar(html: string) {
 
 export async function readGitHubCalendar(force = false) {
   if (pending) return pending;
+  const snapshot = savedGitHubCalendar();
   if (!force) {
     const policy = refreshControl('github-calendar');
     if (snapshot && (!policy.enabled || Date.now() - (policy.lastRun?.at ?? Date.parse(snapshot.checkedAt)) < policy.seconds * 1000)) return snapshot;
@@ -56,16 +56,21 @@ export async function readGitHubCalendar(force = false) {
     if (!response.ok) throw new Error('GitHub contribution calendar unavailable.');
     const html = await response.text();
     if (html.length > 1_000_000) throw new Error('GitHub returned an oversized contribution calendar.');
-    snapshot = { user, ...parseGitHubCalendar(html), checkedAt: new Date().toISOString(), stale: false };
+    const latest = { user, ...parseGitHubCalendar(html), checkedAt: new Date().toISOString(), stale: false };
+    storeRefreshSnapshot('github-calendar', user, latest);
     noteRefresh('github-calendar', 'success');
-    return snapshot;
+    return latest;
   })().catch((error: unknown) => {
     noteRefresh('github-calendar', 'failed');
-    if (snapshot) {
-      snapshot = { ...snapshot, stale: true };
-      return snapshot;
-    }
+    if (snapshot) return { ...snapshot, stale: true };
     throw error;
   }).finally(() => { pending = undefined; });
   return pending;
+}
+
+export function savedGitHubCalendar() {
+  const snapshot = readRefreshSnapshot<GitHubCalendar>('github-calendar', user);
+  if (!snapshot) return undefined;
+  const last = refreshControl('github-calendar').lastRun;
+  return { ...snapshot, stale: last?.outcome === 'failed' && last.at >= Date.parse(snapshot.checkedAt) };
 }

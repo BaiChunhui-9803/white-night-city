@@ -3,7 +3,7 @@ import { categories, dayMilliseconds, type Dates, type TaskCategory } from '../d
 import { element } from '../scripts/render-record';
 import { metricAmount } from './dispatch-sunburst';
 
-const colors: Record<TaskCategory, string> = { research: '#ee8078', minigame: '#f0c85f', misc: '#72a6f4' };
+const colorFor = (id: TaskCategory) => categories[id].color;
 const ids = Object.keys(categories) as TaskCategory[];
 const dateLabel = new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 const percent = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 });
@@ -19,20 +19,41 @@ function gradient(shares: NonNullable<WorkReport['shares']>) {
     position += shares[id] * 100;
     const next = present[index + 1];
     blend = next && (id === 'minigame' || next === 'minigame') ? Math.min(.7, shares[id] * 15, shares[next] * 15) : 0;
-    stops.push(`${colors[id]} ${start}%`, `${colors[id]} ${position - blend}%`);
+    stops.push(`${colorFor(id)} ${start}%`, `${colorFor(id)} ${position - blend}%`);
   }
   return 'linear-gradient(90deg, ' + stops.join(', ') + ')';
 }
 
-function roundedShares(shares: NonNullable<WorkReport['shares']>) {
-  const parts = ids.map((id) => {
-    const scaled = shares[id] * 1000;
+export function shareDisplay(segments: { name: string; color: string; share: number }[], background?: string) {
+  const parts = segments.map(({ share }, index) => {
+    const scaled = share * 1000;
     const whole = Math.floor(scaled);
-    return { id, whole, remainder: scaled - whole };
+    return { index, whole, remainder: scaled - whole };
   });
   const remaining = 1000 - parts.reduce((sum, { whole }) => sum + whole, 0);
   parts.sort((a, b) => b.remainder - a.remainder);
-  return new Map(parts.map(({ id, whole }, index) => [id, (whole + Number(index < remaining)) / 1000]));
+  const labels = new Map(parts.map(({ index, whole }, rank) => [index, percent.format((whole + Number(rank < remaining && segments[index].share > 0)) / 1000)]));
+  const display = element('span', 'work-share-display');
+  const legend = element('span', 'work-share-legend');
+  const bar = element('span', 'work-mix-bar');
+  if (background) bar.style.backgroundImage = background;
+  for (const [index, segment] of segments.entries()) {
+    const title = segment.name + ' · ' + labels.get(index);
+    const label = element('span', '', segment.name);
+    label.style.setProperty('--share-color', segment.color);
+    label.title = title;
+    legend.append(label);
+    if (!segment.share) continue;
+    const fill = element('span', 'work-share-segment', labels.get(index));
+    fill.style.setProperty('--share-width', segment.share * 100 + '%');
+    if (!background) fill.style.background = segment.color;
+    fill.toggleAttribute('data-small', segment.share < .09);
+    fill.title = title;
+    bar.append(fill);
+  }
+  bar.setAttribute('aria-label', segments.map(({ name }, index) => name + ' ' + labels.get(index)).join(', '));
+  display.append(legend, bar);
+  return display;
 }
 
 function clock(offset: number) {
@@ -131,7 +152,7 @@ function timelineDay(day: WorkDay, titles: WorkReport['conversationTitles'], bin
   chart.append(work);
   for (const id of ids) {
     const lane = element('div', 'work-timeline-lane');
-    lane.append(...day.activity[id].map(({ from, to, conversationIds }) => piece([from, to], colors[id], categories[id].title, bind,
+    lane.append(...day.activity[id].map(({ from, to, conversationIds }) => piece([from, to], colorFor(id), categories[id].title, bind,
       conversationIds.map((id) => titles[id] || 'Codex task ' + id.slice(-6)))));
     chart.append(lane);
   }
@@ -146,12 +167,12 @@ function timelineDay(day: WorkDay, titles: WorkReport['conversationTitles'], bin
   return row;
 }
 
-export function createWorkAnalysis() {
+export function createWorkAnalysis(personal: HTMLElement) {
   const summary = element('figure', 'dispatch-chart work-mix');
   summary.append(element('figcaption', '', 'Work-weighted focus'));
   const mix = element('div', 'work-mix-body');
   const formula = element('p', 'work-mix-rule', `${workWeights.work} at work · ${workWeights.off} off work`);
-  summary.append(mix, formula);
+  summary.append(mix, formula, personal);
   const details = element('details', 'dispatch-details work-timeline-details');
   const timeline = element('div', 'work-timeline');
   const tooltip = timelineTooltip();
@@ -172,7 +193,7 @@ export function createWorkAnalysis() {
     const subset = report.days.slice(page * pageSize, (page + 1) * pageSize);
     const head = element('div', 'work-timeline-head');
     const legend = element('div', 'work-timeline-legend');
-    for (const [label, color] of [['At work', 'var(--timeline-work)'], ['Off work', 'var(--timeline-off)'], ...ids.map((id) => [categories[id].title, colors[id]])]) {
+    for (const [label, color] of [['At work', 'var(--timeline-work)'], ['Off work', 'var(--timeline-off)'], ...ids.map((id) => [categories[id].title, colorFor(id)])]) {
       const item = element('span', '', label);
       const mark = element('i', '');
       mark.style.backgroundColor = color;
@@ -209,21 +230,7 @@ export function createWorkAnalysis() {
   function draw() {
     const shares = report?.shares;
     if (!shares) mix.replaceChildren(element('p', 'dispatch-muted', report ? 'No Codex activity in this range.' : message));
-    else {
-      const bar = element('div', 'work-mix-bar');
-      bar.style.backgroundImage = gradient(shares);
-      bar.setAttribute('aria-hidden', 'true');
-      const list = element('dl', 'work-mix-list');
-      const labels = roundedShares(shares);
-      for (const id of ids) {
-        const item = element('div', '');
-        const label = element('dt', '', categories[id].title);
-        label.style.setProperty('--category-color', colors[id]);
-        item.append(label, element('dd', '', percent.format(labels.get(id)!)));
-        list.append(item);
-      }
-      mix.replaceChildren(bar, list);
-    }
+    else mix.replaceChildren(shareDisplay(ids.map((id) => ({ name: categories[id].title, color: colorFor(id), share: shares[id] })), gradient(shares)));
     drawTimeline();
   }
   details.addEventListener('keydown', (event) => {

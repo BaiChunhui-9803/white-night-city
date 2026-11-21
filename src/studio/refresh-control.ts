@@ -17,6 +17,10 @@ function database() {
       CREATE TABLE IF NOT EXISTS refresh_runs (
         service TEXT PRIMARY KEY, at_ms INTEGER NOT NULL, outcome TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS refresh_snapshots (
+        service TEXT NOT NULL, resource TEXT NOT NULL, body TEXT NOT NULL,
+        PRIMARY KEY (service, resource)
+      ) STRICT;
     `);
     return db;
   } catch (error) {
@@ -75,7 +79,26 @@ export function noteRefresh(id: RefreshService, outcome: RefreshOutcome) {
   } catch { /* Status writes are secondary to the service data. */ }
 }
 
-export function watchBackgroundRefresh(id: RefreshService, refresh: () => Promise<unknown>, options: { keepAlive?: boolean; onError?: () => void } = {}) {
+export function readRefreshSnapshot<T>(service: RefreshService, resource: string): T | undefined {
+  const db = database();
+  try {
+    const row = db.prepare('SELECT body FROM refresh_snapshots WHERE service = ? AND resource = ?').get(service, resource);
+    return typeof row?.body === 'string' ? JSON.parse(row.body) as T : undefined;
+  } catch { return undefined; }
+  finally { db.close(); }
+}
+
+export function storeRefreshSnapshot(service: RefreshService, resource: string, value: unknown) {
+  const db = database();
+  try {
+    db.prepare(`INSERT INTO refresh_snapshots VALUES (?, ?, ?)
+      ON CONFLICT(service, resource) DO UPDATE SET body = excluded.body`).run(service, resource, JSON.stringify(value));
+  } finally { db.close(); }
+}
+
+export function watchBackgroundRefresh(id: RefreshService, refresh: () => Promise<unknown>, options: {
+  keepAlive?: boolean; onError?: () => void; needsInitial?: () => boolean;
+} = {}) {
   const policyCheckMs = 15_000;
   let attempted = 0;
   let stopped = false;
@@ -89,14 +112,18 @@ export function watchBackgroundRefresh(id: RefreshService, refresh: () => Promis
     if (stopped) return;
     try {
       const policy = refreshControl(id);
-      const remaining = policy.seconds * 1000 - (Date.now() - Math.max(attempted, policy.lastRun?.at ?? 0));
+      const initial = !attempted && policy.enabled && options.needsInitial?.();
+      const remaining = initial ? 0 : policy.seconds * 1000 - (Date.now() - Math.max(attempted, policy.lastRun?.at ?? 0));
       if (!policy.enabled || remaining > 0) {
         schedule(policy.enabled ? Math.min(remaining, policyCheckMs) : policyCheckMs);
         return;
       }
       attempted = Date.now();
       await refresh();
-    } catch { options.onError?.(); }
+    } catch {
+      noteRefresh(id, 'failed');
+      options.onError?.();
+    }
     schedule();
   }
   void tick();

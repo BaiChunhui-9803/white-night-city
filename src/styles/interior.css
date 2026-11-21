@@ -28,10 +28,9 @@
   border-bottom: 1px solid #33444d;
   margin-inline: clamp(25px, 4.1vw, 84px);
 }
-.interior-exit, #interior-path { font: 11px/1.6 var(--font-breadcrumb); color: var(--muted); }
-.interior-exit { display: inline-flex; align-items: center; gap: 9px; justify-self: start; }
-.interior-exit svg { rotate: 180deg; }
-.interior-exit:hover, #interior-path a:hover { color: var(--ink); }
+.interior-header > .interior-location { grid-column: 2; }
+#interior-path { font: 11px/1.6 var(--font-breadcrumb); color: var(--muted); }
+#interior-path a:hover { color: var(--ink); }
 #interior-path { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: center; gap: 4px 10px; }
 #interior-name { color: var(--ink); font: 400 clamp(18px, 2vw, 30px)/1.1 var(--font-building-name); }
 #interior-path > :not(:first-child)::before { content: '/'; content: '/' / ''; margin-right: 12px; color: #738894; }
@@ -56,11 +55,11 @@
 .interior-lead > p:not(.eyebrow), .wall-description { color: var(--muted); max-width: 54ch; font-family: var(--font-introduction); }
 .interior-lead { padding-bottom: 24px; }
 .city-interior[data-interior-view='basement'] .interior-content { display: grid; overflow: hidden; padding-bottom: 0; }
-.basement { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; max-width: 1100px; }
+.basement { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
 .basement-header { display: flex; align-items: end; justify-content: space-between; gap: 10px; padding-bottom: 12px; }
 .basement-header .eyebrow { color: var(--room-accent); }
-.basement-header h2 { font: 400 clamp(31px, 4.5vw, 66px)/1.1 var(--font-interior-title); margin-top: 6px; }
 .basement-hint { color: var(--muted); font: 10px/1.5 var(--font-shortcut); padding: 0 4px 3px 0; }
+.basement-touch { display: none; }
 .basement-viewport {
   position: relative;
   min-height: 0;

@@ -19,3 +19,9 @@
   .agency-row { grid-template-columns: minmax(0, 1fr) auto auto; }
   .agency-last { grid-column: 1 / -1; }
 }
+@media (max-width: 420px) {
+  .agency-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .agency-row > div:first-child { grid-column: 1 / -1; }
+  .agency-row select, .agency-reload { min-height: 40px; }
+  .agency-toggle { min-height: 40px; }
+}

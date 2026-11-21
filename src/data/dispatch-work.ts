@@ -33,6 +33,7 @@ export interface WorkDay {
 
 export interface WorkReport {
   shares: Record<TaskCategory, number> | null;
+  conversationShares: Record<string, number>;
   days: WorkDay[];
   conversationTitles: Record<string, string>;
   missingHolidayYear: boolean;

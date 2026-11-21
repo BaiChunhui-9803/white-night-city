@@ -5,18 +5,21 @@ import CityInterior from '../components/CityInterior.astro';
 import ModuleSidebar from '../components/ModuleSidebar.astro';
 import Icon from '../components/Icon.astro';
 import WorldMark from '../components/WorldMark.astro';
+import CopyLink from '../components/CopyLink.astro';
 import { readCity } from '../db/content';
 import { constructionLabels } from '../data/interiors';
 const { records: places, version } = readCity();
 const first = places.find((place) => place.id === 'about') ?? places[0];
 ---
-<BaseLayout>
+<BaseLayout title="白夜">
   <section class="night-city" id="night-city" data-record-version={version} data-journey="idle" data-view="city" aria-labelledby="world-title">
-    <h1 class="sr-only" id="world-title">White Night City</h1>
     <div id="city-exterior" class="city-exterior">
     <div class="city-map"><CityScene places={places} /></div>
     <header class="game-hud">
-      <a class="world-brand" href="/" aria-label="White Night City home"><WorldMark size={31} /><span>WHITE NIGHT CITY</span></a>
+      <h1 class="city-title-glyphs" id="world-title" lang="zh-CN">
+        <span class="city-lettering-han city-lettering-white">白</span><span class="city-lettering-han city-lettering-night">夜</span>
+      </h1>
+      <div class="city-wordmark"><a class="world-brand" href="/" aria-label="White Night City home"><WorldMark size={31} /></a><CopyLink href="/" /></div>
       <div class="world-compass" aria-hidden="true"><span>W</span>{places.map((place) => <i data-compass={place.id} class:list={{ 'is-selected': place.id === 'about' }}>{place.number}</i>)}<span>E</span></div>
       <button class="city-settings" type="button" data-open-directory aria-label="Open settings"><Icon name="settings" size={17} /><span>Settings</span></button>
     </header>
@@ -35,7 +38,7 @@ const first = places.find((place) => place.id === 'about') ?? places[0];
         <div><p id="journey-status">Choose a building.</p><p id="journey-detail">The cat will lead you to its door.</p><button type="button" class="text-link" id="retry-visit" hidden>Try this door again <Icon name="reset" size={12} /></button><a class="text-link" id="journey-fallback" href="/reading/" hidden>Open the text index <Icon name="external" size={12} /></a></div>
       </div>
     </div>
-    <footer class="game-footer"><div class="city-key-hints"><span><kbd>←</kbd><kbd>→</kbd> Select</span><span><kbd>M</kbd> Index</span><span><kbd>Esc</kbd> Settings</span></div><a href="/reading/" class="text-index-link">Text index <Icon name="external" size={11} /></a></footer>
+    <footer class="game-footer"><div class="city-key-hints"><span><kbd>←</kbd><kbd>→</kbd> Select</span><span><kbd>M</kbd> Index</span><span><kbd>Esc</kbd> Settings</span></div><span class="city-map-hint">Swipe the map ↔</span><a href="/reading/" class="text-index-link">Text index <Icon name="external" size={11} /></a></footer>
     <noscript><div class="noscript-note">The city walk needs JavaScript. <a href="/reading/">Read all twelve records in the text index.</a></div></noscript>
     </div>
     <CityInterior />

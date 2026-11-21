@@ -97,7 +97,7 @@ function makeChart(metric: Metric, title: string, tasks: TaskStats[]) {
     let cursor = angle;
     for (const [index, task] of group.entries()) {
       const stop = cursor + task[metric] / total * TAU;
-      segment(svg, ringSector(cursor, stop, 77, 103), `hsl(${palette.hue} ${35 + index % 3 * 7}% ${43 + index % 4 * 7}%)`,
+      segment(svg, ringSector(cursor, stop, 77, 103), `color-mix(in srgb, ${palette.color} ${78 - index % 4 * 12}%, #17252d)`,
         task.title + ': ' + metricAmount(metric, task[metric]), show(task.title, task[metric], 'TASK'), reset);
       cursor = stop;
     }

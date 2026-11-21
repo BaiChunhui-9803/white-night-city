@@ -1,7 +1,7 @@
 import '../styles/dispatch.css';
 import { addCalendarDays, dateCount, type GitActivity, type GitHubCalendar } from '../data/dispatch';
 import { element } from '../scripts/render-record';
-import { watchVisibleRefresh } from './refresh-client';
+import { watchSavedRefresh } from './refresh-client';
 
 const monthName = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
 const beijingTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
@@ -49,6 +49,7 @@ export function mountDispatchGit(target: HTMLElement) {
   status.setAttribute('role', 'status');
   const content = element('div', '');
   content.append(gitHeatmap(undefined), workingTree(undefined));
+  let displayed: string | undefined;
   section.append(header, status, content);
   target.append(section);
 
@@ -58,12 +59,16 @@ export function mountDispatchGit(target: HTMLElement) {
     status.textContent = 'Reading GitHub contributions and the local working tree…';
     const { local, profile } = await loadGitActivity(lifetime.signal, force);
     if (lifetime.signal.aborted || !section.isConnected) return;
-    content.replaceChildren(gitHeatmap(profile), workingTree(local));
+    const key = JSON.stringify([profile?.checkedAt, profile?.stale, local?.branch, local?.upstream, local?.ahead, local?.behind, local?.changed, local?.untracked]);
+    if (key !== displayed) {
+      displayed = key;
+      content.replaceChildren(gitHeatmap(profile), workingTree(local));
+    }
     status.textContent = profile ? 'Git activity updated.' : 'GitHub contributions are unavailable. Use Refresh Git to retry.';
     refresh.disabled = false;
   }
   refresh.addEventListener('click', () => void load(true), { signal: lifetime.signal });
-  watchVisibleRefresh('github-calendar', lifetime.signal, load);
+  watchSavedRefresh(lifetime.signal, load);
   void load();
   return () => lifetime.abort();
 }
@@ -150,15 +155,20 @@ export function mountLaboratoryGit(target: HTMLElement) {
   const history = element('div', '');
   history.append(status);
   target.append(history);
+  let displayed = '';
   async function load() {
     try {
       const data = await profileCalendar(lifetime.signal);
-      if (target.isConnected && !lifetime.signal.aborted) history.replaceChildren(gitHeatmap(data));
+      const key = data.checkedAt + String(data.stale);
+      if (target.isConnected && !lifetime.signal.aborted && key !== displayed) {
+        displayed = key;
+        history.replaceChildren(gitHeatmap(data));
+      }
     } catch {
       if (!lifetime.signal.aborted && status.isConnected) status.textContent = 'GitHub contributions are unavailable.';
     }
   }
-  watchVisibleRefresh('github-calendar', lifetime.signal, load);
+  watchSavedRefresh(lifetime.signal, load);
   void load();
   return () => lifetime.abort();
 }

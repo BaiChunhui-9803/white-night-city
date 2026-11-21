@@ -1,15 +1,19 @@
 import '../styles/dispatch.css';
-import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, twoCalendarWeeks, validDay,
+import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, validDay,
   type AgendaItem, type Dates, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
 import type { WorkReport } from '../data/dispatch-work';
+import { activeBiweeklyPeriod, biweeklyChangeKey } from '../data/biweekly';
+import type { PersonalDirection } from '../data/dispatch-directions';
 import { codexRecency, recencyScale } from '../data/codex-recency';
 import { agencyScene, sceneHash } from '../data/interiors';
 import { refreshLabel, refreshServices, type RefreshControl, type RefreshService } from '../data/refresh';
 import { element } from '../scripts/render-record';
+import { setPageQuery } from '../scripts/copy-link';
 import { showAgenda } from './dispatch-agenda-ui';
 import { mountAttendance } from './dispatch-attendance-ui';
 import { mountDispatchGit } from './dispatch-git-ui';
-import { metricAmount, renderSunbursts } from './dispatch-sunburst';
+import { renderSunbursts } from './dispatch-sunburst';
+import { activityTotals, createDirections, personalOptions } from './dispatch-directions-ui';
 import { showTraining } from './dispatch-training-ui';
 import { createWorkAnalysis } from './dispatch-work-ui';
 import { onRefreshSettingsChange, readAgencyState } from './refresh-client';
@@ -44,7 +48,7 @@ export function mountDispatch(board: HTMLElement) {
         <label>From <input name="from" type="date" required /></label>
         <label>To <input name="to" type="date" required /></label>
         <button type="submit" class="dispatch-button">Apply dates</button>
-        <button type="button" data-range-preset class="dispatch-button">Two calendar weeks</button>
+        <button type="button" data-range-preset class="dispatch-button">Current biweekly period</button>
       </form>
       <div class="dispatch-month" data-training-month hidden></div>
       <div class="dispatch-actions"></div>
@@ -66,9 +70,13 @@ export function mountDispatch(board: HTMLElement) {
   const toInput = datesForm.elements.namedItem('to') as HTMLInputElement;
   const lifetime = new AbortController();
   const now = portalDay();
-  let codexDates = twoCalendarWeeks(now);
+  let codexDates: Dates = activeBiweeklyPeriod(new Map(), now);
   const currentMonth = now.slice(0, 7);
   const view = new URLSearchParams(location.search);
+  const requestedFrom = view.get('from') ?? '', requestedTo = view.get('to') ?? '';
+  let customDates = validDay(requestedFrom) && validDay(requestedTo) && requestedFrom <= requestedTo
+    && dateCount({ from: requestedFrom, to: requestedTo }) <= 366;
+  if (customDates) codexDates = { from: requestedFrom, to: requestedTo };
   const initialView = view.get('view');
   let panel: Panel = initialView === 'training' || initialView === 'agenda' ? initialView : 'activity';
   const requestedMonth = view.get('month') ?? '';
@@ -79,23 +87,42 @@ export function mountDispatch(board: HTMLElement) {
   let editing: Partial<AgendaItem> | null = null;
   let state: DispatchState | null = null;
   let closeActivity: (() => void) | undefined;
-  let sequence = 0, pending = false, checkingCodex = false;
-  let codexTimer: ReturnType<typeof setTimeout> | undefined;
-  let trainingTimer: ReturnType<typeof setTimeout> | undefined;
+  let tickAgenda: (() => void) | undefined;
+  let sequence = 0, pending = false, readingSaved = false;
   let tasksOpen = false;
   let chartGroup: TaskCategory | null = null;
   let refreshControls: RefreshControl[] = [];
-  let policyReady = false;
   let policyRevision = 0;
   let trainingConfigured = false;
   let workSequence = 0;
-  const workAnalysis = createWorkAnalysis();
+  let directionRevision = 0;
+  const personal = createDirections(frame, request, updateDirectionFields, say);
+  const workAnalysis = createWorkAnalysis(personal.progress);
 
   const policy = (id: RefreshService) => refreshControls.find((control) => control.id === id) ?? refreshServices[id];
 
   function updateDateInputs() {
     fromInput.value = codexDates.from;
     toInput.value = codexDates.to;
+  }
+
+  function updateAddress() {
+    setPageQuery({ view: panel, month: panel === 'training' ? trainingMonth : panel === 'agenda' ? agendaMonth : null,
+      from: panel === 'activity' && customDates ? codexDates.from : null, to: panel === 'activity' && customDates ? codexDates.to : null });
+  }
+
+  function updateDirectionFields(directions: PersonalDirection[], palette: PersonalDirection[], assignments?: Record<string, string | null>) {
+    directionRevision++;
+    if (!state) return;
+    state.directions = directions;
+    state.palette = palette;
+    const byTask = new Map(state.tasks.map((task) => [task.id, task]));
+    for (const task of state.tasks) {
+      if (assignments && Object.hasOwn(assignments, task.id)) task.directionId = assignments[task.id];
+    }
+    for (const select of content.querySelectorAll<HTMLSelectElement>('select[data-task-direction]')) {
+      personalOptions(select, palette, byTask.get(select.dataset.taskDirection!)?.directionId ?? null, directions);
+    }
   }
 
   function say(message: string, error = false) {
@@ -141,7 +168,7 @@ export function mountDispatch(board: HTMLElement) {
     const note = content.querySelector('.dispatch-scan-note');
     if (!note) return;
     const control = policy('codex-sessions');
-    const mode = control.enabled ? 'Every ' + refreshLabel(control.seconds) + ' in this view' : 'Automatic check off';
+    const mode = control.enabled ? 'Every ' + refreshLabel(control.seconds) + ' on the local service' : 'Automatic check off';
     note.textContent = reviewed
       ? 'Last check ' + beijingTime.format(new Date(reviewed.at)) + ' · ' + reviewed.files + ' local files'
         + (reviewed.limited ? ' · Partial scan' : '') + ' · ' + mode
@@ -150,16 +177,32 @@ export function mountDispatch(board: HTMLElement) {
 
   async function load({ background = false } = {}) {
     const ticket = ++sequence;
-    const dates = panel === 'training' ? calendarGrid(trainingMonth) : codexDates;
-    const query = new URLSearchParams({ ...dates });
-    if (panel === 'agenda') query.set('view', 'agenda');
+    const directionsAtStart = directionRevision;
+    const dates = panel === 'training' ? calendarGrid(trainingMonth) : panel === 'activity' && customDates ? codexDates : undefined;
+    const query = new URLSearchParams({ view: panel, ...dates });
     const current = await request<DispatchState>('?' + query.toString());
-    if (lifetime.signal.aborted || ticket !== sequence) return false;
+    if (lifetime.signal.aborted || ticket !== sequence
+      || (background && (personal.saving || directionsAtStart !== directionRevision))) return false;
     trainingConfigured = current.training.configured;
-    if (panel === 'activity') void syncWorkAnalysis(dates);
-    if (background && state && (content.querySelector('select:focus')
-      || JSON.stringify(state.tasks) === JSON.stringify(current.tasks))) {
-      updateCodexScan(current.reviewed);
+    if (panel === 'activity' && !customDates) {
+      const next = current.dates;
+      if (!state || !background || codexDates.from !== next.from || codexDates.to !== next.to) {
+        codexDates = next;
+        updateDateInputs();
+      }
+    }
+    const changed = !state || (panel === 'activity' ? JSON.stringify(state.tasks) !== JSON.stringify(current.tasks)
+      || JSON.stringify(state.directions) !== JSON.stringify(current.directions) || JSON.stringify(state.palette) !== JSON.stringify(current.palette)
+      || state.currentPeriod?.id !== current.currentPeriod?.id || state.currentPeriod?.from !== current.currentPeriod?.from
+      || state.currentPeriod?.to !== current.currentPeriod?.to || state.dates.from !== current.dates.from || state.dates.to !== current.dates.to
+      : JSON.stringify(state.training) !== JSON.stringify(current.training));
+    if (panel === 'activity' && (!background || changed || state?.reviewed?.at !== current.reviewed?.at)) {
+      void syncWorkAnalysis(codexDates);
+      void personal.load();
+    }
+    if (background && state && (content.querySelector('select:focus') || !changed)) {
+      state.reviewed = current.reviewed;
+      updateCodexScan(state.reviewed);
       updateRecency();
       return true;
     }
@@ -182,47 +225,30 @@ export function mountDispatch(board: HTMLElement) {
     } finally { pending = false; }
   }
 
-  function refresh(message: string, { check = false } = {}) {
+  function refresh(message: string) {
     say(message);
     const ticket = sequence + 1;
     void load().then((loaded) => {
       if (!loaded) return;
       say('Dates use Asia/Shanghai.');
-      if (check && panel === 'activity') void checkCodex();
     }).catch((error: unknown) => {
       if (ticket === sequence) say(error instanceof Error ? error.message : 'Dispatch could not be loaded.', true);
     });
   }
 
-  function scheduleCodex() {
-    clearTimeout(codexTimer);
-    const control = policy('codex-sessions');
-    if (panel === 'activity' && policyReady && control.enabled && !lifetime.signal.aborted) {
-      codexTimer = setTimeout(() => void checkCodex(), control.seconds * 1000);
-    }
-  }
-
-  async function checkCodex() {
-    if (panel !== 'activity' || !policyReady || !policy('codex-sessions').enabled || lifetime.signal.aborted) return;
-    if (pending || checkingCodex || document.visibilityState !== 'visible') { scheduleCodex(); return; }
-    const dates = codexDates;
-    checkingCodex = true;
-    try {
-      await request('', { action: 'sync-codex', ...dates, automatic: true });
-      if (panel === 'activity' && codexDates === dates && !pending) await load({ background: true });
-    } catch {
-      if (panel === 'activity' && codexDates === dates && !pending) say('Automatic check unavailable. You can sync again manually.', true);
-    } finally {
-      checkingCodex = false;
-      scheduleCodex();
-    }
+  async function readSavedBoard() {
+    if (panel === 'agenda' || pending || personal.saving || readingSaved || document.visibilityState !== 'visible' || lifetime.signal.aborted) return;
+    readingSaved = true;
+    try { await load({ background: true }); }
+    catch { /* Keep the last displayed result until the next read. */ }
+    finally { readingSaved = false; }
   }
 
   function syncCodex() {
-    void act<{ files: number; turns: number; partial: boolean }>({ action: 'sync-codex', ...codexDates },
+    void act<{ files: number; turns: number; partial: boolean }>({ action: 'sync-codex', ...(customDates ? codexDates : {}) },
       'Checking saved Codex sessions…',
       (result) => result.files + ' files checked · ' + result.turns + ' turns read'
-        + (result.partial ? ' · Partial scan' : '')).then(scheduleCodex);
+        + (result.partial ? ' · Partial scan' : ''));
   }
 
   function syncTraining() {
@@ -231,34 +257,6 @@ export function mountDispatch(board: HTMLElement) {
       (result) => result.fetched + ' days read · ' + result.cached + ' cached'
         + (result.failed ? ' · ' + result.failed + ' unavailable. Previous results kept.' : '')
         + (result.activityRecorded === false ? ' · Activity receipt unavailable.' : ''));
-  }
-
-  function scheduleTraining() {
-    clearTimeout(trainingTimer);
-    const control = policy('xunji');
-    if (panel === 'training' && control.enabled && trainingConfigured && !lifetime.signal.aborted) {
-      trainingTimer = setTimeout(() => void checkTraining(), control.seconds * 1000);
-    }
-  }
-
-  async function checkTraining() {
-    if (panel !== 'training' || pending || document.visibilityState !== 'visible' || trainingMonth !== portalDay().slice(0, 7)) {
-      scheduleTraining();
-      return;
-    }
-    pending = true;
-    try {
-      const result = await request<{ fetched: number; failed: number }>('', {
-        action: 'sync-training', ...monthDates(trainingMonth), today: true,
-      });
-      if (panel === 'training' && result.fetched) await load();
-      else if (panel === 'training' && result.failed) say('Automatic Xunji refresh failed. Cached records are available.', true);
-    } catch (error) {
-      if (panel === 'training') say(error instanceof Error ? error.message : 'Automatic Xunji refresh failed.', true);
-    } finally {
-      pending = false;
-      scheduleTraining();
-    }
   }
 
   function updateTrainingPolicy() {
@@ -272,14 +270,9 @@ export function mountDispatch(board: HTMLElement) {
     try {
       const current = await readAgencyState(lifetime.signal, true);
       if (lifetime.signal.aborted || ticket !== policyRevision) return;
-      const first = !policyReady;
-      policyReady = true;
       refreshControls = current.controls;
       updateTrainingPolicy();
       if (panel === 'activity' && state) updateCodexScan(state.reviewed);
-      scheduleCodex();
-      scheduleTraining();
-      if (first && panel === 'activity' && state) void checkCodex();
     } catch { /* The service endpoint also checks the saved policy. */ }
   }
 
@@ -303,7 +296,7 @@ export function mountDispatch(board: HTMLElement) {
       const wrap = element('div', 'dispatch-task-overflow');
       const table = element('table', 'dispatch-task-table');
       const header = table.createTHead().insertRow();
-      for (const label of ['Conversation', 'Activity totals', 'Last active', 'Category']) {
+      for (const label of ['Conversation', 'Activity totals', 'Last active', 'Category 1', 'Personal direction']) {
         const heading = element('th', '', label);
         heading.scope = 'col';
         header.append(heading);
@@ -313,10 +306,8 @@ export function mountDispatch(board: HTMLElement) {
         const row = rows.insertRow();
         const title = element('a', '', task.title);
         title.href = 'codex://threads/' + task.id;
-        const values = [metricAmount('milliseconds', task.milliseconds), metricAmount('exchanges', task.exchanges) + ' Q&A',
-          metricAmount('tokens', task.tokens) + ' tokens'].join(' · ');
         row.insertCell().append(title);
-        row.insertCell().append(element('small', '', values));
+        row.insertCell().append(element('small', '', activityTotals(task)));
         const cell = row.insertCell();
         if (task.lastActive && Number.isFinite(task.lastActive)) {
           const age = element('time', 'dispatch-activity-age');
@@ -326,7 +317,7 @@ export function mountDispatch(board: HTMLElement) {
           cell.append(age);
         } else cell.textContent = '—';
         const select = element('select', '');
-        select.setAttribute('aria-label', 'Category for ' + task.title);
+        select.setAttribute('aria-label', 'Category 1 for ' + task.title);
         for (const id of Object.keys(categories) as TaskCategory[]) {
           const option = element('option', '', categories[id].title);
           option.value = id;
@@ -337,6 +328,14 @@ export function mountDispatch(board: HTMLElement) {
           void act({ action: 'category', id: task.id, category: select.value }, 'Saving category…', () => 'Task category saved.');
         });
         row.insertCell().append(select);
+        const direction = element('select');
+        direction.dataset.taskDirection = task.id;
+        direction.setAttribute('aria-label', 'Personal direction for ' + task.title);
+        personalOptions(direction, data.palette, task.directionId, data.directions);
+        direction.addEventListener('change', () => void personal.assign(task.id, direction.value || null).then((saved) => {
+          if (!saved) direction.value = task.directionId ?? '';
+        }));
+        row.insertCell().append(direction);
       }
       wrap.append(table);
       details.append(scale, wrap);
@@ -347,9 +346,9 @@ export function mountDispatch(board: HTMLElement) {
   }
 
   function agendaPanel(data: DispatchState) {
-    showAgenda(content, data.agenda, data.archivedAgenda, {
+    tickAgenda = showAgenda(content, data.agenda, data.archivedAgenda, {
       today: data.today, month: agendaMonth, editing, archiveOpen,
-      setMonth(month) { agendaMonth = month; },
+      setMonth(month) { agendaMonth = month; updateAddress(); },
       setArchiveOpen(open) { archiveOpen = open; },
       edit(item) { editing = item; render(); if (item) content.querySelector<HTMLInputElement>('input[name="title"]')?.focus(); },
       submit(form, id) {
@@ -369,6 +368,7 @@ export function mountDispatch(board: HTMLElement) {
 
   function browseTraining(month: string) {
     trainingMonth = month;
+    updateAddress();
     refresh('Loading training month…');
   }
 
@@ -395,11 +395,14 @@ export function mountDispatch(board: HTMLElement) {
     const activity = panel === 'activity';
     activityTop.hidden = !activity;
     if (activity && !closeActivity) {
-      const closeAttendance = mountAttendance(attendanceHost, (source) => void syncWorkAnalysis(codexDates, source !== 'query'));
+      const closeAttendance = mountAttendance(attendanceHost, (source) => {
+        if (state) void syncWorkAnalysis(codexDates, source !== 'query');
+      });
       const closeGit = mountDispatchGit(gitHost);
       closeActivity = () => { closeAttendance(); closeGit(); attendanceHost.replaceChildren(); gitHost.replaceChildren(); };
     }
     if (!activity && closeActivity) {
+      personal.close();
       closeActivity();
       closeActivity = undefined;
     }
@@ -413,13 +416,13 @@ export function mountDispatch(board: HTMLElement) {
     actions.replaceChildren();
     if (activity) actions.append(makeButton('Sync Codex', syncCodex, true));
     if (panel === 'training') trainingToolbar();
+    tickAgenda = undefined;
     content.replaceChildren();
     if (activity && state) codexPanel(state);
     else if (panel === 'agenda' && state) agendaPanel(state);
     else if (panel === 'training' && state) {
       showTraining(content, state, trainingMonth, (day) => request<TrainingDayDetail>('', { action: 'training-detail', day }));
     }
-    scheduleTraining();
   }
 
   frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]').forEach((button) => button.addEventListener('click', () => {
@@ -427,9 +430,9 @@ export function mountDispatch(board: HTMLElement) {
     if (selected === panel) return;
     panel = selected;
     state = null;
-    clearTimeout(codexTimer);
+    updateAddress();
     render();
-    refresh('Loading ' + button.textContent?.toLowerCase() + '…', { check: true });
+    refresh('Loading ' + button.textContent?.toLowerCase() + '…');
   }));
   datesForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -438,21 +441,30 @@ export function mountDispatch(board: HTMLElement) {
       return;
     }
     codexDates = { from: fromInput.value, to: toInput.value };
-    refresh('Loading date range…', { check: true });
+    customDates = true;
+    updateAddress();
+    refresh('Loading date range…');
   });
   frame.querySelector('[data-range-preset]')?.addEventListener('click', () => {
-    codexDates = twoCalendarWeeks();
-    updateDateInputs();
-    refresh('Loading date range…', { check: true });
+    customDates = false;
+    updateAddress();
+    refresh('Loading current biweekly period…');
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && panel === 'activity') void checkCodex();
+  const refreshVisiblePanel = () => {
+    if (document.visibilityState !== 'visible') return;
+    if (panel === 'agenda') tickAgenda?.();
+    else void readSavedBoard();
+  };
+  document.addEventListener('visibilitychange', refreshVisiblePanel, { signal: lifetime.signal });
+  window.addEventListener('storage', (event) => {
+    if (event.key === biweeklyChangeKey && panel === 'activity') void readSavedBoard();
   }, { signal: lifetime.signal });
   onRefreshSettingsChange(() => void loadRefreshPolicy(), lifetime.signal);
   void loadRefreshPolicy();
-  const ageTimer = setInterval(() => { if (panel === 'activity' && document.visibilityState === 'visible') updateRecency(); }, 60_000);
-  updateDateInputs();
+  const savedTimer = setInterval(refreshVisiblePanel, 20_000);
+  if (customDates) updateDateInputs();
   render();
-  refresh('Connecting to local Dispatch data…', { check: true });
-  return () => { closeActivity?.(); lifetime.abort(); clearTimeout(codexTimer); clearTimeout(trainingTimer); clearInterval(ageTimer); };
+  if (panel === 'activity' && view.get('directions') === '1') personal.open();
+  refresh('Connecting to local Dispatch data…');
+  return () => { personal.close(); closeActivity?.(); lifetime.abort(); clearInterval(savedTimer); };
 }

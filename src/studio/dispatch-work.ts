@@ -51,7 +51,7 @@ function conversationSpans(spans: WorkActivitySpan[]) {
 export function buildWorkReport(dates: Dates, attendance: AttendanceDay[], turns: WorkTurn[], now = Date.now()): WorkReport {
   const today = portalDay(new Date(now));
   const to = dates.to < today ? dates.to : today;
-  if (dates.from > to) return { shares: null, days: [], conversationTitles: {}, missingHolidayYear: false };
+  if (dates.from > to) return { shares: null, days: [], conversationShares: {}, conversationTitles: {}, missingHolidayYear: false };
   const from = midnight(dates.from);
   const until = Math.min(midnight(to) + dayMilliseconds, now);
   const records = new Map(attendance.map((day) => [day.date, attendanceIntervals(day)]));
@@ -75,23 +75,28 @@ export function buildWorkReport(dates: Dates, attendance: AttendanceDay[], turns
 
   const totals = emptyTotals();
   const weighted = { research: emptyTotals(), minigame: emptyTotals(), misc: emptyTotals() };
-  const add = (category: TaskCategory, metric: Metric, value: number, duringWork: number) => {
+  const byConversation = new Map<string, ReturnType<typeof emptyTotals>>();
+  const add = (conversation: string, category: TaskCategory, metric: Metric, value: number, duringWork: number) => {
+    const result = duringWork * workWeights.work + (value - duringWork) * workWeights.off;
     totals[metric] += value;
-    weighted[category][metric] += duringWork * workWeights.work + (value - duringWork) * workWeights.off;
+    weighted[category][metric] += result;
+    let subtotal = byConversation.get(conversation);
+    if (!subtotal) { subtotal = emptyTotals(); byConversation.set(conversation, subtotal); }
+    subtotal[metric] += result;
   };
   const indexAt = (timestamp: number) => Math.floor((timestamp - from) / dayMilliseconds);
-  const tallyPoint = (category: TaskCategory, metric: 'exchanges' | 'tokens', value: number, at: number) => {
+  const tallyPoint = (conversation: string, category: TaskCategory, metric: 'exchanges' | 'tokens', value: number, at: number) => {
     if (!value || at < from || at >= until) return;
     const index = indexAt(at);
     const clock = at - from - index * dayMilliseconds;
-    add(category, metric, value, days[index].work.some(([a, b]) => a <= clock && clock < b) ? value : 0);
+    add(conversation, category, metric, value, days[index].work.some(([a, b]) => a <= clock && clock < b) ? value : 0);
   };
 
   const conversationTitles = new Map<string, string>();
   for (const { conversationId, title, category, started, ended, exchanges, tokens, usageAt } of turns) {
     if (!Object.hasOwn(weighted, category)) continue;
-    tallyPoint(category, 'exchanges', exchanges, ended);
-    tallyPoint(category, 'tokens', tokens, usageAt);
+    tallyPoint(conversationId, category, 'exchanges', exchanges, ended);
+    tallyPoint(conversationId, category, 'tokens', tokens, usageAt);
     const start = Math.max(from, started), end = Math.min(until, ended);
     if (started <= 0 || end <= start) continue;
     conversationTitles.set(conversationId, title);
@@ -103,19 +108,21 @@ export function buildWorkReport(dates: Dates, attendance: AttendanceDay[], turns
       day.activity[category].push({ from: a, to: b, conversationIds: [conversationId] });
       day.elapsed += b - a;
       day.workElapsed += overlap;
-      add(category, 'milliseconds', b - a, overlap);
+      add(conversationId, category, 'milliseconds', b - a, overlap);
     }
   }
   for (const day of days) for (const category of categoryIds) day.activity[category] = conversationSpans(day.activity[category]);
 
   const included = metrics.filter((metric) => totals[metric] > 0);
-  const average = (category: TaskCategory) => included.reduce((sum, metric) => sum + weighted[category][metric] / totals[metric], 0) / included.length;
+  const average = (amounts: ReturnType<typeof emptyTotals>) => included.reduce((sum, metric) => sum + amounts[metric] / totals[metric], 0) / included.length;
   let shares: WorkReport['shares'] = null;
+  let conversationShares: WorkReport['conversationShares'] = {};
   if (included.length) {
-    shares = { research: average('research'), minigame: average('minigame'), misc: average('misc') };
+    shares = { research: average(weighted.research), minigame: average(weighted.minigame), misc: average(weighted.misc) };
     const sum = shares.research + shares.minigame + shares.misc;
     for (const category of categoryIds) shares[category] /= sum;
+    conversationShares = Object.fromEntries([...byConversation].map(([id, amounts]) => [id, average(amounts) / sum]));
   }
-  return { shares, days, conversationTitles: Object.fromEntries(conversationTitles),
+  return { shares, days, conversationShares, conversationTitles: Object.fromEntries(conversationTitles),
     missingHolidayYear: days.some(({ date }) => !holidayYears.has(date.slice(0, 4))) };
 }

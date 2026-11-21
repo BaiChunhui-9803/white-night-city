@@ -1,11 +1,19 @@
+import type { RepositoryActivity } from './repository-activity.ts';
+
 export type PlaceId = 'about' | 'journal' | 'books' | 'interests' | 'creations' | 'links' | 'research' | 'questions' | 'publications' | 'projects' | 'notes' | 'academic' | 'dispatch';
 export type CityDistrict = 'personal' | 'research' | 'neutral';
 export const districtLabels = { research: 'Research', personal: 'After hours', neutral: 'Dispatch' } as const;
-export interface ContentCard { label: string; title: string; text: string; tags?: string[]; href?: string; linkText?: string; }
+export interface ContentCard { label: string; title: string; text: string; tags?: string[]; href?: string; linkText?: string; activity?: RepositoryActivity; }
 export interface CityPlace {
   id: PlaceId; number: string; district: CityDistrict; name: string; english: string; category: string;
   icon: string; accent: string; summary: string; introduction: string; cards: ContentCard[];
 }
+
+export const laboratoryPlaceholder: ContentCard = {
+  label: 'RESEARCH PROJECTS',
+  title: 'Methods, implementations, results.',
+  text: 'Confirmed research projects and repositories will appear here, including the problem, evaluation, and links to reproducible work.',
+};
 
 // No unconfirmed biography, achievements, interests or contact addresses are invented.
 export const profile = {
@@ -65,9 +73,9 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'links', number: '06', district: 'personal', name: 'Outpost', english: 'PERSONAL CONNECTIONS', category: 'Personal connections', icon: 'links', accent: '#91a4b2',
-    summary: 'Signals beyond the city.',
-    introduction: 'Personal profiles, things worth sharing, and a way to get in touch beyond the academic collection.',
+    id: 'links', number: '06', district: 'personal', name: 'Outpost', english: 'COMPANION & CONNECTIONS', category: 'Companion & connections', icon: 'links', accent: '#91a4b2',
+    summary: 'A window lit for a growing companion.',
+    introduction: 'Visit the companion room or browse connections beyond the city.',
     cards: [
       { label: 'ELSEWHERE', title: 'Other places.', text: 'Public personal links will be added here.' },
       { label: 'CONTACT', title: 'Leave a signal.', text: profile.email || 'A public contact address has not yet been added.', ...(profile.email ? { href: `mailto:${profile.email}`, linkText: 'Send an email' } : {}) },
@@ -101,9 +109,7 @@ export const places: CityPlace[] = [
     id: 'projects', number: '10', district: 'research', name: 'Laboratory', english: 'EXPERIMENTS & CODE', category: 'Experiments & code', icon: 'projects', accent: '#b49b78',
     summary: 'Ideas tested against reality.',
     introduction: 'Research projects, implementations, experiment records, and open-source work. Personal creative builds belong to the studio down the street.',
-    cards: [
-      { label: 'RESEARCH PROJECTS', title: 'Methods, implementations, results.', text: 'Confirmed research projects and repositories will appear here, including the problem, evaluation, and links to reproducible work.' },
-    ],
+    cards: [laboratoryPlaceholder],
   },
   {
     id: 'notes', number: '11', district: 'research', name: 'Notebook', english: 'RESEARCH NOTES', category: 'Research notes', icon: 'notes', accent: '#9faeb6',

@@ -3,9 +3,14 @@ import { appendFileSync, mkdirSync, mkdtempDisposableSync, utimesSync, writeFile
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { mock } from 'node:test';
-import { addCalendarDays, calendarGrid, midnight, monthDates, trainingTimeWindow, twoCalendarWeeks } from '../src/data/dispatch.ts';
+import { addCalendarDays, calendarGrid, midnight, monthDates, portalDay, trainingTimeWindow } from '../src/data/dispatch.ts';
+import { activeBiweeklyPeriod, biweeklyPeriod } from '../src/data/biweekly.ts';
 import { codexRecency, recencyScale } from '../src/data/codex-recency.ts';
-import { readAgenda, cacheTraining, categorizeTask, changeAgenda, codexStats, codexWorkTurns, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
+import { agendaCountdown } from '../src/data/agenda-countdown.ts';
+import { assignDirection, removePeriodDirection, readAgenda, cacheTraining, categorizeTask, changeAgenda, codexStats, codexWorkTurns, dispatchDatabase, saveDirection, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
+import { visitCompanion } from '../src/studio/companion-store.ts';
+import { moveBiweeklyBoundary, readBiweeklySchedule, readCurrentPeriod, readDirectionHistory, reuseDirections } from '../src/studio/dispatch-periods.ts';
+import { readConversationQA } from '../src/studio/dispatch-qa.ts';
 import { rolloutParser, syncDispatchCodex, taskMetadata } from '../src/studio/dispatch-codex.ts';
 import { parseGitStatus } from '../src/studio/dispatch-git.ts';
 import { parseGitHubCalendar, readGitHubCalendar } from '../src/studio/github-contributions.ts';
@@ -38,8 +43,17 @@ assert.equal(legacy.seconds, 600);
 assert.equal(legacy.startedAt, null);
 assert.equal(legacy.endedAt, null);
 assert.equal(trainingTimeWindow(legacy), '—');
-assert.deepEqual(twoCalendarWeeks('2026-11-18'), { from: '2026-11-09', to: '2026-11-22' });
-assert.deepEqual(twoCalendarWeeks('2027-01-01'), { from: '2026-12-21', to: '2027-01-03' });
+const naturalPeriods = new Map();
+const calendarPeriod = (day) => {
+  const { from, to } = activeBiweeklyPeriod(naturalPeriods, day);
+  return { from, to };
+};
+assert.deepEqual(calendarPeriod('2026-11-09'), { from: '2026-11-09', to: '2026-11-22' });
+assert.deepEqual(calendarPeriod('2026-11-18'), calendarPeriod('2026-11-09'));
+assert.deepEqual(calendarPeriod('2026-11-22'), calendarPeriod('2026-11-09'));
+assert.deepEqual(calendarPeriod('2026-11-23'), { from: '2026-11-23', to: '2026-12-06' });
+assert.deepEqual(calendarPeriod('2027-01-01'), { from: '2026-12-21', to: '2027-01-03' });
+assert.equal(biweeklyPeriod(-1, naturalPeriods).to, '2026-11-08');
 assert.deepEqual(monthDates('2024-02'), { from: '2024-02-01', to: '2024-02-29' });
 assert.deepEqual(calendarGrid('2026-10'), { from: '2026-09-28', to: '2026-11-01' });
 assert.deepEqual(calendarGrid('2026-10', 6), { from: '2026-09-28', to: '2026-11-08' });
@@ -98,6 +112,7 @@ assert.equal(logRow().lastActive, end, 'Automatic refresh is limited to once an 
 assert.equal((await syncDispatchCodex(dates)).turns, 1, 'Manual refresh reads a changed rollout immediately.');
 assert.equal(logRow().lastActive, end + 7000);
 assert.equal((await syncDispatchCodex(dates)).turns, 0, 'Unchanged rollouts are skipped.');
+assert.equal(refreshControl('codex-sessions').lastRun, null, 'A custom historical scan does not postpone the two-week schedule.');
 
 assert.deepEqual(parseGitStatus([
   '# branch.head main', '# branch.upstream origin/main', '# branch.ab +2 -1', '1 modified',
@@ -136,6 +151,29 @@ assert.deepEqual(readAgenda().agenda.map((plan) => plan.title), ['October follow
 assert.ok(readAgenda().agenda[0].done);
 assert.equal(readAgenda().archivedAgenda[0].id, item.id);
 assert.deepEqual(readAgenda('2026-11').agenda.map((plan) => plan.title), ['Unscheduled plan']);
+const scheduled = { day: '2026-11-20', start: '09:00', end: '10:00', done: false };
+const scheduledStart = midnight(scheduled.day) + 9 * 3_600_000;
+const scheduledEnd = scheduledStart + 3_600_000;
+const waiting = agendaCountdown(scheduled, scheduledStart - 60_000);
+assert.equal(waiting.label, 'Starts in');
+assert.equal(waiting.duration, '1m');
+assert.equal(waiting.target, scheduledStart);
+assert.equal(waiting.color, recencyScale[0].color);
+const running = agendaCountdown(scheduled, scheduledStart);
+assert.equal(running.label, 'Ends in');
+assert.equal(running.duration, '1h');
+assert.equal(running.target, scheduledEnd);
+assert.equal(agendaCountdown(scheduled, scheduledEnd).state, 'overdue');
+assert.equal(agendaCountdown(scheduled, scheduledEnd).fill, 100);
+assert.equal(agendaCountdown({ ...scheduled, end: '' }, scheduledStart).state, 'overdue');
+const allDay = { ...scheduled, start: '', end: '' };
+const dayEnd = midnight(addCalendarDays(scheduled.day, 1));
+assert.equal(agendaCountdown(allDay, dayEnd - 60_000).target, dayEnd);
+assert.equal(agendaCountdown(allDay, dayEnd).state, 'overdue');
+assert.ok(agendaCountdown(allDay, dayEnd - 60_000).fill > agendaCountdown(allDay, dayEnd - 7 * 86_400_000).fill);
+assert.equal(agendaCountdown(allDay, dayEnd - 7 * 86_400_000).color, recencyScale[2].color);
+assert.equal(agendaCountdown({ ...scheduled, day: '' }, scheduledStart).state, 'unscheduled');
+assert.equal(agendaCountdown({ ...scheduled, done: true }, scheduledEnd + 1000).state, 'completed');
 
 const swimming = parseTraining(dates.from, { res: { trains: [{ title: 'Swimming', start: end, end: end + 1200000,
   movements: [{ name: 'Swimming', metrics: { distance: '700 m' } }] }] } });
@@ -197,6 +235,7 @@ try {
     UPDATE rooms SET floor_id = (SELECT id FROM floors WHERE building_id = 'creations' AND slug = 'skills'), position = 1
     WHERE workspace = 'agency';
     DELETE FROM floors WHERE building_id = 'creations' AND slug = 'services';
+    DELETE FROM rooms WHERE workspace = 'companion';
     PRAGMA user_version = 5;
   `);
   readCity();
@@ -294,4 +333,101 @@ assert.deepEqual(overlapReport.days[0].activity.research, [
   { from: 10.5 * hour, to: 11 * hour, conversationIds: ['second'] },
   { from: 11 * hour, to: 12 * hour, conversationIds: ['third'] },
 ]);
-console.log('Dispatch tests passed: calendar months, token totals, last activity, incremental checks, agenda, Xunji caching, Git activity, private attendance, and work-weighted Codex activity.');
+assert.ok(Math.abs(Object.values(overlapReport.conversationShares).reduce((sum, share) => sum + share, 0) - 1) < 1e-12);
+
+const direction = saveDirection({ name: 'Field notes', color: '#83b8ad' });
+assignDirection(id, direction.id);
+const assigned = codexStats(dates).tasks.find((task) => task.id === id);
+assert.equal(assigned.directionId, direction.id);
+assert.throws(() => saveDirection({ name: 'field notes', color: '#123456' }), /already exists/);
+assert.equal(saveDirection({ id: direction.id, name: 'Research notes', color: '#be83ad' }).id, direction.id);
+assert.equal(codexStats(dates).tasks.find((task) => task.id === id).category, assigned.category);
+assert.throws(() => assignDirection(id, 'removed'), /available conversation and direction/);
+removePeriodDirection(direction.id);
+assert.equal(codexStats(dates).tasks.find((task) => task.id === id).directionId, direction.id);
+assert.ok(!codexStats(dates).palette.some(({ id }) => id === direction.id));
+assignDirection(id, null);
+assert.equal(codexStats(dates).tasks.find((task) => task.id === id).directionId, null);
+
+const qaThread = '01a1eb6e-162d-7d02-a459-636f8ddcd015';
+const qaFile = join(codexHome, 'sessions', `rollout-qa-${qaThread}.jsonl`);
+const qaLines = [], qaTurns = [];
+for (let index = 1; index <= 7; index++) {
+  const id = `01a1eb6e-162d-7d02-a459-${String(index).padStart(12, '0')}`;
+  const at = end + index * 1000;
+  const event = (payload) => JSON.stringify({ type: 'event_msg', timestamp: new Date(at).toISOString(), payload }) + '\n';
+  qaLines.push(event({ type: 'task_started', turn_id: id }), event({ type: 'user_message', message: `Question ${index}\nX-Secret: test-secret-value` }),
+    event({ type: 'item_completed', item: { type: 'AgentMessage', phase: 'final_answer', content: `Answer ${index}` } }),
+    event({ type: 'task_complete', turn_id: id }));
+  qaTurns.push({ taskId: qaThread, threadId: qaThread, turnId: id, started: at - 100, ended: at, usageAt: 0, lastActive: at, exchange: true, tokens: 0, main: true });
+}
+writeFileSync(qaFile, qaLines.join(''));
+storeCodex(qaTurns, new Map([[qaThread, { title: 'Local QA fixture', category: 'misc' }]]), 1, false);
+const qaPage = await readConversationQA(qaThread, dates, 0);
+assert.equal(qaPage.items.length, 5);
+assert.equal(qaPage.next, 5);
+assert.equal(qaPage.items[0].answer, 'Answer 7');
+assert.match(qaPage.items[0].question, /Question 7\nX-Secret: \[redacted\]/);
+assert.equal((await readConversationQA(qaThread, dates, qaPage.next)).items.length, 2);
+// Version 3 stored global directions and assignments without period palettes.
+const legacyDirection = saveDirection({ name: 'Existing direction', color: '#68899c' });
+assignDirection(id, legacyDirection.id);
+const oldPaletteDb = dispatchDatabase();
+try {
+  oldPaletteDb.exec('DROP TABLE biweekly_boundaries; DROP TABLE codex_period_directions; PRAGMA user_version = 3');
+} finally { oldPaletteDb.close(); }
+assert.equal(codexStats(dates).tasks.find((task) => task.id === id).directionId, legacyDirection.id);
+assert.ok(codexStats(dates).palette.some(({ id }) => id === legacyDirection.id));
+
+const today = portalDay();
+let outgoing = readCurrentPeriod();
+if (outgoing.from === today) {
+  moveBiweeklyBoundary(outgoing.id, addCalendarDays(today, -1), outgoing.from);
+  outgoing = readCurrentPeriod();
+}
+const tomorrowBoundary = addCalendarDays(outgoing.to, 1);
+const carry = saveDirection({ name: 'Long-running work', color: '#6eab9c', period: outgoing.id });
+const unused = saveDirection({ name: 'Other direction', color: '#a89463', period: outgoing.id });
+const spanningTask = '01a1eb6e-162d-7d02-a459-636f8ddcd020';
+const split = midnight(today);
+storeCodex([{
+  taskId: spanningTask, threadId: spanningTask, turnId: 'spanning',
+  started: split - 60_000, ended: split + 60_000, usageAt: split + 60_000, lastActive: split + 60_000,
+  exchange: true, tokens: 420, main: true,
+}], new Map([[spanningTask, { title: 'Spanning fixture', category: 'misc' }]]), 1, false);
+assignDirection(spanningTask, carry.id);
+const growthDb = dispatchDatabase();
+try { visitCompanion(growthDb, split + 1); }
+finally { growthDb.close(); }
+const todayGrowth = readBiweeklySchedule(outgoing.id).periods.find(({ period }) => period.id === outgoing.id).growth.xp;
+assert.ok(todayGrowth > 0);
+
+moveBiweeklyBoundary(outgoing.id + 1, today, tomorrowBoundary);
+const incoming = readCurrentPeriod();
+assert.equal(incoming.id, outgoing.id + 1);
+assert.equal(incoming.from, today);
+const calendar = readBiweeklySchedule(incoming.id);
+const previous = calendar.periods.find(({ period }) => period.id === outgoing.id);
+const current = calendar.periods.find(({ period }) => period.id === incoming.id);
+assert.equal(addCalendarDays(previous.period.to, 1), current.period.from);
+assert.equal(previous.period.customEnd, true);
+assert.equal(current.period.customStart, true);
+assert.equal(previous.growth.xp + current.growth.xp, todayGrowth);
+assert.ok(current.growth.xp > 0);
+assert.throws(() => moveBiweeklyBoundary(incoming.id, tomorrowBoundary, tomorrowBoundary), /boundary changed/);
+assert.throws(() => moveBiweeklyBoundary(incoming.id, outgoing.from, today), /Choose a date between/);
+assert.throws(() => saveDirection({ name: 'Stale edit', color: '#118899', period: outgoing.id }), /period changed/);
+assert.equal(codexStats(previous.period).tasks.find((task) => task.id === spanningTask).milliseconds, 60_000);
+const currentStats = codexStats(incoming);
+assert.equal(currentStats.tasks.find((task) => task.id === spanningTask).milliseconds, 60_000);
+assert.equal(currentStats.tasks.find((task) => task.id === spanningTask).directionId, carry.id);
+assert.deepEqual(currentStats.palette, []);
+const history = readDirectionHistory(outgoing.id);
+assert.ok(history.directions.some(({ id, recorded }) => id === carry.id && recorded));
+assert.ok(history.directions.some(({ id }) => id === unused.id));
+assert.deepEqual(reuseDirections(outgoing.id, [carry.id], incoming.id).map((direction) => ({ ...direction })), [carry]);
+assert.deepEqual(reuseDirections(outgoing.id, [carry.id], incoming.id).map(({ id }) => id), [carry.id]);
+assert.equal(saveDirection({ id: carry.id, name: 'Reused work', color: '#6933ab', period: incoming.id }).id, carry.id);
+assert.equal(readDirectionHistory(outgoing.id).directions.find(({ id }) => id === carry.id).name, carry.name);
+assert.throws(() => reuseDirections(incoming.id, [carry.id], incoming.id), /completed biweekly period/);
+console.log('Dispatch tests passed including persisted biweekly boundaries, saved directions, history, and companion growth.');

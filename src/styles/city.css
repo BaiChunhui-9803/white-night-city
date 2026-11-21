@@ -1,6 +1,6 @@
 :root { --page: #080e14; --surface: #111b23; --surface-alt: #16222c; --ink: #e3e7e5; --muted: #a5b4ba; --faint: #82969f; --line: #2b3b47; --accent: #b8b29c; }
 .world-brand, .document-brand { display: flex; align-items: center; gap: 12px; }
-.world-brand > span, .document-brand > span { font: 10px/1.4 var(--font-brand); letter-spacing: .15em; }
+.document-brand > span { font: 10px/1.4 var(--font-brand); letter-spacing: .15em; }
 .document-brand > span > span { display: block; font-size: 7px; color: var(--muted); margin-top: 5px; }
 .night-city {
   position: relative;
@@ -11,6 +11,29 @@
 }
 .city-exterior { position: absolute; inset: 0; transition: opacity .45s ease; }
 .night-city[data-view='interior'] .city-exterior { opacity: 0; pointer-events: none; }
+[data-city-opening], [data-city-opening] body[data-page='city'] { background: #101820; }
+[data-city-opening='waiting'] :is(.night-city, .skip-link) { opacity: 0; visibility: hidden; }
+[data-city-opening='lighting'] .night-city { animation: city-opening-scene .56s ease-out both; }
+[data-city-opening='lighting'] .city-opening-beam { mask-image: url(#city-opening-light); }
+[data-city-opening='lighting'] .city-opening-aperture {
+  transform-box: fill-box;
+  transform-origin: top;
+  animation: city-opening-beam .52s ease-out both;
+}
+[data-city-opening='lighting'] :is(.game-hud, .game-footer, .city-console,
+  .module-handle, .district-lettering, .building-nameplate, .building-plaque, .plot-status) {
+  animation: city-opening-details .22s .29s ease-out both;
+}
+@keyframes city-opening-scene { 0% { opacity: 0; } 34%, 100% { opacity: 1; } }
+@keyframes city-opening-beam { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes city-opening-details { from { opacity: 0; } to { opacity: 1; } }
+[data-city-return] :is(.city-exterior, .city-interior) { transition: none; }
+[data-city-return]::view-transition-group(root) { animation-duration: .24s; }
+[data-city-return]::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
+[data-city-return]::view-transition-new(root) { animation: city-return-in .24s ease-out both; mix-blend-mode: normal; }
+[data-city-arrival]::view-transition-new(root) { animation-play-state: paused; }
+@keyframes city-return-in { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { [data-city-return]::view-transition-new(root) { animation: none; } }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .city-map { position: absolute; inset: 0; }
 .city-scene { width: 100%; height: 100%; display: block; outline: none; overflow: visible; }
@@ -25,9 +48,19 @@
 .city-settings { display: inline-flex; align-items: center; gap: 9px; padding: 8px 0 8px 10px; border: 0; background: transparent; color: #bac6cb; font: 10px/1 var(--font-button); letter-spacing: .08em; text-transform: uppercase; }
 .city-settings:hover { color: #f0eee5; }
 .city-lettering { text-anchor: middle; font: 500 151px/1 var(--font-city-title); letter-spacing: .014em; }
-.city-lettering-han { font-weight: 400; letter-spacing: 0; baseline-shift: 8px; }
-.city-lettering-white { font-family: var(--font-han-white); font-size: var(--size-han-white, 84px); }
-.city-lettering-night { font-family: var(--font-han-night); font-size: var(--size-han-night, 84px); }
+.city-title-glyphs {
+  position: absolute;
+  inset-block-start: calc(100% + 14px);
+  inset-inline-start: 0;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  color: #fff;
+  pointer-events: none;
+}
+.city-lettering-han { font-weight: 400; line-height: 1; }
+.city-lettering-white { font-family: var(--font-han-white); font-size: var(--size-han-white, 76px); }
+.city-lettering-night { font-family: var(--font-han-night); font-size: var(--size-han-night, 76px); }
 .city-lettering-small { font: 14px/1 var(--font-city-subtitle); letter-spacing: .46em; }
 .city-console { position: absolute; inset: auto 9.5% 54px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24%; align-items: end; pointer-events: none; }
 .city-readout { border-left: 1px solid #72858d; padding-left: 15px; color: var(--ink); display: flex; justify-content: space-between; align-items: end; gap: 12px; }
@@ -50,6 +83,7 @@
 .text-index-link { display: inline-flex; gap: 8px; align-items: center; font: 10px/1 var(--font-navigation); color: var(--muted); }
 .text-index-link:hover { color: var(--ink); }
 .city-key-hints { display: flex; gap: 19px; }
+.city-map-hint { display: none; }
 .city-key-hints > span { display: flex; align-items: center; gap: 6px; font: 9px/1 var(--font-shortcut); color: #9db2b9; }
 .city-key-hints kbd { min-width: 17px; height: 17px; font-size: 8px; }
 .noscript-note { position: absolute; bottom: 50px; left: 50%; translate: -50% 0; padding: 9px 14px; font-size: 11px; background: var(--surface); border: 1px solid var(--line); }
@@ -106,7 +140,7 @@
 .city-building:is(.is-destination, .is-entered) :is(.door-light, .door-spill) { opacity: .9; }
 .district-lettering { font: 13px/1 var(--font-district); letter-spacing: .2em; }
 .city-star { opacity: .3; animation: star-breathe var(--star-period) ease-in-out var(--star-delay) infinite; }
-.sky-neon { pointer-events: none; }
+.sky-neon { display: none; pointer-events: none; }
 .neon-cell { opacity: 0; animation: neon-pulse var(--neon-duration) linear var(--neon-delay) infinite; }
 @keyframes neon-pulse {
   0%, 10%, 100% { opacity: 0; }
@@ -130,7 +164,7 @@
 [data-state='running'] .cat-leg-back { animation: cat-stride .22s ease-in-out -.22s infinite alternate-reverse; }
 [data-state='running'] .cat-anatomy { animation: cat-run .22s ease-in-out infinite alternate; }
 [data-state='waiting'] .cat-tail { animation-duration: 2.6s; }
-body[data-paused='true'] .city-map *, .night-city[data-view='interior'] .city-map * { animation-play-state: paused !important; }
+body[data-paused='true'] .city-map *, .night-city[data-view='interior'] .city-map *, [data-city-return] .city-map * { animation-play-state: paused !important; }
 @keyframes night-drift { from { stop-color: #587b89; } to { stop-color: #777496; } }
 @keyframes sky-drift { from { opacity: .65; transform: translateX(-12px); } to { opacity: 1; transform: translateX(18px); } }
 @keyframes star-breathe { 0%, 100% { opacity: .19; } 50% { opacity: .65; } }
@@ -145,6 +179,8 @@ body[data-paused='true'] .city-map *, .night-city[data-view='interior'] .city-ma
 .module-handle > span:nth-child(2) { width: 7px; margin-right: 4px; }
 .module-handle > small { font: 7px/1 var(--font-navigation); margin-top: 6px; }
 .module-handle:hover { color: #f0eee5; }
+.city-return svg { rotate: 180deg; }
+body:not([data-page='city']) .city-return { position: fixed; }
 .module-sidebar { position: absolute; z-index: 30; top: 0; bottom: 0; left: 0; width: 315px; padding: 25px 25px 0; display: flex; flex-direction: column; background: var(--page); border-right: 1px solid var(--line); transform: translateX(-101%); transition: transform .3s; pointer-events: none; }
 .module-sidebar > header { display: flex; align-items: center; gap: 12px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
 .module-sidebar > header > div > span { font: 6px/1.4 var(--font-brand); letter-spacing: .11em; color: var(--faint); }
@@ -165,7 +201,7 @@ body[data-paused='true'] .city-map *, .night-city[data-view='interior'] .city-ma
 .module-sidebar > footer > a { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .sidebar-scrim { position: absolute; inset: 0; z-index: 29; border: 0; margin: 0; padding: 0; background: #02060988; }
 [data-sidebar='open'] .module-sidebar { transform: translateX(0); pointer-events: auto; }
-[data-sidebar='open'] .module-handle { left: 315px; background: var(--page); color: var(--ink); border-color: var(--line); }
+[data-sidebar='open'] #module-toggle { left: 315px; background: var(--page); color: var(--ink); border-color: var(--line); }
 .reading-nav-realm { font: 7px/1.6 var(--font-district); color: var(--accent); letter-spacing: .1em; margin: 21px 0 8px; }
 .reading-nav-realm:first-child { margin-top: 0; }
 .reading-district > header { border-bottom: 1px solid var(--line); padding: 0 0 20px; margin: 0 0 30px; }

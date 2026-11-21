@@ -90,8 +90,8 @@ export const designFontRoles = [
     label: 'City',
     roles: [
       { id: 'city-title', label: 'City title', defaultFamily: 'cinzel' },
-      { id: 'han-white', label: '白 · Chinese title', glyph: '白', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 84 } },
-      { id: 'han-night', label: '夜 · Chinese title', glyph: '夜', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 84 } },
+      { id: 'han-white', label: '白 · Chinese title', glyph: '白', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 76 } },
+      { id: 'han-night', label: '夜 · Chinese title', glyph: '夜', defaultFamily: 'yahei', chineseOnly: true, size: { min: 48, max: 138, value: 76 } },
       { id: 'city-subtitle', label: 'City subtitle', defaultFamily: 'ibm-plex-mono' },
       { id: 'building-name', label: 'Building names', defaultFamily: 'cinzel', fixed: true },
       { id: 'district', label: 'District names', defaultFamily: 'ibm-plex-mono' },

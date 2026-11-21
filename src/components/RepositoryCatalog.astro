@@ -1,0 +1,21 @@
+---
+import { commitTime } from '../data/repository-activity';
+import { repositorySectionsFor } from '../data/repository-catalog';
+import type { ContentCard } from '../data/world';
+import { readRepositoryCatalog } from '../db/repository-catalog';
+interface Props { projects: ContentCard[]; }
+const { projects } = Astro.props;
+const catalog = readRepositoryCatalog();
+---
+<repository-catalog data-projects={JSON.stringify(projects)} data-catalog={JSON.stringify(catalog)}>
+  <h3>GitHub repositories</h3>
+  <ol class="repo-static-list">
+    {catalog.repositories.filter((repo) => repositorySectionsFor(repo, catalog.sections).includes('active')).map((repo) => {
+      const project = projects.find((item) => item.activity?.repository.toLowerCase() === repo.repository.toLowerCase());
+      return <li>
+        <a href={project?.href ?? `https://github.com/${repo.repository}`}>{project?.title ?? repo.name}</a>
+        {repo.pushedAt && <time datetime={repo.pushedAt}>{commitTime(repo.pushedAt)} · UTC+8</time>}
+      </li>;
+    })}
+  </ol>
+</repository-catalog>

@@ -88,10 +88,21 @@ export class CatController {
   }
   async leave() {
     if (!this.room) return;
-    this.reveal();
+    const comingOutside = this.cat.style.visibility === 'hidden';
+    const shadow = this.cat.querySelector<SVGEllipseElement>('.cat-shadow')!;
+    if (comingOutside) this.cat.style.visibility = 'visible';
+    else this.reveal();
     const start = { ...this.position }, door = doorAt(this.room);
     this.cat.dataset.state = 'running';
-    await this.animate(260, (progress) => this.paint({ x: door.x, y: start.y + (door.y + DOOR_STEP - start.y) * progress }));
+    await this.animate(260, (progress) => {
+      this.paint({ x: door.x, y: start.y + (door.y + DOOR_STEP - start.y) * progress });
+      if (comingOutside) {
+        const opacity = Math.min(1, progress * 1.8);
+        this.figure.setAttribute('transform', `scale(${.4 + opacity * .6})`);
+        this.figure.style.opacity = String(opacity);
+        shadow.style.opacity = String(opacity);
+      }
+    });
   }
   cancel() { this.stopAnimation?.(); this.reveal(); this.cat.dataset.state = 'idle'; }
   destroy() { this.stopAnimation?.(); }

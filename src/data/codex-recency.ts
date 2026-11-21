@@ -18,13 +18,16 @@ function ageLabel(ms: number) {
   return 'Just now';
 }
 
-export function codexRecency(at: number, now: number) {
-  const elapsed = Math.max(0, now - at);
+export function timeSpanColor(elapsed: number) {
   const next = palette.findIndex(({ span }) => elapsed <= span);
-  const label = ageLabel(elapsed);
-  if (next === 0) return { label, color: recencyScale[0].color };
-  if (next < 0) return { label, color: recencyScale[recencyScale.length - 1].color };
+  if (next === 0) return recencyScale[0].color;
+  if (next < 0) return recencyScale[recencyScale.length - 1].color;
   const before = palette[next - 1], after = palette[next];
   const mix = Math.log(elapsed / before.span) / Math.log(after.span / before.span);
-  return { label, color: cssColor(before.rgb.map((channel, i) => Math.round(channel + (after.rgb[i] - channel) * mix))) };
+  return cssColor(before.rgb.map((channel, i) => Math.round(channel + (after.rgb[i] - channel) * mix)));
+}
+
+export function codexRecency(at: number, now: number) {
+  const elapsed = Math.max(0, now - at);
+  return { label: ageLabel(elapsed), color: timeSpanColor(elapsed) };
 }

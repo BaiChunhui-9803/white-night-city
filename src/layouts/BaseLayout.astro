@@ -8,9 +8,14 @@ import '@fontsource/ibm-plex-mono/latin-600.css';
 import '../styles/world.css';
 import '../styles/city.css';
 import '../styles/interior.css';
+import '../styles/repository-activity.css';
+import '../styles/experiment-panels.css';
+import '../styles/mobile.css';
 import Icon from '../components/Icon.astro';
 import WorldMark from '../components/WorldMark.astro';
 import CityDialogs from '../components/CityDialogs.astro';
+import CopyLink from '../components/CopyLink.astro';
+import CityReturn from '../components/CityReturn.astro';
 import { profile } from '../data/world';
 interface Props { title?: string; description?: string; page?: 'city' | 'reading' | 'article'; }
 const { title = 'White Night City', description = profile.description, page = 'city' } = Astro.props;
@@ -19,25 +24,90 @@ const { title = 'White Night City', description = profile.description, page = 'c
 <html lang="en" data-motion="full">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content={description} />
     <meta name="theme-color" content="#090d10" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title}</title>
-    <script is:inline>
+    <script is:inline define:vars={{ cityPage: page === 'city' }}>
+      const pageRoot = document.documentElement;
       try {
-        document.documentElement.dataset.motion = localStorage.getItem('wnight-motion') === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full';
+        pageRoot.dataset.motion = localStorage.getItem('wnight-motion') === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full';
       } catch {}
+      const holdCity = (key) => {
+        pageRoot.dataset[key] = 'waiting';
+        const fallback = window.setTimeout(() => {
+          if (pageRoot.dataset[key] === 'waiting') delete pageRoot.dataset[key];
+        }, 5000);
+        window.addEventListener('city-fonts-started', () => window.clearTimeout(fallback), { once: true });
+      };
+      const navigation = performance.getEntriesByType('navigation')[0];
+      const fromThisSite = document.referrer && new URL(document.referrer).origin === location.origin;
+      if (cityPage && !location.hash && !new URLSearchParams(location.search).has('overlay')
+        && (!fromThisSite || navigation?.type === 'reload')) {
+        holdCity('cityOpening');
+      }
+      if ('onpagereveal' in window) {
+        const optIn = () => {
+          if (document.getElementById('city-navigation-transition')) return;
+          const style = document.createElement('style');
+          style.id = 'city-navigation-transition';
+          style.textContent = '@view-transition { navigation: auto; }';
+          document.head.append(style);
+        };
+        if (cityPage) {
+          optIn();
+          window.addEventListener('pagereveal', ({ viewTransition }) => {
+            if (!viewTransition) return;
+            delete pageRoot.dataset.cityOpening;
+            void viewTransition.ready.catch(() => undefined);
+            if (location.hash || pageRoot.dataset.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+              viewTransition.skipTransition();
+              return;
+            }
+            pageRoot.dataset.cityReturn = '';
+            holdCity('cityArrival');
+            window.dispatchEvent(new Event('city-arrival'));
+            const done = () => {
+              delete pageRoot.dataset.cityArrival;
+              delete pageRoot.dataset.cityReturn;
+            };
+            void viewTransition.finished.then(done, done);
+          });
+        } else {
+          let returning = false;
+          window.addEventListener('pageswap', ({ viewTransition }) => {
+            if (!returning) viewTransition?.skipTransition();
+            returning = false;
+          });
+          document.addEventListener('click', (event) => {
+            if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            if (pageRoot.dataset.motion !== 'reduced' && !matchMedia('(prefers-reduced-motion: reduce)').matches && event.target?.closest?.('a.city-return')) {
+              returning = true;
+              optIn();
+            }
+          });
+        }
+      }
     </script>
   </head>
   <body data-page={page} data-sidebar="closed">
     <a class="skip-link" href="#main-content">Skip to content</a>
-    {page !== 'city' && <header class="document-header"><a class="document-brand" href="/" aria-label="White Night City home"><WorldMark size={30} /><span>WHITE NIGHT<span>CITY / PERSONAL WORLD</span></span></a><div class="document-header-actions"><button type="button" class="icon-button" data-open-directory aria-label="Open options"><Icon name="settings" size={18} /></button><a href="/" class="text-link">Return to the city <Icon name="arrow" size={16} /></a></div></header>}
+    {page !== 'city' && <>
+      <CityReturn />
+      <header class="document-header"><a class="document-brand" href="/" aria-label="White Night City home"><WorldMark size={30} /><span>WHITE NIGHT<span>CITY / PERSONAL WORLD</span></span></a><div class="document-header-actions"><button type="button" class="icon-button" data-open-directory aria-label="Open options"><Icon name="settings" size={18} /></button></div></header>
+    </>}
     <main id="main-content"><slot /></main>
     {page !== 'city' && <footer class="document-footer"><span>© {new Date().getFullYear()} WHITE NIGHT</span><span>SOME WINDOWS ARE STILL AWAKE.</span><a href="/reading/#links">Outbound <Icon name="external" size={12} /></a></footer>}
     <CityDialogs interactive={page === 'city'} />
-    <script>import '../scripts/ui';</script>
+    <template id="copy-link-template"><CopyLink /></template>
+    <script>
+      import '../scripts/ui';
+      import '../scripts/repository-timeline';
+      import '../scripts/repository-catalog';
+      import '../scripts/experiment-panel-index';
+    </script>
   </body>
 </html>

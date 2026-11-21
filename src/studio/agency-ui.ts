@@ -49,6 +49,10 @@ export function mountAgency(target: HTMLElement) {
         time.dateTime = new Date(control.lastRun.at).toISOString();
         latest.append(element('span', '', outcomes[control.lastRun.outcome]), time);
       } else latest.append(element('span', '', 'No check recorded'));
+      if (control.enabled) {
+        const due = (control.lastRun?.at ?? 0) + control.seconds * 1000;
+        latest.append(element('small', '', due > Date.now() ? 'Next check · ' + timestamp.format(due) : 'Check due'));
+      }
       if (control.blocked) latest.append(element('small', '', 'Preview collector disabled by configuration.'));
       if (control.id === 'xunji' && !state.xunjiConfigured) latest.append(element('small', '', 'Local training credential required.'));
       toggle.addEventListener('change', () => void save(control, toggle.checked, control.seconds, 'input'));
@@ -89,5 +93,12 @@ export function mountAgency(target: HTMLElement) {
   const load = () => update('Reading service settings…', () => readAgencyState(lifetime.signal, true));
   reload.addEventListener('click', () => void load());
   void load();
-  return () => lifetime.abort();
+  const timer = setInterval(() => {
+    const active = document.activeElement;
+    if (busy || document.visibilityState !== 'visible' || active?.matches('input, select') && rows.contains(active)) return;
+    void readAgencyState(lifetime.signal).then((next) => {
+      if (!busy && !lifetime.signal.aborted && JSON.stringify(next) !== JSON.stringify(state)) { state = next; render(); }
+    }).catch(() => undefined);
+  }, 10_000);
+  return () => { clearInterval(timer); lifetime.abort(); };
 }

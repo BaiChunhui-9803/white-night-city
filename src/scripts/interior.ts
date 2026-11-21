@@ -3,7 +3,7 @@ import { element, renderRecord } from './render-record';
 
 const dateFormat = new Intl.DateTimeFormat('en', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const floorNumber = (floor: Floor) => 'B' + String(floor.level).padStart(2, '0');
-const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', record: 'Record room', reserved: 'Reserved' } as const;
+const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', biweekly: 'Period calendar', companion: 'Habitat', record: 'Record room', reserved: 'Reserved' } as const;
 const stairs = '<svg viewBox="0 0 84 164" aria-hidden="true" preserveAspectRatio="none"><path d="M5 155h12v-16h12v-16h12v-16h12V91h12V75h12m-72 63 67-83M7 115l63-78M8 146v-35m25 4V82m25 2V52m20 18V35M2 157h81"/><path d="M8 18h66m-52 0v13m39-13v13"/></svg>';
 
 function stageSign(status: ConstructionStage) {
@@ -68,6 +68,8 @@ export class Interior {
       if (room.kind === 'timeline') this.showWall(room, floor);
       else if (room.kind === 'skills') this.showSkills(room);
       else if (room.kind === 'agency') this.showAgency(room);
+      else if (room.kind === 'biweekly') this.showBiweekly(room);
+      else if (room.kind === 'companion') this.showCompanion();
       else if (room.kind === 'reserved') this.showReserved(room);
       else {
         renderRecord(building, this.content);
@@ -86,9 +88,9 @@ export class Interior {
     }
     this.content.scrollTop = 0;
     if (focus) {
-      const title = this.content.querySelector<HTMLElement>('h2');
+      const title = this.content.querySelector<HTMLElement>('h2, .basement-viewport');
       if (title) {
-        title.tabIndex = -1;
+        if (title.matches('h2')) title.tabIndex = -1;
         title.focus({ preventScroll: true });
       }
     }
@@ -128,6 +130,30 @@ export class Interior {
     }
   }
 
+  private showBiweekly(room: Room) {
+    const view = element('section', 'biweekly-room');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('h2', '', room.title), element('p', '', room.description));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/biweekly-ui').then(({ mountBiweekly }) => {
+        if (view.isConnected) this.closeRoom = mountBiweekly(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', 'The calendar could not be loaded.')); });
+    }
+  }
+
+  private showCompanion() {
+    const view = element('section', 'companion-room');
+    view.append(element('h2', '', 'Companion'));
+    this.content.append(view);
+    void import('../studio/companion-ui').then(({ mountCompanion }) => {
+      if (view.isConnected) this.closeRoom = mountCompanion(view);
+    }).catch(() => {
+      if (view.isConnected) view.append(element('p', '', 'The companion room could not be loaded.'));
+    });
+  }
+
   private showBoard(building: CityRecord) {
     const board = element('section', 'dispatch-board');
     const header = element('header', 'dispatch-header');
@@ -154,14 +180,16 @@ export class Interior {
   private showBasement(building: CityRecord, selected: Floor) {
     const basement = element('section', 'basement');
     const header = element('header', 'basement-header');
-    const title = element('div', '');
-    title.append(element('p', 'eyebrow', building.floors.length + (building.floors.length === 1 ? ' FLOOR' : ' FLOORS')), element('h2', '', 'Basement'));
-    header.append(title);
-    if (building.floors.length > 1) header.append(element('p', 'basement-hint', 'Scroll or use ↑ ↓'));
+    header.append(element('p', 'eyebrow', building.floors.length + (building.floors.length === 1 ? ' FLOOR' : ' FLOORS')));
+    if (building.floors.length > 1) {
+      const hint = element('p', 'basement-hint');
+      hint.append(element('span', 'basement-keys', 'Scroll or use ↑ ↓'), element('span', 'basement-touch', 'Swipe to browse'));
+      header.append(hint);
+    }
     const viewport = element('div', 'basement-viewport');
     viewport.tabIndex = 0;
     viewport.setAttribute('role', 'region');
-    viewport.setAttribute('aria-label', 'Basement cross section');
+    viewport.setAttribute('aria-label', building.name + ' floors');
     const stack = element('div', 'basement-stack');
     const levels = building.floors.map((floor) => {
       const level = element('section', 'basement-level');
@@ -429,6 +457,7 @@ export class Interior {
     this.stopPlayback = null;
     this.closeRoom?.();
     this.closeRoom = null;
+    this.content.replaceChildren();
     this.path = null;
     this.building = null;
   }

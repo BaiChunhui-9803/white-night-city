@@ -1,0 +1,6 @@
+---
+import Icon from './Icon.astro';
+interface Props { href?: string; overlay?: 'settings' | 'fonts' | 'directory'; }
+const { href, overlay } = Astro.props;
+---
+<button type="button" class="icon-button copy-link" data-copy-link={href ?? ''} data-copy-overlay={overlay} aria-label="Copy link" title="Copy link"><Icon name="links" size={16} /></button>

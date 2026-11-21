@@ -10,6 +10,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 const MAX_SYNC_BYTES = 512 * 1024 * 1024;
 const MAX_LINE_BYTES = 1024 * 1024;
 const MAX_FILES = 200;
+const PARSER_VERSION = 1;
 
 interface LogFile { path: string; key: string; size: number; modified: number; }
 type Obj = Record<string, unknown>;
@@ -41,26 +42,18 @@ function namesInOutput(output: unknown) {
   return names;
 }
 
-// Only static Get-Content paths with matching frontmatter in the completed tool output are used.
-// A copied code example, arbitrary text in the prompt, or an unresolved PowerShell variable is not evidence.
-function confirmedPowerShellReads(command: unknown, cwd: unknown, output: unknown, known: ReadonlyMap<string, SkillSummary>) {
-  const parts = Array.isArray(command) ? command.map(text) : [text(command)];
-  const arg = parts.findIndex((value) => /^(?:-command|-c)$/i.test(value));
-  const script = (arg < 0 ? parts : parts.slice(arg + 1)).join('\n');
-  if (!/\bGet-Content\b/i.test(script)) return [];
-  const matchedNames = namesInOutput(output);
-  const skills = new Map<string, SkillSummary>();
+function powerShellStatements(script: string) {
+  const statements: string[] = [];
   let hereEnd = '';
   let quote = '';
-  // Split statements outside of PowerShell quotes and here-strings.
   for (const line of script.split(/\r?\n/)) {
     if (hereEnd) {
       if (line.trim() === hereEnd) hereEnd = '';
       continue;
     }
     const beganInQuote = !!quote;
-    const statements: string[] = [];
     let place = 0;
+    let end = line.length;
     for (let i = 0; i < line.length; i++) {
       const ch = line[i];
       if (ch === '\x60' && quote !== "'") { i++; continue; }
@@ -69,20 +62,38 @@ function confirmedPowerShellReads(command: unknown, cwd: unknown, output: unknow
         if (ch === quote) quote = '';
         continue;
       }
-      if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) break;
-      if (ch === '@' && /['"]\s*$/.test(line.slice(i + 1))) { hereEnd = line[i + 1] + '@'; break; }
+      if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) { end = i; break; }
+      if (ch === '@' && /['"]\s*$/.test(line.slice(i + 1))) { hereEnd = line[i + 1] + '@'; end = i; break; }
       if (ch === "'" || ch === '"') quote = ch;
       if (ch === ';') {
         if (!beganInQuote || place > 0) statements.push(line.slice(place, i));
         place = i + 1;
       }
     }
-    if (!quote && (!beganInQuote || place > 0)) statements.push(line.slice(place));
-    for (const value of statements) {
-      const path = /^\s*Get-Content\s+(?:(?:-LiteralPath|-Path)\s+)?(?:'([^']+)'|"([^"$\x60]+)"|([^\s$();|\x60]+))(?=\s|[|;]|$)/i.exec(value);
-      const skill = path && knownFile(path[1] ?? path[2] ?? path[3], cwd, known);
-      if (skill && matchedNames.has(skill.name)) skills.set(skill.id, skill);
-    }
+    if (!quote && (!beganInQuote || place > 0)) statements.push(line.slice(place, end));
+  }
+  return statements.map((value) => value.trim()).filter(Boolean);
+}
+
+// A failed batch can corroborate only its first plain read, when the output starts with that file's frontmatter.
+function confirmedPowerShellReads(command: unknown, cwd: unknown, output: unknown,
+  known: ReadonlyMap<string, SkillSummary>, successful: boolean) {
+  const parts = Array.isArray(command) ? command.map(text) : [text(command)];
+  const arg = parts.findIndex((value) => /^(?:-command|-c)$/i.test(value));
+  const script = (arg < 0 ? parts : parts.slice(arg + 1)).join('\n');
+  if (!/\bGet-Content\b/i.test(script)) return [];
+  const statements = powerShellStatements(script);
+  if (!successful && statements.length < 2) return [];
+  const outputText = text(output).replace(/^\uFEFF/, '');
+  const firstHeader = /^---[ \t]*\r?\n[\s\S]{0,4096}?\r?\n---[ \t]*(?=\r?\n|$)/.exec(outputText)?.[0] ?? '';
+  const matchedNames = namesInOutput(successful ? outputText : firstHeader);
+  const skills = new Map<string, SkillSummary>();
+  for (const value of successful ? statements : statements.slice(0, 1)) {
+    const path = /^Get-Content\s+(?:(?:-LiteralPath|-Path|-Raw)\s+|-Encoding\s+[\w-]+\s+)*(?:'([^']+)'|"([^"$\x60]+)"|([^\s$();|\x60]+))(?=\s|[|;]|$)/i.exec(value);
+    if (!path) continue;
+    if (!successful && !/^(?:\s+(?:-Raw|-Encoding\s+[\w-]+))*\s*$/i.test(value.slice(path[0].length))) continue;
+    const skill = knownFile(path[1] ?? path[2] ?? path[3], cwd, known);
+    if (skill && matchedNames.has(skill.name)) skills.set(skill.id, skill);
   }
   return [...skills.values()];
 }
@@ -131,16 +142,17 @@ export function parseEvidenceLine(line: string, context: CaptureContext, known: 
       const skill = value.type === 'skill' ? knownFile(value.path, '', known) : undefined;
       if (skill && (!value.name || value.name === skill.name)) append(skill, 'skill-selected', 'typed-skill');
     }
-  } else if (item.type === 'CommandExecution' && item.status === 'completed' && item.exit_code === 0) {
+  } else if (item.type === 'CommandExecution' && (item.status === 'completed' || item.status === 'failed')) {
+    const successful = item.status === 'completed' && item.exit_code === 0;
     const verified = new Set<string>();
-    for (const entry of Array.isArray(item.parsed_cmd) ? item.parsed_cmd : []) {
+    for (const entry of successful && Array.isArray(item.parsed_cmd) ? item.parsed_cmd : []) {
       const value = object(entry);
       const skill = value.type === 'read' ? knownFile(value.path, item.cwd, known) : undefined;
       if (!skill || verified.has(skill.id)) continue;
       verified.add(skill.id);
       append(skill, 'skill-file-read', 'structured-read');
     }
-    for (const skill of confirmedPowerShellReads(item.command, item.cwd, item.aggregated_output, known)) {
+    for (const skill of confirmedPowerShellReads(item.command, item.cwd, item.aggregated_output, known, successful)) {
       if (!verified.has(skill.id)) append(skill, 'skill-file-read', 'powershell-read');
     }
   }
@@ -249,7 +261,8 @@ async function importActivity(now: Date) {
     if (!budget) { limited = true; break; }
     checked++;
     try {
-      const previous = offsets.get(file.key);
+      const saved = offsets.get(file.key);
+      const previous = saved?.parserVersion === PARSER_VERSION ? saved : undefined;
       const modified = Math.trunc(file.modified);
       if (previous && previous.offset === file.size && previous.modified === modified) continue;
       const usable = previous && previous.offset <= file.size
@@ -264,7 +277,8 @@ async function importActivity(now: Date) {
       });
       budget -= result.bytes;
       limited ||= result.limited;
-      changes.push({ ...result.cursor, thread: context.thread, turn: context.turn, modified, tail: tailDigest(file.path, result.cursor.offset) });
+      changes.push({ ...result.cursor, thread: context.thread, turn: context.turn, modified,
+        tail: tailDigest(file.path, result.cursor.offset), parserVersion: PARSER_VERSION });
     } catch { limited = true; }
   }
   return { added: writeEvidence([...evidence.values()], changes, checked, limited, now), files: checked, limited };

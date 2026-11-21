@@ -1,0 +1,6 @@
+---
+import Icon from './Icon.astro';
+interface Props { id?: string; }
+const { id } = Astro.props;
+---
+<a class="module-handle city-return" id={id} href="/" aria-label="Back to city"><Icon name="arrow" size={15} /><small>CITY</small></a>

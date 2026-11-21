@@ -1,14 +1,19 @@
 import { mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { contentDirectory } from '../db/content.ts';
 import type { WorkTurn } from '../data/dispatch-work.ts';
+import type { PersonalDirection } from '../data/dispatch-directions.ts';
+import { activeBiweeklyPeriod } from '../data/biweekly.ts';
+import { installCompanion, recordPlanGrowth, type CompletedPlan } from './companion-store.ts';
 import {
   categories, dateCount, dayMilliseconds, midnight, portalDay, validDay,
   type AgendaItem, type Dates, type TaskCategory, type TaskStats, type TrainingDayDetail, type TrainingItem, type TrainingSessionDetail,
 } from '../data/dispatch.ts';
 
 export class DispatchInputError extends Error {}
+const schemaVersion = 4;
 
 export interface TurnMetric {
   taskId: string;
@@ -30,6 +35,7 @@ export function dispatchDatabase() {
   try {
     db.exec(`
       PRAGMA busy_timeout = 3000;
+      PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS codex_tasks (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL,
         category_override TEXT CHECK (category_override IN ('research','minigame','misc'))
@@ -44,6 +50,14 @@ export function dispatchDatabase() {
       CREATE TABLE IF NOT EXISTS dispatch_sync (
         source TEXT PRIMARY KEY, synced_at TEXT NOT NULL, files INTEGER NOT NULL, limited INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS codex_directions (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, color TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS codex_direction_assignments (
+        task_id TEXT PRIMARY KEY REFERENCES codex_tasks(id) ON DELETE CASCADE,
+        direction_id TEXT NOT NULL REFERENCES codex_directions(id) ON DELETE CASCADE
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS codex_by_direction ON codex_direction_assignments(direction_id);
       CREATE TABLE IF NOT EXISTS agenda_items (
         id INTEGER PRIMARY KEY, title TEXT NOT NULL, day TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL,
         notes TEXT NOT NULL, important INTEGER NOT NULL, urgent INTEGER NOT NULL,
@@ -60,7 +74,7 @@ export function dispatchDatabase() {
         day TEXT PRIMARY KEY REFERENCES training_days(day), synced_ms INTEGER NOT NULL, sessions TEXT NOT NULL
       ) STRICT;
     `);
-    if (db.prepare('PRAGMA user_version').get()?.user_version !== 2) {
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== schemaVersion) {
       db.exec('BEGIN IMMEDIATE');
       const version = db.prepare('PRAGMA user_version').get()?.user_version;
       if (version === 0) {
@@ -74,10 +88,14 @@ export function dispatchDatabase() {
           ALTER TABLE codex_turns ADD COLUMN observed_ms INTEGER NOT NULL DEFAULT 0;
           UPDATE codex_turns SET observed_ms = MAX(started_ms, ended_ms, usage_ms);
           CREATE INDEX IF NOT EXISTS codex_task_activity ON codex_turns(task_id, observed_ms);
-          PRAGMA user_version = 2;
         `);
-      } else if (version !== 2) {
+      } else if (version !== 2 && version !== 3 && version !== schemaVersion) {
         throw new Error('Unsupported Dispatch database schema version.');
+      }
+      if (version === 0 || version === 1 || version === 2) installCompanion(db);
+      if (version !== schemaVersion) {
+        installBiweekly(db);
+        db.exec(`PRAGMA user_version = ${schemaVersion}`);
       }
       db.exec('COMMIT');
     }
@@ -86,6 +104,51 @@ export function dispatchDatabase() {
     db.close();
     throw error;
   }
+}
+
+function installBiweekly(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS biweekly_boundaries (
+      period_id INTEGER PRIMARY KEY, start_day TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS codex_period_directions (
+      period_id INTEGER NOT NULL,
+      direction_id TEXT NOT NULL REFERENCES codex_directions(id),
+      name TEXT NOT NULL, color TEXT NOT NULL,
+      active INTEGER NOT NULL CHECK (active IN (0, 1)),
+      PRIMARY KEY (period_id, direction_id)
+    ) STRICT;
+  `);
+  const { id } = activeBiweeklyPeriod(readBiweeklyBoundaries(db));
+  db.prepare(`
+    INSERT OR IGNORE INTO codex_period_directions (period_id, direction_id, name, color, active)
+    SELECT ?, id, name, color, 1 FROM codex_directions ORDER BY rowid
+  `).run(id);
+}
+
+export function readBiweeklyBoundaries(db: DatabaseSync) {
+  const rows = db.prepare('SELECT period_id AS id, start_day AS day FROM biweekly_boundaries').all() as { id: number; day: string }[];
+  return new Map(rows.map(({ id, day }) => [id, day]));
+}
+
+export function periodForDirectionWrite(db: DatabaseSync, expected: unknown) {
+  const current = activeBiweeklyPeriod(readBiweeklyBoundaries(db));
+  if (expected !== undefined && expected !== current.id) throw new DispatchInputError('The current period changed. Reopen Personal directions and try again.');
+  return current;
+}
+
+export function codexPeriodDirections(db: DatabaseSync, id: number, includeRemoved = false) {
+  return db.prepare(`
+    SELECT direction_id AS id, name, color FROM codex_period_directions
+    WHERE period_id = ? AND (active = 1 OR ?) ORDER BY rowid
+  `).all(id, Number(includeRemoved)) as unknown as PersonalDirection[];
+}
+
+export function addPeriodDirection(db: DatabaseSync, period: number, { id, name, color }: PersonalDirection) {
+  db.prepare(`
+    INSERT INTO codex_period_directions (period_id, direction_id, name, color, active) VALUES (?, ?, ?, ?, 1)
+    ON CONFLICT(period_id, direction_id) DO UPDATE SET name = excluded.name, color = excluded.color, active = 1
+  `).run(period, id, name, color);
 }
 
 export function dateRange(from: unknown, to: unknown): Dates {
@@ -131,25 +194,94 @@ export function storeCodex(
   }
 }
 
-export function codexStats(dates: Dates) {
-  const db = dispatchDatabase();
-  try {
-    const from = midnight(dates.from), until = midnight(dates.to) + dayMilliseconds;
-    const rows = db.prepare(`
-      SELECT t.task_id AS id, m.title, COALESCE(m.category_override, m.category) AS category,
+export function codexTasksIn(db: DatabaseSync, dates: Dates) {
+  const from = midnight(dates.from), until = midnight(dates.to) + dayMilliseconds;
+  return db.prepare(`
+      SELECT t.task_id AS id, m.title, COALESCE(m.category_override, m.category) AS category, d.direction_id AS directionId,
         SUM(CASE WHEN t.main = 1 AND t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms
             THEN MAX(0, MIN(t.ended_ms, until_ms) - MAX(t.started_ms, from_ms)) ELSE 0 END) AS milliseconds,
         SUM(CASE WHEN t.main = 1 AND t.ended_ms >= from_ms AND t.ended_ms < until_ms THEN t.exchange ELSE 0 END) AS exchanges,
         SUM(CASE WHEN t.usage_ms >= from_ms AND t.usage_ms < until_ms THEN t.tokens ELSE 0 END) AS tokens,
         NULLIF((SELECT MAX(observed_ms) FROM codex_turns AS latest WHERE latest.task_id = m.id), 0) AS lastActive
       FROM codex_turns t JOIN codex_tasks m ON m.id = t.task_id
+      LEFT JOIN codex_direction_assignments d ON d.task_id = t.task_id
       CROSS JOIN (SELECT ? AS from_ms, ? AS until_ms)
-      WHERE (t.ended_ms >= from_ms AND t.started_ms < until_ms) OR (t.usage_ms >= from_ms AND t.usage_ms < until_ms)
+      WHERE (t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms)
+        OR (t.ended_ms >= from_ms AND t.ended_ms < until_ms) OR (t.usage_ms >= from_ms AND t.usage_ms < until_ms)
         OR (t.observed_ms >= from_ms AND t.observed_ms < until_ms) OR (t.started_ms >= from_ms AND t.started_ms < until_ms)
       GROUP BY t.task_id ORDER BY tokens DESC, m.title
-    `).all(from, until) as unknown as TaskStats[];
+  `).all(from, until) as unknown as TaskStats[];
+}
+
+export function codexStats(dates: Dates, periodId?: number) {
+  const db = dispatchDatabase();
+  try {
+    const tasks = codexTasksIn(db, dates);
     const sync = db.prepare("SELECT synced_at, files, limited FROM dispatch_sync WHERE source = 'codex'").get();
-    return { tasks: rows, reviewed: sync ? { at: String(sync.synced_at), files: Number(sync.files), limited: !!sync.limited } : null };
+    const directions = db.prepare('SELECT id, name, color FROM codex_directions ORDER BY rowid').all() as unknown as PersonalDirection[];
+    const palette = codexPeriodDirections(db, periodId ?? activeBiweeklyPeriod(readBiweeklyBoundaries(db)).id);
+    return { tasks, directions, palette, reviewed: sync ? { at: String(sync.synced_at), files: Number(sync.files), limited: !!sync.limited } : null };
+  } finally { db.close(); }
+}
+
+export function saveDirection(input: Record<string, unknown>): PersonalDirection {
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  const color = typeof input.color === 'string' ? input.color.toLowerCase() : '';
+  const requested = typeof input.id === 'string' ? input.id : undefined;
+  if (!name || name.length > 64 || /[\x00-\x1f]/.test(name) || !/^#[a-f0-9]{6}$/.test(color)) {
+    throw new DispatchInputError('Enter a short direction name and a valid color.');
+  }
+  const db = dispatchDatabase();
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const { id: period } = periodForDirectionWrite(db, input.period);
+    const active = codexPeriodDirections(db, period);
+    const same = db.prepare('SELECT id, name, color FROM codex_directions WHERE name = ?').get(name) as PersonalDirection | undefined;
+    if (same && (requested ? requested !== same.id : active.some((item) => item.id === same.id))) {
+      throw new DispatchInputError('A direction with that name already exists.');
+    }
+    if (requested && !active.some(({ id }) => id === requested)) throw new DispatchInputError('That direction is outside the current palette.');
+    const item = { id: requested ?? same?.id ?? randomUUID(), name, color };
+    if (requested || same) db.prepare('UPDATE codex_directions SET name = ?, color = ? WHERE id = ?').run(name, color, item.id);
+    else db.prepare('INSERT INTO codex_directions VALUES (?, ?, ?)').run(item.id, name, color);
+    addPeriodDirection(db, period, item);
+    db.exec('COMMIT');
+    return item;
+  } finally { db.close(); }
+}
+
+export function removePeriodDirection(id: string, expectedPeriod?: unknown) {
+  const db = dispatchDatabase();
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const { id: period } = periodForDirectionWrite(db, expectedPeriod);
+    db.prepare('UPDATE codex_period_directions SET active = 0 WHERE period_id = ? AND direction_id = ?').run(period, id);
+    db.exec('COMMIT');
+  } finally { db.close(); }
+}
+
+export function assignDirection(task: string, direction: unknown) {
+  const db = dispatchDatabase();
+  try {
+    if (direction === null) {
+      db.prepare('DELETE FROM codex_direction_assignments WHERE task_id = ?').run(task);
+      return;
+    }
+    if (typeof direction !== 'string' || !db.prepare(`
+      INSERT INTO codex_direction_assignments (task_id, direction_id)
+      SELECT t.id, d.id FROM codex_tasks t JOIN codex_directions d ON d.id = ? WHERE t.id = ?
+      ON CONFLICT(task_id) DO UPDATE SET direction_id = excluded.direction_id
+    `).run(direction, task).changes) throw new DispatchInputError('Choose an available conversation and direction.');
+  } finally { db.close(); }
+}
+
+export function conversationTurns(task: string, dates: Dates, offset: number, limit: number) {
+  const db = dispatchDatabase();
+  try {
+    return db.prepare(`SELECT turn_id AS id, ended_ms AS at FROM codex_turns
+      WHERE task_id = ? AND thread_id = ? AND main = 1 AND exchange = 1 AND ended_ms >= ? AND ended_ms < ?
+      ORDER BY ended_ms DESC, turn_id DESC LIMIT ? OFFSET ?`)
+      .all(task, task, midnight(dates.from), midnight(dates.to) + dayMilliseconds, limit, offset) as { id: string; at: number }[];
   } finally { db.close(); }
 }
 
@@ -213,12 +345,20 @@ export function setAgenda(data: Record<string, unknown>) {
   const values = [title, day, start, end, notes, Number(data.important === true), Number(data.urgent === true), Number(data.done === true)] as const;
   const db = dispatchDatabase();
   try {
+    db.exec('BEGIN IMMEDIATE');
+    let itemId: number | bigint;
+    let wasDone = false;
     if (id !== null) {
-      const result = db.prepare('UPDATE agenda_items SET title=?, day=?, start_time=?, end_time=?, notes=?, important=?, urgent=?, done=? WHERE id=? AND removed=0').run(...values, id);
-      if (!result.changes) throw new DispatchInputError('The agenda item is unavailable.');
+      const previous = db.prepare('SELECT done FROM agenda_items WHERE id = ? AND removed = 0').get(id);
+      if (!previous) throw new DispatchInputError('The agenda item is unavailable.');
+      wasDone = previous.done === 1;
+      db.prepare('UPDATE agenda_items SET title=?, day=?, start_time=?, end_time=?, notes=?, important=?, urgent=?, done=? WHERE id=?').run(...values, id);
+      itemId = id;
     } else {
-      db.prepare('INSERT INTO agenda_items (title,day,start_time,end_time,notes,important,urgent,done) VALUES (?,?,?,?,?,?,?,?)').run(...values);
+      itemId = db.prepare('INSERT INTO agenda_items (title,day,start_time,end_time,notes,important,urgent,done) VALUES (?,?,?,?,?,?,?,?)').run(...values).lastInsertRowid;
     }
+    if (!wasDone && data.done === true) recordPlanGrowth(db, { id: itemId, day, important: values[5], urgent: values[6] });
+    db.exec('COMMIT');
   } finally { db.close(); }
 }
 
@@ -226,10 +366,13 @@ export function changeAgenda(id: unknown, action: 'toggle' | 'archive') {
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new DispatchInputError('Choose an agenda item.');
   const db = dispatchDatabase();
   try {
+    db.exec('BEGIN IMMEDIATE');
     const update = action === 'toggle' ? 'done = 1 - done' : 'removed = 1';
-    if (!db.prepare('UPDATE agenda_items SET ' + update + ' WHERE id = ? AND removed = 0').run(id).changes) {
-      throw new DispatchInputError('The agenda item is unavailable.');
-    }
+    const item = db.prepare('UPDATE agenda_items SET ' + update + ' WHERE id = ? AND removed = 0 RETURNING id, day, important, urgent, done')
+      .get(id) as (CompletedPlan & { done: number }) | undefined;
+    if (!item) throw new DispatchInputError('The agenda item is unavailable.');
+    if (action === 'toggle' && item.done === 1) recordPlanGrowth(db, item);
+    db.exec('COMMIT');
   } finally { db.close(); }
 }
 

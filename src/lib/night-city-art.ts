@@ -28,8 +28,14 @@ export const cityDefs = `
 <linearGradient id="spotlight-air" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="-15" y2="900">
   <stop stop-color="#fff1cc" stop-opacity=".27"/><stop offset=".15" stop-color="#faf1dc" stop-opacity=".76"/><stop offset=".43" stop-color="#d7ded9" stop-opacity=".87"/><stop offset=".69" stop-color="#c9d8d2" stop-opacity=".73"/><stop offset=".82" stop-color="#9aaea9" stop-opacity=".48"/><stop offset="1" stop-color="#a4bcb8" stop-opacity="0"/>
 </linearGradient>
+<linearGradient id="city-opening-edge" x2="0" y2="100%">
+  <stop offset=".82" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+</linearGradient>
+<mask id="city-opening-light" maskUnits="userSpaceOnUse" x="-180" y="-48" width="1960" height="1224" style="mask-type: alpha">
+  <rect class="city-opening-aperture" x="-180" y="-48" width="1960" height="1224" fill="url(#city-opening-edge)"/>
+</mask>
 <mask id="spotlight-reflection" maskUnits="userSpaceOnUse" x="-120" y="-48" width="1840" height="974" style="mask-type: alpha">
-  <path d="${beam}" fill="#fff" filter="url(#penumbra)"/>
+  <g class="city-opening-beam"><path d="${beam}" fill="#fff" filter="url(#penumbra)"/></g>
 </mask>
 <linearGradient id="city-light-face" x2="0%" y2="100%"><stop stop-color="#d6ded1"/><stop offset="1" stop-color="#9badad"/></linearGradient>
 <linearGradient id="city-dark-face" x2="0%" y2="100%"><stop stop-color="#22313f"/><stop offset="1" stop-color="#101922"/></linearGradient>
@@ -87,8 +93,10 @@ export const skyArtwork = `
 <ellipse cx="1178" cy="470" rx="590" ry="421" class="sky-wash" fill="url(#sky-haze)"/>
 <g fill="#c5dae7">${stars}</g>
 <g fill="none" stroke="#879ba9" stroke-width=".7" opacity=".32"><path d="m1220 157 74-25 53 30 70-35m-70 35 37 49"/><circle cx="1220" cy="157" r="1.6"/><circle cx="1294" cy="132" r="2.2"/><circle cx="1347" cy="162" r="2.5"/><circle cx="1417" cy="127" r="1.7"/><circle cx="1384" cy="211" r="1.6"/></g>
-<path d="${beam}" fill="url(#spotlight-air)" opacity=".36" filter="url(#light-scatter)"/>
-<path d="${beam}" fill="url(#spotlight-air)" filter="url(#penumbra)"/>
+<g class="city-opening-beam">
+  <path d="${beam}" fill="url(#spotlight-air)" opacity=".36" filter="url(#light-scatter)"/>
+  <path d="${beam}" fill="url(#spotlight-air)" filter="url(#penumbra)"/>
+</g>
 <g class="sky-neon" aria-hidden="true" mask="url(#neon-sky-mask)">
   <rect width="${CITY_WIDTH}" height="410" fill="url(#neon-grid)"/>${neonTrails}
 </g>

@@ -19,6 +19,7 @@ import { designFontFamilies, designFontRoles, titleWebFontFamilies } from '../da
 const families = new Map<string, { name: string; fallback: string }>([...designFontFamilies, ...titleWebFontFamilies].flatMap(({ fonts, fallback }) =>
   fonts.map(([id, name]) => [id, { name, fallback }] as const)));
 const storageKey = 'wnight-design-fonts';
+const titleSizeVersion = 2;
 
 function visible(node: Element) {
   return !node.closest('[inert], [hidden], .sr-only, dialog')
@@ -141,7 +142,9 @@ export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogEl
     select.value = typeof value === 'string' && [...select.options].some((option) => option.value === value) ? value : defaultFamily;
     if (size) {
       const pixels = saved?.[id + '-size'];
-      if (typeof pixels === 'number' && Number.isFinite(pixels)) size.input.valueAsNumber = pixels;
+      const oldDefault = (id === 'han-white' || id === 'han-night') && pixels === 84
+        && saved?.['title-size-version'] !== titleSizeVersion;
+      if (typeof pixels === 'number' && Number.isFinite(pixels) && !oldDefault) size.input.valueAsNumber = pixels;
     }
   }
   apply();
@@ -149,7 +152,7 @@ export function setupFontDesign(settings: HTMLDialogElement, panel: HTMLDialogEl
   const save = () => {
     apply();
     markCurrentFonts();
-    const values: Record<string, string | number> = {};
+    const values: Record<string, string | number> = { 'title-size-version': titleSizeVersion };
     for (const { id, select, size } of fields) {
       values[id] = select.value;
       if (size) values[id + '-size'] = size.input.valueAsNumber;

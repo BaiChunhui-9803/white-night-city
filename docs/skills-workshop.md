@@ -10,7 +10,7 @@
 
 | 证据 | 口径 |
 | --- | --- |
-| Skill file read | 成功的结构化读取，或可从完成命令和实际输出互相印证的 PowerShell 字面路径读取 |
+| Skill file read | 成功的结构化读取，或经命令路径和实际输出互相印证的 PowerShell 读取 |
 | Attached skill | 会话中已保存的结构化 Skill 附件。文本里提到名字不会计数 |
 | Verified execution | 受控工作流的实际执行回执。训记记录读取结果，自发自收邮件记录客户端确认的发送成功 |
 
@@ -22,7 +22,7 @@
 
 如果主要在终端工作，可以用 `npm run skills:collect -- --watch` 单独运行采集器，按 Ctrl+C 结束。只扫一次用 `npm run skills:collect`。两种采集用相同的 SQLite 记录和增量位置。旧记录的日期和计数保留，只有原始事件可读时补充细节。
 
-上一版仅识别结构化的 read。成功但标为 unknown 的复合 PowerShell 命令会漏记。新版复核读取路径与输出中的 Skill 元数据。在 `local-content/skills.sqlite` 里保存时间、Skill、证据来源、会话／回合标识和去重信息。原始提示词、会话正文、命令输出和凭据均留在原处。这些数据和接口只在本地开发预览中使用。
+PowerShell 采集支持 `Get-Content -Raw -Encoding utf8`。同一批命令后续步骤失败时，首条读取的路径和输出开头的 Skill 元数据一致，仍可记录该读取。采集规则升级后会重新核验旧版本的增量位置。在 `local-content/skills.sqlite` 里保存时间、Skill、证据来源、会话／回合标识和去重信息。原始提示词、会话正文、命令输出和凭据均留在原处。这些数据和接口只在本地开发预览中使用。
 
 符合条件的 Enterprise / Edu 工作区的 ChatGPT Desktop 提供官方聚合 Skill activity。公开的 App Server 支持传入结构化 Skill，Hooks 提供回合和工具生命周期事件；当前使用的本地接口没有可依赖的逐次 Skill 执行通知。直接注入而未保存证据、未保存的会话和云端会话都可能看不到。增加可核验的实际执行覆盖率，需要在可控技能的执行入口写回执。 [官方用量说明](https://help.openai.com/en/articles/20001478-reviewing-work-and-codex-usage-and-using-personal-analytics-in-chatgpt-desktop) · [App Server](https://learn.chatgpt.com/docs/app-server#skills) · [Hooks](https://learn.chatgpt.com/docs/hooks)
 

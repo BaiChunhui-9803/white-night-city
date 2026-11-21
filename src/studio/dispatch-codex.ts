@@ -3,6 +3,7 @@ import { readTaskIndex, safeThreadTitle } from './codex-index.ts';
 import { logsSince, scanFile } from './codex-activity.ts';
 import { storeCodex, type TurnMetric } from './dispatch-db.ts';
 import { dayMilliseconds, midnight, type Dates, type TaskCategory } from '../data/dispatch.ts';
+import { readCurrentPeriod } from './dispatch-periods.ts';
 import { noteRefresh, refreshControl } from './refresh-control.ts';
 
 type Obj = Record<string, unknown>;
@@ -147,7 +148,7 @@ export function taskMetadata(id: string, source?: { title: string; cwd: string }
   if (exampleGroups[id]) return exampleGroups[id];
   const title = safeThreadTitle(source?.title ?? '') || ('Codex task ' + id.slice(-6));
   const clue = title + ' ' + (source?.cwd ?? '');
-  const category = /mini[\s_-]*game|mini\s*游戏|小游戏|问题集平台/i.test(clue) ? 'minigame'
+  const category = /副业|side[\s_-]*projects?|mini[\s_-]*game|mini\s*游戏|小游戏|问题集平台/i.test(clue) ? 'minigame'
     : /课题|科研|论文|消融|文献|manuscript|paper\b|ablation|research/i.test(clue) ? 'research' : 'misc';
   return { title, category };
 }
@@ -171,6 +172,8 @@ export async function syncDispatchCodex(dates: Dates, automatic = false): Promis
   const checked = checkedRanges.get(key);
   const startedAt = Date.now();
   if (policy && checked && startedAt - checked.at < policy.seconds * 1000) return checked.result;
+  const scheduled = readCurrentPeriod();
+  const coversSchedule = dates.from <= scheduled.from && dates.to >= scheduled.to;
   const task = async () => {
     const from = midnight(dates.from) - dayMilliseconds, until = midnight(dates.to) + 2 * dayMilliseconds;
     const { files, limited } = logsSince(new Date(from));
@@ -215,10 +218,10 @@ export async function syncDispatchCodex(dates: Dates, automatic = false): Promis
     return result;
   };
   const operation = task().then((result) => {
-    noteRefresh('codex-sessions', result.partial ? 'partial' : 'success');
+    if (coversSchedule) noteRefresh('codex-sessions', result.partial ? 'partial' : 'success');
     return result;
   }).catch((error: unknown) => {
-    noteRefresh('codex-sessions', 'failed');
+    if (coversSchedule) noteRefresh('codex-sessions', 'failed');
     throw error;
   }).finally(() => { inFlight = null; });
   inFlight = { key, operation };

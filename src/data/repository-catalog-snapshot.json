@@ -1,0 +1,166 @@
+{
+  "checkedAt": "2026-11-19T02:47:28.497Z",
+  "repositories": [
+    {
+      "repository": "BaiChunhui-9803/hex-research-platform",
+      "name": "hex-research-platform",
+      "description": "An interactive research platform for metro network planning, squad tactics, and optimization benchmarks.",
+      "pushedAt": "2026-11-19T02:10:30Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/BaiChunhui-9803.github.io",
+      "name": "BaiChunhui-9803.github.io",
+      "description": "",
+      "pushedAt": "2026-11-17T21:59:46Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/SAGE",
+      "name": "SAGE",
+      "description": "",
+      "pushedAt": "2026-09-25T03:46:52Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/SAT-RTS",
+      "name": "SAT-RTS",
+      "description": "A systematic framework for tactical knowledge extraction and visualization-based attribution analysis in RTS games",
+      "pushedAt": "2026-03-25T04:53:02Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/Combat_Graph_on_PyG",
+      "name": "Combat_Graph_on_PyG",
+      "description": "",
+      "pushedAt": "2025-03-17T01:00:34Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/bch_sc2_OFEC",
+      "name": "bch_sc2_OFEC",
+      "description": "bch_sc2_OFEC",
+      "pushedAt": "2025-02-20T11:48:02Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/ofec_code",
+      "name": "ofec_code",
+      "description": "",
+      "pushedAt": "2025-02-20T08:12:07Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/pymarl-scene-trans",
+      "name": "pymarl-scene-trans",
+      "description": "Transplant the experimental scenarios used in previous work in https://github.com/BaiChunhui-9803/SC2QLearning into pymarl.",
+      "pushedAt": "2024-11-16T12:27:26Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/lib-smac-overwrite",
+      "name": "lib-smac-overwrite",
+      "description": "Rewritten the external library smac according to work needs.",
+      "pushedAt": "2024-10-25T09:25:56Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/SC2QLearning",
+      "name": "SC2QLearning",
+      "description": "",
+      "pushedAt": "2024-06-23T07:38:33Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/bch_sc2_cpp",
+      "name": "bch_sc2_cpp",
+      "description": "",
+      "pushedAt": "2022-09-14T14:20:45Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/sc2-cpp-linux",
+      "name": "sc2-cpp-linux",
+      "description": "",
+      "pushedAt": "2022-09-04T13:43:10Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/sc2_cmd",
+      "name": "sc2_cmd",
+      "description": "",
+      "pushedAt": "2022-04-29T10:13:46Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/bch_sc2_OFEC_Linux",
+      "name": "bch_sc2_OFEC_Linux",
+      "description": "",
+      "pushedAt": "2022-04-23T02:24:40Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/IO-book-slide",
+      "name": "IO-book-slide",
+      "description": "",
+      "pushedAt": "2022-04-20T12:45:35Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/cplusplus_practice",
+      "name": "cplusplus_practice",
+      "description": "",
+      "pushedAt": "2022-03-23T10:55:50Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/DataStructure",
+      "name": "DataStructure",
+      "description": "",
+      "pushedAt": "2021-06-30T08:33:14Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/YeQing",
+      "name": "YeQing",
+      "description": "123",
+      "pushedAt": "2021-05-12T02:47:27Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/Calculate_Qt",
+      "name": "Calculate_Qt",
+      "description": "",
+      "pushedAt": "2021-01-06T06:58:08Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/Calculator",
+      "name": "Calculator",
+      "description": "",
+      "pushedAt": "2021-01-06T06:51:42Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/RTS_Copy",
+      "name": "RTS_Copy",
+      "description": "",
+      "pushedAt": "2020-04-06T01:24:18Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/RTSModel",
+      "name": "RTSModel",
+      "description": "",
+      "pushedAt": "2020-04-04T05:51:54Z",
+      "archived": false
+    },
+    {
+      "repository": "BaiChunhui-9803/BCH-Routines-for-Data-Structures-C-",
+      "name": "BCH-Routines-for-Data-Structures-C-",
+      "description": "",
+      "pushedAt": "2019-09-18T14:20:57Z",
+      "archived": false
+    }
+  ]
+}

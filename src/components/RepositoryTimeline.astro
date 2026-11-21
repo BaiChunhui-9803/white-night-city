@@ -1,0 +1,23 @@
+---
+import { commitTime, commitURL, orderedCommits, updateBands, type RepositoryActivity } from '../data/repository-activity';
+interface Props { activity: RepositoryActivity; }
+const { activity } = Astro.props;
+const commits = orderedCommits(activity.commits);
+---
+<repository-timeline data-repository={activity.repository} data-commits={JSON.stringify(commits)}>
+  <div class="repo-heading"><h4>Repository activity</h4><span data-repo-source>Saved commits · UTC+8</span></div>
+  <ol class="repo-history" aria-label="Recent repository commits">
+    {commits.map((commit, index) => (
+      <li class:list={{ 'repo-latest': index === 0 }}>
+        <span class="repo-node" aria-hidden="true"></span>
+        <div class="repo-date"><time datetime={commit.date}>{commitTime(commit.date)}</time>
+          {index === 0 && <span data-repo-age>Latest</span>}
+        </div>
+        <a href={commitURL(activity.repository, commit.sha)} target="_blank" rel="noopener noreferrer">{commit.title}</a>
+      </li>
+    ))}
+  </ol>
+  <ul class="repo-age-scale" aria-label="Update color by elapsed time">
+    {updateBands.map(({ label, color }) => <li><span aria-hidden="true" style={`--update-color:${color}`}></span>{label}</li>)}
+  </ul>
+</repository-timeline>

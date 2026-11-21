@@ -1,5 +1,6 @@
 import '../styles/skills-workshop.css';
 import { element } from '../scripts/render-record';
+import { setPageQuery } from '../scripts/copy-link';
 import type { ActivityReport, SkillDocument, WorkshopState } from './skill-types';
 import { drawActivity } from './skills-activity-ui';
 
@@ -104,6 +105,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     for (const button of panel.querySelectorAll<HTMLButtonElement>('.workshop-tabs [data-panel]')) {
       button.setAttribute('aria-pressed', String(button.dataset.panel === which));
     }
+    setPageQuery({ skills: which === 'activity' ? 'activity' : null, skill: null, skillId: which === 'library' ? selected?.id ?? null : null });
     if (which === 'activity') refreshActivity();
   }
 
@@ -217,6 +219,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
       const { skill } = await send<{ skill: SkillDocument }>('?id=' + encodeURIComponent(id));
       if (!view.isConnected || lifetime.signal.aborted || ticket !== selection) return;
       selected = skill;
+      setPageQuery({ skills: null, skill: null, skillId: skill.id });
       renderEditor(skill);
       renderList();
       say(skill.valid ? skill.scope + ' skill loaded.' : 'This SKILL.md needs valid front matter.');
@@ -234,6 +237,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   newButton.addEventListener('click', () => {
     selection++;
     selected = null;
+    setPageQuery({ skillId: null, skill: null });
     archiveFilter.checked = false;
     renderList();
     renderEditor(null, true);
@@ -245,7 +249,8 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     if (!state) return;
     const params = new URLSearchParams(location.search);
     const requested = params.get('skill');
-    const match = requested && state.skills.find((skill) => !skill.archived && skill.name === requested);
+    const requestedId = params.get('skillId');
+    const match = state.skills.find((skill) => skill.id === requestedId || requested && !skill.archived && skill.name === requested);
     if (match) {
       search.value = match.name;
       void selectSkill(match.id);

@@ -171,7 +171,7 @@ export async function readTrainingDetail(day: unknown) {
   if (!key) throw new DispatchInputError('Configure a local Xunji training credential to read this date.');
   const outcome = await fetchDay(day, key);
   if (outcome.executed) {
-    noteRefresh('xunji', outcome.succeeded ? 'success' : 'failed');
+    if (day === today) noteRefresh('xunji', outcome.succeeded ? 'success' : 'failed');
     try { saveXunjiExecution(outcome.succeeded ? 'success' : 'failed'); } catch {}
   }
   const detail = trainingDetail(day);
@@ -198,8 +198,12 @@ export async function syncXunji(dates: Dates, onlyToday = false, context?: Skill
     return Date.now() - (stamps.get(day) ?? 0) >= interval;
   });
   let fetched = 0, executed = 0, confirmed = 0;
+  let todayResult: 'success' | 'failed' | undefined;
   for (let i = 0; i < pending.length; i += 3) {
-    const outcome = await Promise.all(pending.slice(i, i + 3).map((day) => fetchDay(day, key)));
+    const batch = pending.slice(i, i + 3);
+    const outcome = await Promise.all(batch.map((day) => fetchDay(day, key)));
+    const todayOutcome = outcome[batch.indexOf(today)];
+    if (todayOutcome?.executed) todayResult = todayOutcome.succeeded ? 'success' : 'failed';
     fetched += outcome.filter((result) => result.succeeded).length;
     executed += outcome.filter((result) => result.executed).length;
     confirmed += outcome.filter((result) => result.executed && result.succeeded).length;
@@ -207,7 +211,7 @@ export async function syncXunji(dates: Dates, onlyToday = false, context?: Skill
   let activityRecorded: boolean | null = null;
   if (executed) {
     const outcome = confirmed === executed ? 'success' : confirmed ? 'partial' : 'failed';
-    noteRefresh('xunji', outcome);
+    if (todayResult) noteRefresh('xunji', todayResult);
     try { activityRecorded = saveXunjiExecution(outcome, context); }
     catch { activityRecorded = false; }
   }

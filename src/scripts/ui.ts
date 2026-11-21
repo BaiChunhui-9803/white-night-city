@@ -1,7 +1,9 @@
 import { CatController } from './cat-controller';
 import { Interior } from './interior';
 import { RecordStore } from './record-store';
-import { agencyScene, constructionLabels, sceneHash, type CityRecord, type ConstructionStage, type ScenePath } from '../data/interiors';
+import { setupCopyLinks, setPageQuery } from './copy-link';
+import { openCity } from './city-opening';
+import { agencyScene, panelScene, constructionLabels, entryScene, sceneHash, type CityRecord, type ConstructionStage, type ScenePath } from '../data/interiors';
 import { districtLabels, type CityDistrict } from '../data/world';
 import { sites } from '../lib/city-layout';
 
@@ -27,6 +29,7 @@ const reduced = () => root.dataset.motion === 'reduced' || reducePreference.matc
 const catElement = document.querySelector<SVGGElement>('#city-cat');
 const cat = catElement ? new CatController(catElement, reduced) : null;
 const interior = stage ? new Interior(stage, reduced, (path) => {
+  if (returnTransition) return;
   const hash = sceneHash(path);
   if (location.hash !== hash) history.replaceState(history.state, '', hash);
 }) : null;
@@ -36,9 +39,12 @@ const store = new RecordStore(city?.dataset.recordVersion ?? '', { storage, live
 let selectedId = 'about';
 let serial = 0;
 let journey: AbortController | null = null;
+let returnTransition: ViewTransition | null = null;
 let lastTrigger: Element | null = null;
 let menuTrigger: HTMLElement | null = null;
 let toastTimer: ReturnType<typeof setTimeout>;
+let requestedOverlay = new URLSearchParams(location.search).get('overlay');
+const sceneQuery = { view: null, month: null, period: null, from: null, to: null, directions: null, skills: null, skill: null, skillId: null, repository: null, experiment: null };
 
 function setText(id: string, value: string) {
   const element = document.getElementById(id);
@@ -114,12 +120,8 @@ function setView(view: 'city' | 'interior') {
   stage.inert = !inside;
   stage.setAttribute('aria-hidden', String(!inside));
 }
-function returnToCity(focus = true) {
-  if (!interior?.building) return;
-  interior.clear();
-  setView('city');
-  status('idle', 'Back on the street.', 'Choose another building.');
-  clearDoors();
+function finishReturn(focus: boolean) {
+  interior?.clear();
   void cat?.leave();
   if (focus) {
     const trigger = lastTrigger;
@@ -130,30 +132,82 @@ function returnToCity(focus = true) {
     }
   }
 }
+function cancelReturnTransition() {
+  const pending = returnTransition;
+  if (!pending) return;
+  returnTransition = null;
+  pending.skipTransition();
+  if (city?.dataset.view === 'city') {
+    setView('city');
+    interior?.clear();
+  }
+  delete root.dataset.cityReturn;
+}
+function returnToCity(focus = true, clearAddress = false) {
+  if (!city || !exterior || !interior?.building || returnTransition) return;
+  const address = location.href;
+  const showStreet = () => {
+    root.dataset.cityReturn = '';
+    if (clearAddress && location.href === address) resetAddress();
+    setView('city');
+    status('idle', 'Back on the street.', 'Choose another building.');
+    clearDoors();
+  };
+  if (!focus || reduced() || !document.startViewTransition || document.visibilityState !== 'visible') {
+    showStreet();
+    // Apply the final styles before restoring the regular room transitions.
+    void city.offsetWidth;
+    delete root.dataset.cityReturn;
+    finishReturn(focus);
+    return;
+  }
+  const transition = document.startViewTransition(() => {
+    if (returnTransition !== transition) return;
+    // The browser has captured the room. Capture a settled street for the incoming frame.
+    showStreet();
+    exterior.inert = true;
+  });
+  returnTransition = transition;
+  void transition.ready.catch(() => undefined);
+  void transition.finished.catch(() => undefined).then(() => {
+    if (returnTransition !== transition) return;
+    returnTransition = null;
+    if (city.dataset.view !== 'city') showStreet();
+    setView('city');
+    delete root.dataset.cityReturn;
+    finishReturn(focus);
+  });
+}
 function resetAddress() {
+  setPageQuery({ ...sceneQuery, overlay: null });
   history.replaceState(null, '', location.pathname + location.search);
 }
 function parsePath(): ScenePath | null {
   const [id, floor, room, extra] = location.hash.slice(1).split('/');
   const building = sites.find((item) => item.id === (id === 'updates' ? 'journal' : id));
   if (!building || extra !== undefined) return null;
+  if (!floor && !room) return entryScene(building.id);
   if (building.id === agencyScene.building && floor === 'skills' && room === agencyScene.room) return agencyScene;
+  if (building.id === panelScene.building && floor === panelScene.floor && room === 'panel') return panelScene;
   return { building: building.id, floor, room };
 }
 function renderInside(building: CityRecord, path: ScenePath, focus = true) {
   setView('interior');
   const page = interior?.show(building, path, focus);
   if (page && sceneHash(page) !== location.hash) history.replaceState(null, '', sceneHash(page));
+  restoreOverlay();
 }
 function visitBuilding(id: string, refresh = false) {
   const site = sites.find((item) => item.id === id);
-  if (site) void visit({ building: site.id }, refresh);
+  if (!refresh && id !== interior?.building?.id) setPageQuery({ ...sceneQuery, overlay: null });
+  if (site) void visit(entryScene(site.id), refresh);
 }
 
 async function visit(path: ScenePath, refresh = false, fromAddress = false) {
   const site = sites.find((item) => item.id === path.building);
   const building = buildings.find((item) => item.dataset.building === path.building);
   if (!city || !site || !building || !cat || !interior) return;
+  cancelReturnTransition();
   if (interior.building?.id === path.building && !refresh) {
     menu?.close();
     setSidebar(false);
@@ -229,22 +283,18 @@ retry?.addEventListener('click', () => {
 document.querySelector('#city-exit')?.addEventListener('click', (event) => {
   if (event instanceof MouseEvent && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0)) return;
   event.preventDefault();
-  resetAddress();
-  returnToCity();
+  returnToCity(true, true);
 }, options);
-document.querySelector('#copy-place-link')?.addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(location.href); notify('Location link copied.'); }
-  catch { notify('Copy the link from your browser address bar.'); }
-}, options);
+setupCopyLinks(notify, events.signal);
 const refreshButton = document.querySelector<HTMLButtonElement>('#refresh-building');
 refreshButton?.addEventListener('click', async () => {
-  if (!interior?.path) return;
+  if (!interior?.path || returnTransition) return;
   const id = interior.path.building;
   refreshButton.disabled = true;
   setText('interior-status', 'Refreshing building contents.');
   try {
     const { record } = await store.load(id, true);
-    if (interior.path?.building !== id) return;
+    if (interior.path?.building !== id || returnTransition) return;
     if (record.layout !== 'board' && !record.floors?.length) throw new Error('Missing floors.');
     renderInside(record as CityRecord, interior.path, false);
     notify('Building contents refreshed.');
@@ -266,6 +316,16 @@ function openMenu(trigger?: HTMLElement) {
   body.dataset.paused = 'true';
   menu.showModal();
 }
+function restoreOverlay() {
+  const overlay = requestedOverlay;
+  requestedOverlay = null;
+  if (overlay === 'directory') setSidebar(true);
+  if (overlay === 'settings') openMenu();
+  if (overlay === 'fonts') void fontDesignReady?.then(() => {
+    openMenu();
+    document.querySelector<HTMLButtonElement>('#open-font-design')?.click();
+  });
+}
 document.querySelectorAll<HTMLElement>('[data-open-directory]').forEach((button) => button.addEventListener('click', () => openMenu(button), options));
 for (const selector of ['#close-directory', '#resume-world']) {
   document.querySelector(selector)?.addEventListener('click', () => menu?.close(), options);
@@ -273,6 +333,7 @@ for (const selector of ['#close-directory', '#resume-world']) {
 menu?.addEventListener('close', () => {
   body.dataset.paused = 'false';
   if (!fontPanel?.open && !journey) menuTrigger?.focus({ preventScroll: true });
+  if (new URLSearchParams(location.search).get('overlay') === 'settings') setPageQuery({ overlay: null });
 }, options);
 menu?.addEventListener('click', (event) => {
   const box = menu.getBoundingClientRect();
@@ -330,15 +391,30 @@ motionButton?.addEventListener('click', () => {
   try { localStorage.setItem('wnight-motion', root.dataset.motion); } catch {}
   syncMotion();
 }, options);
-reducePreference.addEventListener('change', syncMotion, options);
+reducePreference.addEventListener('change', () => {
+  syncMotion();
+  if (reducePreference.matches) returnTransition?.skipTransition();
+}, options);
 syncMotion();
-if (import.meta.env.DEV && menu && fontPanel) {
-  void import('./font-design').then(({ setupFontDesign }) => {
+const fontDesignReady = import.meta.env.DEV && menu && fontPanel
+  ? import('./font-design').then(({ setupFontDesign }) => {
     if (!events.signal.aborted) setupFontDesign(menu, fontPanel, events.signal);
-  });
-}
+  }) : undefined;
+if (city && exterior) openCity(city, exterior, fontDesignReady, reduced, events.signal);
+if (!city || !parsePath()) restoreOverlay();
+fontPanel?.addEventListener('close', () => {
+  if (new URLSearchParams(location.search).get('overlay') === 'fonts') setPageQuery({ overlay: null });
+}, options);
 
 if (city) {
+  const map = scene?.parentElement;
+  const smallMap = matchMedia('(max-width: 720px), (max-height: 550px) and (pointer: coarse)');
+  const centerMap = () => {
+    if (map) map.scrollLeft = smallMap.matches ? (map.scrollWidth - map.clientWidth) / 2 : 0;
+  };
+  const firstMapFrame = requestAnimationFrame(centerMap);
+  smallMap.addEventListener('change', centerMap, options);
+  events.signal.addEventListener('abort', () => cancelAnimationFrame(firstMapFrame), { once: true });
   const syncHash = () => {
     const path = parsePath();
     if (path) void visit(path, false, true);
@@ -348,7 +424,8 @@ if (city) {
   window.addEventListener('hashchange', syncHash, options);
   syncHash();
   document.addEventListener('keydown', (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey || menu?.open || (event.target as Element).closest('input,textarea,select,[contenteditable="true"]')) return;
+    if (returnTransition || root.hasAttribute('data-city-return') || root.hasAttribute('data-city-opening') || event.ctrlKey || event.metaKey || event.altKey
+      || document.querySelector('dialog[open]') || (event.target as Element).closest('input,textarea,select,[contenteditable="true"]')) return;
     const key = event.key.toLowerCase();
     if (interior?.path) {
       if (interior.building?.layout !== 'board' && !interior.path.room && (key === 'arrowup' || key === 'arrowdown')) {
@@ -361,7 +438,7 @@ if (city) {
       event.preventDefault();
       const { building, floor, room } = interior.path;
       if (room) location.hash = sceneHash({ building, floor });
-      else { resetAddress(); returnToCity(); }
+      else returnToCity(true, true);
       return;
     }
     if (body.dataset.sidebar === 'open') {
@@ -402,6 +479,7 @@ if (city) {
 
 if (import.meta.hot) import.meta.hot.dispose(() => {
   events.abort();
+  cancelReturnTransition();
   journey?.abort();
   cat?.destroy();
   interior?.clear();

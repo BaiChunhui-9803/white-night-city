@@ -1,0 +1,79 @@
+experiment-panel-index {
+  display: block;
+  max-width: 850px;
+  margin-top: 19px;
+}
+
+.panel-timeline .repo-project-node { --update-color: var(--room-accent, var(--accent)); }
+.panel-entry h3 { font: 400 16px/1.45 var(--font-card-title); overflow-wrap: anywhere; }
+.panel-entry h3 a:hover { text-decoration: underline; text-underline-offset: 3px; }
+experiment-panel-index .repo-sync-status:empty { display: none; }
+.experiment-page {
+  width: min(1100px, calc(100% - 44px));
+  margin: 0 auto;
+  padding: 26px 0 60px;
+}
+.experiment-page > h1 { font: 400 29px/1.3 var(--font-page-title); }
+.experiment-navigation { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 22px; }
+[data-embedded-panel] :is(.document-header, .document-footer, .experiment-navigation, .skip-link, .city-return) { display: none; }
+[data-embedded-panel] .experiment-page { width: min(1100px, calc(100% - 26px)); padding: 12px 0 20px; }
+
+.experiment-visual {
+  --font-size-base: 16px;
+  --font-size-small: 12px;
+  --background: var(--page);
+  --foreground: var(--ink);
+  --muted-foreground: var(--muted);
+  --viz-series-1: #82bcf5;
+  --viz-series-2: #e3a05f;
+  --viz-series-3: #83cfa2;
+  --viz-series-4: #e78bb5;
+  --viz-series-5: #b79df0;
+  --viz-series-6: #64cabe;
+  font: 14px/1.55 var(--font-introduction);
+}
+
+.experiment-visual h1 { font: 500 clamp(22px, 3vw, 30px)/1.25 var(--font-page-title); }
+.experiment-visual h2 { font: 500 18px/1.3 var(--font-panel-heading); }
+.experiment-visual .text-small { font-size: var(--font-size-small); }
+.experiment-visual .text-muted { color: var(--muted); }
+.experiment-visual .tabular-nums { font-variant-numeric: tabular-nums; }
+.experiment-visual .viz-controls, .experiment-visual .viz-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.experiment-visual .viz-controls .form-label { flex: 1 1 160px; }
+.experiment-visual .form-label { display: grid; gap: 4px; font: 12px/1.4 var(--font-label); }
+.experiment-visual .form-select, .experiment-visual .btn {
+  max-width: 100%;
+  min-height: 33px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+.experiment-visual .btn-primary { border-color: var(--accent); background: var(--surface-alt); }
+.experiment-visual .cursor-interaction { cursor: pointer; }
+.experiment-visual hr { border: 0; border-top: 1px solid var(--line); }
+.experiment-visual .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.experiment-tooltip {
+  position: fixed;
+  z-index: 5;
+  max-width: min(290px, calc(100vw - 16px));
+  padding: 5px 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font: 11px/1.5 var(--font-chart-label);
+  pointer-events: none;
+}
+
+@media (max-width: 480px) {
+  .experiment-page { width: calc(100% - 28px); }
+  .experiment-visual .form-select { font-size: 16px; }
+}

@@ -10,14 +10,15 @@
     "check": "astro check",
     "skills:collect": "node scripts/collect-skill-activity.mjs",
     "skills:check-xunji": "node scripts/check-xunji-skill.mjs",
-    "test": "node scripts/test-city.mjs && node scripts/test-content.mjs && node scripts/test-skills.mjs && node scripts/test-dispatch.mjs && node scripts/test-typography.mjs"
+    "test": "node scripts/test-city.mjs && node scripts/test-content.mjs && node scripts/test-skills.mjs && node scripts/test-dispatch.mjs && node scripts/test-companion.mjs && node scripts/test-agency.mjs && node scripts/test-typography.mjs"
   },
   "dependencies": {
     "@fontsource/cinzel": "5.3.0",
     "@fontsource/geist": "5.3.0",
     "@fontsource/ibm-plex-mono": "5.3.0",
     "astro": "^7.4.12",
-    "chinese-days": "2.0.0"
+    "chinese-days": "2.0.0",
+    "phaser": "3.90.0"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
