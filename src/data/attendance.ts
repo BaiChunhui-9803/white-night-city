@@ -1,6 +1,7 @@
-import { addCalendarDays, dayMilliseconds, midnight, weekdays, type Dates } from './dispatch.ts';
+import { addCalendarDays, dateCount, dayMilliseconds, midnight, mondayOf, stepCalendarMonth, weekdays, type Dates } from './dispatch.ts';
+import type { BiweeklyPeriod } from './biweekly.ts';
 
-export const attendancePeriods = { day: 'Day', week: 'Week', month: 'Month' } as const;
+export const attendancePeriods = { day: 'Day', week: 'Week', biweekly: 'Biweekly', month: 'Month' } as const;
 export type AttendancePeriod = keyof typeof attendancePeriods;
 export const attendanceSlots = ['Morning in', 'Morning out', 'Afternoon in', 'Afternoon out', 'Evening in', 'Evening out'] as const;
 export const attendanceShifts = [
@@ -27,6 +28,8 @@ export interface AttendanceReport {
   period: AttendancePeriod;
   dates: Dates;
   days: AttendanceDay[];
+  biweekly?: BiweeklyPeriod;
+  currentPeriodId?: number;
   source: 'day-detail' | 'query' | 'statistics';
 }
 
@@ -55,13 +58,28 @@ export function attendanceDuration(ms: number, compact = false) {
   return rest ? hours + 'h' + (compact ? '' : ' ') + rest + 'm' : hours + 'h';
 }
 
-export function attendanceWeekDays(report: AttendanceReport) {
+export function attendanceWeekRanges(dates: Dates): Dates[] {
+  return Array.from({ length: Math.ceil(dateCount(dates) / 7) }, (_, week) => {
+    const from = addCalendarDays(dates.from, week * 7);
+    const last = addCalendarDays(from, 6);
+    return { from, to: last < dates.to ? last : dates.to };
+  });
+}
+
+export function attendanceWeekDays(report: AttendanceReport, dates: Dates = report.dates) {
   const days = new Map(report.days.map((day) => [day.date, day]));
-  return weekdays.map((weekday, index) => {
-    const date = addCalendarDays(report.dates.from, index);
+  return Array.from({ length: dateCount(dates) }, (_, index) => {
+    const date = addCalendarDays(dates.from, index);
+    const weekday = weekdays[(new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7];
     const day = days.get(date);
     const shifts = day ? attendanceIntervals(day) : [];
     const total = shifts.some(Boolean) ? shifts.reduce((sum, interval) => sum + (interval?.credited ?? 0), 0) : null;
     return { weekday, date, shifts, total };
   });
+}
+
+export function stepAttendanceDate(period: Exclude<AttendancePeriod, 'biweekly'>, date: string, direction: -1 | 1) {
+  if (period === 'month') return stepCalendarMonth(date.slice(0, 7), direction) + '-01';
+  if (period === 'week') return addCalendarDays(mondayOf(date), direction * 7);
+  return addCalendarDays(date, direction);
 }

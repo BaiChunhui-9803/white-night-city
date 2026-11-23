@@ -19,7 +19,11 @@
 .dispatch-toolbar { justify-content: space-between; margin: 0 clamp(16px, 2vw, 31px); padding-top: 17px; }
 .dispatch-range, .dispatch-actions, .dispatch-month { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .dispatch-period-nav { display: flex; align-items: center; gap: 4px; }
-.dispatch-period-nav :is([data-period-previous], [data-period-next]) { min-width: 32px; }
+.dispatch-button.dispatch-period-arrow { display: inline-grid; justify-items: center; align-items: center; min-width: 30px; padding-inline: 6px; }
+.dispatch-period-arrow::before {
+  content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.dispatch-period-arrow[data-step-direction='previous']::before { transform: rotate(-135deg); }
 .dispatch-range label, .dispatch-auto { display: inline-flex; gap: 6px; align-items: center; font: 11px/1.4 var(--font-field); color: var(--muted); }
 .dispatch-console :is(input:not([type="checkbox"]), select, textarea) {
   min-height: 32px;
@@ -213,6 +217,7 @@
 .dispatch-metric-note { max-width: 95ch; }
 .dispatch-details { border-block: 1px solid var(--screen-edge); margin-top: 10px; }
 .dispatch-details summary { padding: 8px 0; color: #cadbd4; font: 11px/1.5 var(--font-button); cursor: pointer; }
+.dispatch-detail-period { margin-inline-start: 9px; color: #a5bfb8; font: 10px/1.5 var(--font-date); white-space: nowrap; }
 .dispatch-recency-scale {
   display: flex;
   justify-content: space-between;
@@ -411,11 +416,12 @@ button.dispatch-plan-title:hover { color: var(--screen-accent); }
   --git-gap: 3px;
   color: #c6d8d0;
 }
-.dispatch-git-history { --git-cell: clamp(10px, calc((100cqw - 66px) / 53 - var(--git-gap)), 20px); }
+.dispatch-git-history { --git-cell: clamp(10px, calc((100cqw - 66px) / var(--weeks, 53) - var(--git-gap)), 20px); }
 .laboratory-git { margin: 0 0 16px; }
 .dispatch-git h3, .dispatch-attendance h3 { margin-bottom: 12px; color: #e0eee5; font: 400 21px/1.3 var(--font-panel-heading); }
 .dispatch-git-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .dispatch-git-tools h3 { margin: 0; }
+.dispatch-git-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .dispatch-git-status { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin: 10px 0 0; }
 .dispatch-git-status div { padding: 8px 10px; border: 1px solid #3b5653; background: #101d24; }
 .dispatch-git-status dt { color: #a8c0b8; font: 10px/1.45 var(--font-label); }
@@ -433,9 +439,6 @@ button.dispatch-plan-title:hover { color: var(--screen-accent); }
 }
 .dispatch-git-months { grid-area: months; display: grid; grid-template-columns: repeat(var(--weeks), var(--git-cell)); column-gap: var(--git-gap); }
 .dispatch-git-weekdays { grid-area: weekdays; display: grid; grid-template-rows: repeat(7, var(--git-cell)); row-gap: var(--git-gap); }
-.dispatch-git-weekdays span:nth-child(1) { grid-row: 2; }
-.dispatch-git-weekdays span:nth-child(2) { grid-row: 4; }
-.dispatch-git-weekdays span:nth-child(3) { grid-row: 6; }
 .dispatch-git-grid { grid-area: days; display: grid; grid-template-rows: repeat(7, var(--git-cell)); grid-auto-columns: var(--git-cell); grid-auto-flow: column; gap: var(--git-gap); }
 .dispatch-git-cell { display: block; width: var(--git-cell); height: var(--git-cell); border-radius: 2px; background: #22333a; }
 .dispatch-git-cell[data-outside] { visibility: hidden; }
@@ -444,6 +447,16 @@ button.dispatch-plan-title:hover { color: var(--screen-accent); }
 .dispatch-git-cell[data-level='3'] { background: #7cb691; }
 .dispatch-git-cell[data-level='4'] { background: #a4d6a3; }
 .dispatch-git-cell:is(:hover, :focus-visible) { outline: 1px solid #cbdfce; outline-offset: 0; }
+.dispatch-git-cell[data-biweekly-edges] { position: relative; z-index: 1; }
+.dispatch-git-cell[data-biweekly-edges]::after {
+  content: ''; position: absolute; inset: calc(-.5 * var(--git-gap)); pointer-events: none;
+  border: 1px solid transparent;
+}
+.dispatch-git-cell[data-biweekly-edges~='top']::after { border-block-start-color: #e5c47e; }
+.dispatch-git-cell[data-biweekly-edges~='bottom']::after { border-block-end-color: #e5c47e; }
+.dispatch-git-cell[data-biweekly-edges~='left']::after { border-inline-start-color: #e5c47e; }
+.dispatch-git-cell[data-biweekly-edges~='right']::after { border-inline-end-color: #e5c47e; }
+.dispatch-git-day-note[data-biweekly] { color: #e5c47e; }
 .dispatch-git-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 18px; margin-top: 8px; }
 .dispatch-git-key { display: flex; align-items: center; gap: 4px; }
 .dispatch-activity-git .dispatch-git { --git-gap: 2px; }
@@ -478,11 +491,19 @@ button.dispatch-plan-title:hover { color: var(--screen-accent); }
   background: #101d24;
 }
 .attendance-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 9px; }
-.attendance-periods { display: inline-flex; gap: 3px; }
+.attendance-periods { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.attendance-periods .dispatch-button:not(.dispatch-period-arrow) { padding-inline: 6px; }
 .attendance-card .dispatch-button, .attendance-card input[type='date'] { min-height: 28px; padding-block: 3px; }
 .attendance-status { min-width: 0; color: #a8c0b8; font: 10px/1.4 var(--font-feedback); }
+.attendance-status[data-biweekly] { white-space: nowrap; overflow-x: auto; font-size: clamp(9.5px, .82cqw, 10px); }
+.attendance-period-total { color: #bce8ce; }
+.attendance-period-rules { color: #98b1ae; font-family: var(--font-card-text); }
 .attendance-status[data-error='true'] { color: #edb5a0; }
 .attendance-content { min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #42605d transparent; }
+.attendance-biweekly { margin: 0; padding: 0; list-style: none; }
+.attendance-biweekly .repo-week-total { font-size: 9px; }
+.attendance-biweekly [data-future] { opacity: .55; }
+.attendance-day-bar { background: #8bd2a6; }
 .attendance-punches { list-style: none; margin: 0; padding: 0; }
 .attendance-punches li {
   display: grid;

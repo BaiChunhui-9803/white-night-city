@@ -23,6 +23,20 @@ export interface RepositoryRemoteBranch {
   checkedAt: number;
 }
 
+export interface RepositoryCommitReceipt { sha: string; files: number }
+
+export interface RepositoryPushReply {
+  target?: string;
+  updated?: boolean;
+  verified?: boolean;
+  remoteBranch?: RepositoryRemoteBranch;
+  createdCommit?: RepositoryCommitReceipt;
+  catalog?: RepositoryCatalog;
+  refreshed?: boolean;
+  historyFresh?: boolean;
+  error?: string;
+}
+
 export interface RepositorySummary {
   repository: string;
   name: string;

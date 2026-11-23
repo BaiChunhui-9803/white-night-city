@@ -1,5 +1,6 @@
-import { attendanceDuration, attendanceShifts, attendanceWeekDays, type AttendanceReport } from '../data/attendance';
-import { categories, dayMilliseconds, type Dates, type Metric, type TaskCategory, type TaskStats } from '../data/dispatch';
+import { attendanceDuration, attendanceShifts, attendanceWeekDays, attendanceWeekRanges, type AttendanceReport } from '../data/attendance';
+import { categories, dayMilliseconds, type Dates, type GitHubCalendar, type Metric, type TaskCategory, type TaskStats } from '../data/dispatch';
+import { sharePercentages, type DirectionSummary, type ShareSegment } from '../data/dispatch-directions';
 import type { WorkReport } from '../data/dispatch-work';
 import type { ReportSection } from '../data/module-catalog';
 import type { RelayCapture } from '../data/resource-relay';
@@ -31,25 +32,31 @@ function plot(width: number, height: number) {
 }
 
 export function attendanceRelayCapture(report: AttendanceReport): RelayCapture {
-  const days = attendanceWeekDays(report);
-  const label = 'Weekly attendance';
-  const rows = attendanceShifts.map((shift, index) => [shift.label, ...days.map(({ shifts }) =>
-    shifts[index] ? attendanceDuration(shifts[index].credited, true) : '—')]);
-  rows.push(['Total', ...days.map(({ total }) => total === null ? '—' : attendanceDuration(total, true))]);
-  const known = days.some(({ total }) => total !== null);
-  return { kind: 'Attendance', title: label, detail: range(report.dates), sections: [{
-    title: label, route: '/?view=activity&focus=attendance#dispatch', scope: range(report.dates) + ' · Asia/Shanghai',
-    columns: ['Shift', ...days.map(({ weekday, date }) => weekday + ' ' + date.slice(-2))], rows,
-    widths: [1.25, 1, 1, 1, 1, 1, 1, 1],
-    note: (known ? 'Week total ' + attendanceDuration(days.reduce((sum, { total }) => sum + (total ?? 0), 0)) + ' · ' : '')
-      + 'Morning capped at 5h · Afternoon capped at 3h30m · Evening uncapped',
-  }] };
+  const label = report.period === 'biweekly' ? 'Biweekly attendance' : 'Weekly attendance';
+  const sections = attendanceWeekRanges(report.dates).map((dates): ReportSection => {
+    const days = attendanceWeekDays(report, dates);
+    const rows = attendanceShifts.map((shift, index) => [shift.label, ...days.map(({ shifts }) =>
+      shifts[index] ? attendanceDuration(shifts[index].credited, true) : '—')]);
+    rows.push(['Total', ...days.map(({ total }) => total === null ? '—' : attendanceDuration(total, true))]);
+    const known = days.some(({ total }) => total !== null);
+    return { title: label, route: '/?view=activity&focus=attendance#dispatch', scope: range(dates) + ' · Asia/Shanghai',
+      columns: ['Shift', ...days.map(({ weekday, date }) => weekday + ' ' + date.slice(-2))], rows,
+      widths: [1.25, ...days.map(() => 1)],
+      note: (known ? 'Total ' + attendanceDuration(days.reduce((sum, { total }) => sum + (total ?? 0), 0)) + ' · ' : '')
+        + 'Morning capped at 5h · Afternoon capped at 3h30m · Evening uncapped' };
+  });
+  return { kind: 'Attendance', title: label, detail: range(report.dates), sections };
 }
 
 const total = (tasks: TaskStats[], metric: Metric) => tasks.reduce((sum, task) => sum + task[metric], 0);
 
-async function codexOverview(tasks: TaskStats[], work: WorkReport) {
-  const chart = plot(1080, 334), { ctx, label, fill } = chart;
+function workSegments(work: WorkReport): ShareSegment[] {
+  return work.shares ? categoryIds.map((id) => ({ name: categories[id].title, color: categories[id].color, share: work.shares![id] })) : [];
+}
+
+async function codexOverview(tasks: TaskStats[], work: WorkReport, directions: DirectionSummary) {
+  const directionLabels = directions.segments.filter(({ share }) => share > 0).slice(0, 12);
+  const chart = plot(1080, 405 + Math.ceil(directionLabels.length / 3) * 25), { ctx, label, fill } = chart;
   const centerY = 131;
   for (const [index, [metric, title]] of metrics.entries()) {
     const centerX = 180 + index * 360;
@@ -86,17 +93,26 @@ async function codexOverview(tasks: TaskStats[], work: WorkReport) {
     fill(categories[id].color, 29 + index * 348, 234, 12, 12);
     label(categories[id].title, 48 + index * 348, 240);
   });
-  if (work.shares) {
-    label('Work-weighted focus', 29, 277, { bold: true, size: 18 });
+  function shareBar(title: string, segments: ShareSegment[], y: number) {
+    label(title, 29, y, { bold: true, size: 18 });
+    fill('#e7eeec', 29, y + 15, 1022, 23);
+    const percentages = sharePercentages(segments);
     let x = 29;
-    for (const id of categoryIds) {
-      const share = work.shares[id];
+    for (const [index, { color, share }] of segments.entries()) {
       const width = share * 1022;
-      fill(categories[id].color, x, 296, width, 23);
-      if (width > 45) label((share * 100).toFixed(1) + '%', x + width / 2, 308, { align: 'center', color: '#182b28' });
+      fill(color, x, y + 15, width, 23);
+      if (width > 45) label(percentages[index], x + width / 2, y + 26, { align: 'center', color: '#182b28' });
       x += width;
     }
   }
+  shareBar('Work-weighted focus', workSegments(work), 272);
+  shareBar('Personal directions · ' + directions.assigned + '/' + directions.total + ' assigned', directions.segments, 340);
+  const percentages = sharePercentages(directions.segments);
+  directionLabels.forEach((item, index) => {
+    const x = 29 + index % 3 * 348, y = 400 + Math.floor(index / 3) * 25;
+    fill(item.color, x, y - 5, 11, 11);
+    label(item.name + ' · ' + percentages[directions.segments.indexOf(item)], x + 18, y, { size: 14, maxWidth: 313 });
+  });
   return chart.toBlob();
 }
 
@@ -128,7 +144,7 @@ async function codexTimeline(days: WorkReport['days']) {
   return chart.toBlob();
 }
 
-export async function codexRelayCapture(dates: Dates, tasks: TaskStats[], work: WorkReport): Promise<RelayCapture> {
+export async function codexRelayCapture(dates: Dates, tasks: TaskStats[], work: WorkReport, directions: DirectionSummary): Promise<RelayCapture> {
   const route = '/?' + new URLSearchParams({ view: 'activity', from: dates.from, to: dates.to }) + '#dispatch';
   const label = 'Codex activity · ' + range(dates);
   const table = (group: TaskStats[]) => metrics.map(([metric]) => metricAmount(metric, total(group, metric)));
@@ -136,8 +152,17 @@ export async function codexRelayCapture(dates: Dates, tasks: TaskStats[], work: 
     title: 'Codex activity overview', route, scope: range(dates) + ' · Asia/Shanghai',
     columns: ['Category', ...metrics.map(([, name]) => name)], widths: [2, 1, 1, 1],
     rows: [...categoryIds.map((id) => [categories[id].title, ...table(tasks.filter((task) => task.category === id))]), ['Total', ...table(tasks)]],
-    figure: { image: await codexOverview(tasks, work), caption: 'Inner rings show categories. Outer rings show tasks.' },
+    figure: { image: await codexOverview(tasks, work, directions), caption: 'Inner rings show categories. Outer rings show tasks.' },
   }];
+  const groups = workSegments(work);
+  const percentages = sharePercentages(groups), directionPercentages = sharePercentages(directions.segments);
+  sections.push({ title: 'Work-weighted focus and Personal directions', route, scope: range(dates),
+    columns: ['Progress bar', 'Segment', 'Share'], widths: [1.5, 2.5, .7],
+    rows: [...groups.map(({ name }, index) => ['Work-weighted focus', name, percentages[index]]),
+      ...directions.segments.map(({ name }, index) => ['Personal directions', name, directionPercentages[index]])],
+    note: directions.assigned + '/' + directions.total + ' conversations assigned. Direction basis: '
+      + { weighted: 'work-weighted activity', activity: 'activity totals', count: 'conversation count' }[directions.basis] + '.',
+  });
   for (let i = 0; i < work.days.length; i += 14) {
     const days = work.days.slice(i, i + 14);
     sections.push({ title: 'Work hours and Codex timeline', route, scope: days[0].date + ' – ' + days.at(-1)!.date,
@@ -190,5 +215,24 @@ export async function gitRelayCapture(dates: Dates, days: GitDay[], partial: boo
       figure: { image: await gitChart(group), caption: 'Daily saved commits, stacked by repository · UTC+8' },
     });
   }
+  return { kind: 'Git activity', title, detail: range(dates), sections };
+}
+
+export async function gitProfileRelayCapture(calendar: GitHubCalendar, dates: Dates, route: string): Promise<RelayCapture> {
+  const title = 'Biweekly GitHub activity';
+  const counts = Object.entries(calendar.days).filter(([day]) => day >= dates.from && day <= dates.to)
+    .sort(([a], [b]) => a.localeCompare(b));
+  const sections: ReportSection[] = [];
+  for (let index = 0; index < counts.length; index += 14) {
+    const group = counts.slice(index, index + 14);
+    const plot = group.map(([date, { count }]) => ({ date, total: count,
+      activity: [{ name: 'GitHub contributions', color: '#669b84', count }] }));
+    sections.push({ title, route, scope: group[0][0] + ' – ' + group.at(-1)![0] + ' · Saved contribution calendar',
+      columns: ['Date', 'Contributions'], rows: group.map(([day, { count }]) => [day, String(count)]),
+      figure: { image: await gitChart(plot), caption: 'GitHub contributions recorded during the selected platform period.' },
+      note: calendar.stale ? 'The saved contribution calendar is stale.' : undefined });
+  }
+  if (!sections.length) sections.push({ title, route, scope: range(dates), columns: [], rows: [],
+    paragraphs: ['There are no saved contribution dates in this period.'] });
   return { kind: 'Git activity', title, detail: range(dates), sections };
 }

@@ -15,6 +15,7 @@ export function runGit(args: string[], input?: string, timeout = 6000) {
 
 type FileState = Omit<RepositoryFileChange, 'path'> & { tracked: boolean };
 const statusFields: Readonly<Record<string, number>> = { '1': 8, '2': 9, u: 10, '?': 1 };
+export const repositoryStatusArgs = ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all'] as const;
 
 function statusPath(record: string, fields: number) {
   let separator = -1;
@@ -27,13 +28,18 @@ function statusPath(record: string, fields: number) {
 
 export function parseRepositoryStatus(text: string) {
   let branch = 'HEAD', upstream: string | null = null, ahead = 0, behind = 0;
+  let head: string | null = null;
   let initial = false, hasTrackingCounts = false;
   const files = new Map<string, FileState>();
   const records = text.split('\0');
   for (let index = 0; index < records.length; index++) {
     const row = records[index];
     if (row.startsWith('# ')) {
-      if (row === '# branch.oid (initial)') initial = true;
+      if (row.startsWith('# branch.oid ')) {
+        const oid = row.slice(13);
+        initial = oid === '(initial)';
+        head = initial ? null : oid;
+      }
       else if (row.startsWith('# branch.head ')) branch = row.slice(14);
       else if (row.startsWith('# branch.upstream ')) upstream = row.slice(18);
       else if (row.startsWith('# branch.ab ')) {
@@ -70,12 +76,12 @@ export function parseRepositoryStatus(text: string) {
     checkout.files.push({ path, ...file });
   }
   const workingTree: RepositoryWorkingTree = { files: files.size, untracked, staged, unstaged, conflicts, ahead: upstream && hasTrackingCounts ? ahead : null };
-  return { summary: { branch, upstream, ahead, behind, changed, untracked }, initial, workingTree, checkout };
+  return { summary: { branch, upstream, ahead, behind, changed, untracked }, head, initial, workingTree, checkout };
 }
 
 export async function readRepositoryStatus(checkout?: string) {
   const prefix = checkout ? ['-C', checkout] : [];
-  return parseRepositoryStatus(await runGit([...prefix, 'status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all']));
+  return parseRepositoryStatus(await runGit([...prefix, ...repositoryStatusArgs]));
 }
 
 export type CheckoutGit = (args: string[]) => Promise<string>;

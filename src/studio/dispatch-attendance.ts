@@ -167,7 +167,7 @@ async function report(period: AttendancePeriod, dates: Dates, auth: Credentials,
   return { period, dates, days: await queryDays(auth, dates, refresh), source: 'query' };
 }
 
-export async function readAttendance(period: AttendancePeriod, date: string, refresh = false) {
+export async function readAttendance(period: Exclude<AttendancePeriod, 'biweekly'>, date: string, refresh = false) {
   if (!validDay(date) || date > portalDay()) throw new AttendanceError('Choose an attendance date up to today.', 400);
   const auth = credentials();
   const monday = mondayOf(date);

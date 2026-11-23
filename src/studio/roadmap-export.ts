@@ -1,7 +1,7 @@
-import { roadmapNodeAppearance } from '../data/roadmap-appearance';
+import { mixRoadmapColor, roadmapExportThemes, roadmapNodeAppearance, type RoadmapExportTheme } from '../data/roadmap-appearance';
 import { diagramBounds, edgeLabelPosition, edgeRoute, type DiagramRectangle, type Point } from '../data/roadmap-geometry';
 import { roadmapNodeSize } from '../data/roadmap-diagram';
-import { roadmapEdgeCaption, roadmapImageUrl, type RoadmapDiagram, type RoadmapNode } from '../data/roadmaps';
+import { roadmapEdgeCaption, roadmapImageUrl, roadmapNodeColors, type RoadmapDiagram, type RoadmapNode } from '../data/roadmaps';
 import { downloadBlob } from '../scripts/download';
 import type { RelayCapture } from '../data/resource-relay';
 import type { readRoadmapFonts } from './roadmap-fonts';
@@ -20,8 +20,11 @@ type Drawing = { bounds: DiagramRectangle; marks: Mark[] };
 type Fonts = ReturnType<typeof readRoadmapFonts>;
 type ImageAsset = Omit<Bitmap, 'type' | 'bounds'>;
 
-const background = '#0b151b';
-const lineColor = '#84ab9e';
+const themes = {
+  paper: { background: '#f7f4ec', card: '#fffdf8', edge: '#325b56', edgePanel: '#fffdf8', edgeText: '#23443e', border: '#8caaa0', table: '#e6eeeb' },
+  blueprint: { background: '#11283d', card: '#1b354a', edge: '#9cc7e1', edgePanel: '#1b354a', edgeText: '#daeaf4', border: '#62889d', table: '#27485e' },
+  night: { background: '#0b151b', card: '#182a31', edge: '#84ab9e', edgePanel: '#101c21', edgeText: '#c9dcd2', border: '#56716c', table: '#1e343b' },
+} as const;
 const box = (bounds: DiagramRectangle, fill: string, stroke?: Stroke): Box => ({ type: 'box', bounds, fill, stroke });
 const fontStyle = ({ size, weight, family }: Font) => weight + ' ' + size + 'px ' + family;
 
@@ -62,9 +65,24 @@ function notesLines(ctx: CanvasRenderingContext2D, value: string, width: number,
   return lines;
 }
 
-function drawCard(ctx: CanvasRenderingContext2D, node: RoadmapNode, area: DiagramRectangle, fonts: Fonts, images: Map<string, ImageAsset>) {
-  const { x, y, width, height } = area;
+function exportAppearance(node: RoadmapNode, theme: RoadmapExportTheme) {
   const style = roadmapNodeAppearance(node);
+  if (theme === 'night') return style;
+  const palette = themes[theme], tone = node.color ?? roadmapNodeColors[node.kind], custom = node.style;
+  const background = custom?.background ?? (node.kind === 'text' ? 'transparent' : mixRoadmapColor(palette.card, tone, node.color ? .14 : .045));
+  const fill = Number.parseInt((background === 'transparent' ? palette.background : background).slice(1), 16);
+  const light = (((fill >> 16) & 255) * .2126 + ((fill >> 8) & 255) * .7152 + (fill & 255) * .0722) > 145;
+  const ink = light ? '#19312f' : '#e3eff2';
+  return { ...style, background, borderColor: custom?.borderColor ?? palette.border,
+    borderStartColor: custom?.borderColor ?? mixRoadmapColor(tone, ink, light ? .39 : .12),
+    titleColor: custom?.textColor ?? ink, textColor: custom?.textColor ?? (light ? '#304743' : '#c4d9e1'),
+    categoryColor: custom?.textColor ?? mixRoadmapColor(tone, ink, light ? .73 : .47) };
+}
+
+function drawCard(ctx: CanvasRenderingContext2D, node: RoadmapNode, area: DiagramRectangle, fonts: Fonts, images: Map<string, ImageAsset>,
+  theme: RoadmapExportTheme) {
+  const { x, y, width, height } = area;
+  const style = exportAppearance(node, theme);
   const marks: Mark[] = [];
   const dash = style.borderStyle === 'dashed' ? [5, 4] : style.borderStyle === 'dotted' ? [1, 3] : undefined;
   const stroke = style.borderWidth ? { color: style.borderColor, width: 1, dash } : undefined;
@@ -115,7 +133,9 @@ function drawCard(ctx: CanvasRenderingContext2D, node: RoadmapNode, area: Diagra
     table.slice(0, Math.floor(mediaHeight / height)).forEach((row, index) => {
       for (let column = 0; column < columns; column++) {
         const x = left + column * width, y = top + index * height;
-        marks.push(box({ x, y, width, height }, index ? style.background : '#1e343b', { color: style.borderColor, width: 1 }));
+      const fill = style.background === 'transparent' ? themes[theme].card : style.background;
+      const header = theme === 'night' || !node.style?.background ? themes[theme].table : mixRoadmapColor(style.titleColor, fill, .87);
+      marks.push(box({ x, y, width, height }, index ? style.background : header, { color: style.borderColor, width: 1 }));
         const value = fitText(ctx, row[column] ?? '', width - 8);
         if (value) marks.push({ type: 'text', x: x + 4, y: y + style.fontSize + 3, font, color: style.textColor, value });
       }
@@ -128,7 +148,7 @@ function drawCard(ctx: CanvasRenderingContext2D, node: RoadmapNode, area: Diagra
   return marks;
 }
 
-async function drawing(diagram: RoadmapDiagram, fonts: Fonts): Promise<Drawing> {
+async function drawing(diagram: RoadmapDiagram, fonts: Fonts, theme: RoadmapExportTheme = 'night'): Promise<Drawing> {
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx || !diagram.nodes.length) throw new Error('Add a node before exporting the diagram.');
   const samples = [
@@ -151,12 +171,13 @@ async function drawing(diagram: RoadmapDiagram, fonts: Fonts): Promise<Drawing> 
     Promise.allSettled(samples.filter(([, sample]) => sample).map(([font, sample]) => document.fonts.load(fontStyle(font), [...new Set(sample)].join('') + '…'))),
   ]);
   const images = new Map(assets);
+  const palette = themes[theme];
   const marks: Mark[] = [];
   const bounds = new Map(diagram.nodes.map((node) => [node.id, { x: node.x, y: node.y, ...roadmapNodeSize(node) }]));
   const obstacles = [...bounds.values()];
   const extent: DiagramRectangle[] = [...obstacles];
   const relation = { family: fonts.edge, weight: 400, size: 11 };
-  const line = (points: Point[], fill?: string): Line => ({ type: 'line', points, fill, stroke: fill ? undefined : { color: lineColor, width: 1.3 } });
+  const line = (points: Point[], fill?: string): Line => ({ type: 'line', points, fill, stroke: fill ? undefined : { color: palette.edge, width: 1.3 } });
   for (const edge of diagram.edges) {
     const from = bounds.get(edge.from), to = bounds.get(edge.to);
     if (!from || !to) continue;
@@ -164,8 +185,8 @@ async function drawing(diagram: RoadmapDiagram, fonts: Fonts): Promise<Drawing> 
     marks.push(line(route.points));
     extent.push(...route.points.map((point) => ({ ...point, width: 0, height: 0 })));
     for (const arrow of route.arrows) {
-      if ('center' in arrow) marks.push({ type: 'circle', ...arrow, fill: lineColor });
-      else marks.push(line(arrow.points, arrow.filled ? lineColor : undefined));
+      if ('center' in arrow) marks.push({ type: 'circle', ...arrow, fill: palette.edge });
+      else marks.push(line(arrow.points, arrow.filled ? palette.edge : undefined));
     }
     const value = roadmapEdgeCaption(edge.label);
     if (value) {
@@ -174,15 +195,15 @@ async function drawing(diagram: RoadmapDiagram, fonts: Fonts): Promise<Drawing> 
       const { x, y } = edgeLabelPosition(route.points, route.label, width, obstacles);
       const label = { x: x - width / 2, y: y - 16, width, height: 15 };
       extent.push(label);
-      marks.push(box(label, '#101c21'), { type: 'text', x, y: y - 5, value, font: relation, color: '#c9dcd2', centered: true });
+      marks.push(box(label, palette.edgePanel), { type: 'text', x, y: y - 5, value, font: relation, color: palette.edgeText, centered: true });
     }
   }
-  for (const node of diagram.nodes) marks.push(...drawCard(ctx, node, bounds.get(node.id)!, fonts, images));
+  for (const node of diagram.nodes) marks.push(...drawCard(ctx, node, bounds.get(node.id)!, fonts, images, theme));
   const dimensions = diagramBounds(extent)!;
   const x = Math.floor(dimensions.x) - 24, y = Math.floor(dimensions.y) - 24;
   const region = { x, y, width: Math.ceil(dimensions.x + dimensions.width) - x + 24,
     height: Math.ceil(dimensions.y + dimensions.height) - y + 24 };
-  return { bounds: region, marks: [box(region, background), ...marks] };
+  return { bounds: region, marks: [box(region, palette.background), ...marks] };
 }
 
 const escapeXml = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
@@ -248,9 +269,9 @@ function svgMarkup(scene: Drawing, title: string, styles: string) {
     '<title>' + escapeXml(title) + '</title>\n<style>' + escapeXml(styles) + '</style>\n' + content.join('\n') + '\n</svg>';
 }
 
-function pngImage(scene: Drawing) {
+function pngImage(scene: Drawing, maxDimension = 8192) {
   const { x, y, width, height } = scene.bounds;
-  const scale = Math.min(3, 8192 / Math.max(width, height), Math.sqrt(16_000_000 / (width * height)));
+  const scale = Math.min(3, maxDimension / Math.max(width, height), Math.sqrt(16_000_000 / (width * height)));
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(width * scale);
   canvas.height = Math.ceil(height * scale);
@@ -332,11 +353,11 @@ export async function downloadRoadmap(diagram: RoadmapDiagram, format: RoadmapEx
 }
 
 export async function roadmapRelayCapture(diagrams: { title: string; diagram: RoadmapDiagram }[], route: string,
-  format: RoadmapExportFormat, fonts: Fonts, hanFace: string): Promise<RelayCapture> {
+  format: RoadmapExportFormat, fonts: Fonts, hanFace: string, theme: RoadmapExportTheme): Promise<RelayCapture> {
   const sections: RelayCapture['sections'] = [], attachments: NonNullable<RelayCapture['attachments']> = [];
   const css = format === 'svg' ? (await embeddedFonts(fonts)) + '\n' + hanFace : '';
   for (const { title, diagram } of diagrams) {
-    const scene = await drawing(diagram, fonts);
+    const scene = await drawing(diagram, fonts, theme);
     const image = await pngImage(scene);
     sections.push({ title, route, scope: '', columns: [], rows: [], figure: { image } });
     const blob = format === 'svg' ? new Blob([svgMarkup(scene, title, css)], { type: 'image/svg+xml' })
@@ -344,5 +365,9 @@ export async function roadmapRelayCapture(diagrams: { title: string; diagram: Ro
     attachments.push({ name: fileName(title, format), blob });
   }
   return { kind: 'Roadmap', title: diagrams[0].title, detail: diagrams.length + ' canvas' + (diagrams.length === 1 ? '' : 'es')
-    + ' · ' + format.toUpperCase(), sections, attachments };
+    + ' · ' + roadmapExportThemes[theme] + ' · ' + format.toUpperCase(), sections, attachments };
+}
+
+export async function previewRoadmapTheme(diagram: RoadmapDiagram, fonts: Fonts, theme: RoadmapExportTheme) {
+  return pngImage(await drawing(diagram, fonts, theme), 1800);
 }

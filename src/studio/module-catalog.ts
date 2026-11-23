@@ -89,9 +89,9 @@ export function readModuleCatalog(): ModuleCatalog {
       if (building.layout === 'board') {
         module('activity', buildingId, 'Activity', dispatchHref('activity'), local);
         module('attendance', 'activity', 'Attendance', dispatchHref('activity', { focus: 'attendance' }),
-          { ...local, relayScope: 'Weekly credited hours by day and shift' });
+          { ...local, relayScope: 'Weekly or biweekly credited hours by day and shift' });
         module('contributions', 'activity', 'GitHub contributions', dispatchHref('activity', { focus: 'contributions' }),
-          { ...local, updated: contributions, report: 'contributions' });
+          { ...local, updated: contributions, report: 'contributions', relayScope: 'GitHub contributions in the selected platform period' });
         module('codex', 'activity', 'Codex activity', dispatchHref('activity', { focus: 'codex' }),
           { ...local, updated: codex, report: 'codex', relayScope: 'Overview charts and timeline for the selected dates' });
         module('work-focus', 'codex', 'Work-weighted focus', dispatchHref('activity', { focus: 'focus' }), local);

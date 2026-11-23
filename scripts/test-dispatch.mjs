@@ -18,7 +18,8 @@ import { agencyControls, refreshControl, saveRefreshControl, watchBackgroundRefr
 import { readCity } from '../src/db/content.ts';
 import { parseTraining, syncXunji } from '../src/studio/dispatch-xunji.ts';
 import { readAttendance } from '../src/studio/dispatch-attendance.ts';
-import { attendanceIntervals } from '../src/data/attendance.ts';
+import { attendanceIntervals, attendanceWeekDays, attendanceWeekRanges, stepAttendanceDate } from '../src/data/attendance.ts';
+import { directionWeights, sharePercentages, summarizeDirections, unassignedColor } from '../src/data/dispatch-directions.ts';
 import { buildWorkReport } from '../src/studio/dispatch-work.ts';
 
 const work = resolve('work');
@@ -57,6 +58,24 @@ assert.equal(biweeklyPeriod(-1, naturalPeriods).to, '2026-11-01');
 assert.deepEqual(monthDates('2024-02'), { from: '2024-02-01', to: '2024-02-29' });
 assert.deepEqual(calendarGrid('2026-10'), { from: '2026-09-28', to: '2026-11-01' });
 assert.deepEqual(calendarGrid('2026-10', 6), { from: '2026-09-28', to: '2026-11-08' });
+assert.equal(stepAttendanceDate('day', '2026-11-01', -1), '2026-10-31');
+assert.equal(stepAttendanceDate('week', '2026-11-22', 1), '2026-11-23');
+assert.equal(stepAttendanceDate('month', '2026-01-31', -1), '2025-12-01');
+const irregularAttendance = { from: '2026-11-18', to: '2026-11-29' };
+const attendanceGroups = attendanceWeekRanges(irregularAttendance);
+assert.deepEqual(attendanceGroups, [{ from: '2026-11-18', to: '2026-11-24' }, { from: '2026-11-25', to: '2026-11-29' }]);
+assert.deepEqual(attendanceWeekDays({ dates: irregularAttendance, days: [] }, attendanceGroups[1]).map(({ weekday }) => weekday),
+  ['Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+const assignedExample = { id: 'long', directionId: 'research-plan', milliseconds: 1000, exchanges: 1, tokens: 400 };
+const otherTask = { id: 'other', directionId: null, milliseconds: 2000, exchanges: 2, tokens: 800 };
+const goal = { id: 'research-plan', name: 'Research plan', color: '#7bd8c1' };
+const weightedTest = directionWeights([assignedExample, otherTask], { long: .21, other: .09 });
+assert.equal(weightedTest.basis, 'weighted');
+const contribution = summarizeDirections([assignedExample, otherTask], [], [goal], weightedTest);
+assert.equal(contribution.assigned, 1);
+assert.equal(contribution.total, 2);
+assert.equal(contribution.segments[1].color, unassignedColor);
+assert.deepEqual(sharePercentages(contribution.segments), ['70%', '30%']);
 const id = '01a1eb6e-4e8f-7d02-a459-636f8ddcd015';
 const turnId = '01a1eb6e-0001-7d02-a459-636f8ddcd015';
 const dates = { from: '2026-11-18', to: '2026-11-18' };
@@ -432,7 +451,12 @@ const carry = saveDirection({ name: 'Long-running work', color: '#6eab9c', perio
 const unused = saveDirection({ name: 'Other direction', color: '#a89463', period: outgoing.id });
 const spanningTask = '01a1eb6e-162d-7d02-a459-636f8ddcd020';
 const split = midnight(today);
+const oldTurnStart = midnight(addCalendarDays(today, -35));
 storeCodex([{
+  taskId: spanningTask, threadId: spanningTask, turnId: 'first-turn',
+  started: oldTurnStart, ended: oldTurnStart + 60_000, usageAt: oldTurnStart + 60_000, lastActive: oldTurnStart + 60_000,
+  exchange: true, tokens: 100, main: true,
+}, {
   taskId: spanningTask, threadId: spanningTask, turnId: 'spanning',
   started: split - 60_000, ended: split + 60_000, usageAt: split + 60_000, lastActive: split + 60_000,
   exchange: true, tokens: 420, main: true,

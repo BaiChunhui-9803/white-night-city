@@ -59,6 +59,7 @@ export interface DispatchState {
   tasks: TaskStats[];
   directions: PersonalDirection[];
   palette: PersonalDirection[];
+  periodActivity?: { tasks: TaskStats[]; palette: PersonalDirection[] };
   reviewed: { at: string; files: number; limited: boolean } | null;
   agenda: AgendaItem[];
   archivedAgenda: AgendaItem[];
@@ -82,6 +83,7 @@ export interface GitHubCalendar {
   days: Record<string, { count: number; level: number }>;
   checkedAt: string;
   stale: boolean;
+  biweeklyPeriod?: BiweeklyPeriod;
 }
 
 const shanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });

@@ -79,8 +79,15 @@
 }
 .roadmap-font-menu { width: min(220px, 47vw); padding: 8px; gap: 8px; }
 .roadmap-relay-menu { width: min(230px, 65vw); padding: 8px; }
+.roadmap-relay-menu [data-roadmap-relay] { display: flex; flex-wrap: wrap; gap: 5px; }
+.roadmap-canvas-tools details[open] > .relay-add[data-relay-add] { border-color: #9fcbe6; background: #2c4b64; }
 .roadmap-panel .roadmap-relay-check { display: flex; align-items: center; gap: 5px; }
 .roadmap-panel .roadmap-relay-check input { inline-size: auto; min-height: 0; accent-color: #92b7a7; }
+.roadmap-theme-preview { width: min(900px, calc(100vw - 24px)); max-height: 84dvh; padding: 13px; background: #122129; }
+.roadmap-theme-preview header { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.roadmap-theme-preview header h3 { margin-inline-end: auto; align-self: center; }
+.roadmap-theme-preview img { display: block; max-inline-size: 100%; max-block-size: 66dvh; margin-block-start: 9px; object-fit: contain; }
+.roadmap-theme-preview p:empty { display: none; }
 .roadmap-canvas-message:empty { display: none; }
 .roadmap-canvas-message { padding: 4px 8px; border-inline: 1px solid #425e60; color: #e2c490; }
 .roadmap-viewport {

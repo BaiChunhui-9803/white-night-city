@@ -8,8 +8,13 @@ const branchDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'sho
 type BranchView = {
   report?: RepositoryBranchReport;
   updateOverview?: (report?: RepositoryBranchReport) => void;
+  refresh?: (replace?: boolean) => Promise<void>;
 };
 const branchViews = new WeakMap<HTMLDetailsElement, BranchView>();
+
+export function refreshRepositoryBranchesView(fold: HTMLDetailsElement) {
+  return branchViews.get(fold)?.refresh?.(true);
+}
 
 function link(url: string, label: string) {
   const anchor = node('a', 'text-link', label);
@@ -97,16 +102,21 @@ export function createRepositoryBranches(repository: string) {
   body.append(header, status, graph, metadata);
   fold.append(body);
 
-  async function load() {
-    if (refresh.disabled) return;
+  let active: AbortController | undefined;
+  async function load(replace = false) {
+    if (active && !replace) return;
+    active?.abort();
+    const request = new AbortController();
+    active = request;
     refresh.disabled = true;
     status.textContent = 'Reading local and GitHub branches…';
     status.dataset.error = 'false';
     const params = new URLSearchParams({ view: 'branches', repository });
     try {
-      const response = await fetch('/studio/repositories.json?' + params);
+      const response = await fetch('/studio/repositories.json?' + params, { signal: request.signal });
       if (!response.ok) throw new Error('Branch information is unavailable. Try Refresh branches.');
       const report = await response.json() as RepositoryBranchReport;
+      if (request.signal.aborted) return;
       const reference = report.base;
       base.textContent = reference ? 'Base · ' + (reference.source === 'github' ? 'GitHub / ' : 'Local / ')
         + reference.name + ' · ' + reference.sha.slice(0, 7) : 'Default branch unavailable';
@@ -124,10 +134,14 @@ export function createRepositoryBranches(repository: string) {
       view.report = report;
       view.updateOverview?.(report);
     } catch {
+      if (request.signal.aborted) return;
       status.textContent = list.childElementCount ? 'Branch refresh failed. Showing the last check.' : 'Could not read branches. Try Refresh branches.';
       status.dataset.error = 'true';
-    } finally { refresh.disabled = false; }
+    } finally {
+      if (active === request) { active = undefined; refresh.disabled = false; }
+    }
   }
+  view.refresh = load;
   fold.addEventListener('toggle', (event) => { if (event.target === fold && fold.open) void load(); });
   refresh.addEventListener('click', () => void load());
   return fold;

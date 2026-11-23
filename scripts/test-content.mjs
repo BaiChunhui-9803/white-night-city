@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempDisposableSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
@@ -10,7 +10,7 @@ import { experimentPanelTimeline, fetchGithubRepositories, rankRepositoryActivit
 import { changeRepositorySections, readLocalRepositoryCatalog, readRepositoryCatalog, saveRepositoryBranch, saveRepositorySections } from '../src/db/repository-catalog.ts';
 import { cityRepository } from '../src/db/registered-repositories.ts';
 import { readLocalMergeSummary, readRepositoryStatus, runGit } from '../src/db/local-git.ts';
-import { pushCheckedOutBranch } from '../src/studio/repository-push.ts';
+import { commitAndPushCheckedOutBranch, pushCheckedOutBranch } from '../src/studio/repository-push.ts';
 import { inspectRepositoryBranches } from '../src/studio/repository-branches.ts';
 import { sceneHash } from '../src/data/interiors.ts';
 import { setAgenda } from '../src/studio/dispatch-db.ts';
@@ -261,6 +261,52 @@ assert.deepEqual((await readLocalMergeSummary(fixtureGit)).unmerged, []);
 const shallow = await readLocalMergeSummary((args) => args[0] === 'rev-parse' ? Promise.resolve('true') : fixtureGit(args));
 assert.equal(shallow.unmerged, null);
 assert.equal(shallow.branches.length, unmerged.branches.length);
+
+git('remote', 'set-url', '--push', 'origin', remoteUrl);
+const previousTip = git('rev-parse', 'HEAD');
+const combined = await commitAndPushCheckedOutBranch(cityRepository, checkout, 'next/work', pushThroughFixture);
+assert.equal(combined.target, 'origin/next/work');
+assert.equal(combined.updated, true);
+assert.equal(combined.verified, true);
+assert.deepEqual(combined.createdCommit, { sha: git('rev-parse', 'HEAD'), files: 2 });
+assert.equal(git('rev-parse', 'HEAD^'), previousTip);
+const remoteGit = (...args) => runGit(['-C', bare, ...args]).then((value) => value.trim());
+assert.equal(await remoteGit('rev-parse', 'refs/heads/next/work'), combined.createdCommit.sha);
+assert.equal(await remoteGit('rev-parse', 'refs/heads/main'), remoteCommit);
+assert.equal(await remoteGit('show', 'refs/heads/next/work:tracked file.txt'), 'edited again');
+assert.equal(await remoteGit('show', 'refs/heads/next/work:new file.txt'), 'untracked');
+assert.equal(await remoteGit('ls-tree', '--name-only', 'refs/heads/next/work', 'ignored.txt'), '');
+assert.equal((await readRepositoryStatus(checkout)).workingTree.files, 0);
+saveRepositoryBranch(cityRepository, combined.remoteBranch, true);
+const refreshed = (await readLocalRepositoryCatalog()).repositories.find(({ repository }) => repository === cityRepository);
+assert.equal(refreshed.remoteBranch.head, combined.createdCommit.sha);
+assert.equal(refreshed.work.pending.files, 0);
+assert.equal(refreshed.work.pending.ahead, 0);
+
+writeFileSync(join(checkout, 'tracked file.txt'), 'preserve while retrying\n');
+const beforeRetry = git('rev-parse', 'HEAD');
+await assert.rejects(commitAndPushCheckedOutBranch(cityRepository, checkout, 'next/work', (args, input, timeout) =>
+  args[2] === 'commit' ? Promise.reject(new Error('pre-commit hook failed')) : pushThroughFixture(args, input, timeout)),
+  /could not create a commit/);
+assert.equal(git('rev-parse', 'HEAD'), beforeRetry);
+assert.equal((await readRepositoryStatus(checkout)).workingTree.staged, 1);
+await assert.rejects(commitAndPushCheckedOutBranch(cityRepository, checkout, 'next/work', (args, input, timeout) =>
+  args[2] === 'push' ? Promise.reject(new Error('authentication failed')) : pushThroughFixture(args, input, timeout)),
+  (error) => error.reply?.createdCommit?.sha === git('rev-parse', 'HEAD') && error.reply.remoteBranch.head === beforeRetry);
+const retryTip = git('rev-parse', 'HEAD');
+assert.notEqual(retryTip, beforeRetry);
+assert.equal(await remoteGit('rev-parse', 'refs/heads/next/work'), beforeRetry);
+assert.equal((await readRepositoryStatus(checkout)).workingTree.ahead, 1);
+const retried = await commitAndPushCheckedOutBranch(cityRepository, checkout, 'next/work', pushThroughFixture);
+assert.equal(retried.createdCommit, undefined);
+assert.equal(retried.verified, true);
+assert.equal(await remoteGit('rev-parse', 'refs/heads/next/work'), retryTip);
+assert.equal(git('rev-parse', 'HEAD'), retryTip);
+const mergeMarker = git('rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD');
+writeFileSync(mergeMarker, joined + '\n');
+try {
+  await assert.rejects(commitAndPushCheckedOutBranch(cityRepository, checkout, 'next/work', pushThroughFixture), /in-progress Git operation/);
+} finally { unlinkSync(mergeMarker); }
 
 const beginning = Date.parse('2026-11-16T00:00:00+08:00'), end = Date.parse('2026-11-23T23:59:59+08:00');
 const pushedAt = '2026-11-23T00:00:00Z';

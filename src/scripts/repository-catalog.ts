@@ -4,13 +4,13 @@ import { sceneHash } from '../data/interiors';
 import {
   editableRepositorySections, fetchGithubRepositories, rankRepositoryActivity, repositoryKey, repositoryRefreshMs, repositorySections,
   repositorySectionsFor, sectionEditLabels, sectionLabels, withRegisteredRepositories,
-  type RepositorySummary, type RepositoryCatalog, type RepositoryRemoteBranch, type RepositorySection,
+  type RepositorySummary, type RepositoryCatalog, type RepositoryPushReply, type RepositorySection,
 } from '../data/repository-catalog';
 import type { ContentCard } from '../data/world';
 import { element as node } from './render-record';
 import { repositoryColorLegend } from './repository-timeline';
 import { createRepositoryWeek } from './repository-week';
-import { createRepositoryBranches, createRepositoryBranchOverview } from './repository-branches';
+import { createRepositoryBranches, createRepositoryBranchOverview, refreshRepositoryBranchesView } from './repository-branches';
 import { watchSavedRefresh } from '../studio/refresh-client';
 import { copyLinkButton, setPageQuery } from './copy-link';
 
@@ -21,8 +21,6 @@ const emptyCatalog: RepositoryCatalog = { checkedAt: '', repositories: [], secti
 const splitWidths = [0, 30, 50, 70, 100];
 const stackedWidths = [0, 50, 100];
 type PushState = { busy: boolean; text: string; error?: boolean };
-type PushReply = { catalog?: RepositoryCatalog; error?: string; target?: string; updated?: boolean; verified?: boolean;
-  remoteBranch?: RepositoryRemoteBranch; refreshed?: boolean; historyFresh?: boolean };
 type RepositoryCardView = { activityOpen: boolean; editorOpen: boolean; unsaved: string[] | null; branches: HTMLDetailsElement | null };
 let directoryCount = 0;
 
@@ -175,7 +173,7 @@ class RepositoryDirectory extends HTMLElement {
   private refreshLifetime?: AbortController;
   private lastAttempt = 0;
   private refreshing = false;
-  private refreshAgain = false;
+  private refreshAgain?: 'saved' | 'remote';
   private catalogRevision = 0;
   private savingSections = false;
   private pushes = new Map<string, PushState>();
@@ -532,36 +530,44 @@ class RepositoryDirectory extends HTMLElement {
     const key = repositoryKey(repo.repository), branch = repo.localHead?.branch;
     if (!branch || this.pushes.get(key)?.busy) return;
     const revision = this.catalogRevision;
-    const working = 'Pushing ' + branch + '…';
+    const working = 'Committing changes and pushing ' + branch + '…';
     this.pushes.set(key, { busy: true, text: working });
     control.disabled = true;
-    control.textContent = 'Pushing…';
+    control.textContent = 'Working…';
     feedback.textContent = working;
     feedback.dataset.error = 'false';
     let catalog: RepositoryCatalog | undefined;
+    let remoteRefresh = true;
     try {
       const response = await fetch(editorURL, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'push', repository: repo.repository, branch }),
       });
-      const result = await response.json() as PushReply;
+      const result = await response.json() as RepositoryPushReply;
       catalog = result.catalog;
-      if (!response.ok || !result.target) throw new Error(result.error ?? 'Git did not confirm the push.');
+      remoteRefresh = !catalog || !!result.target && (!result.refreshed || !!result.verified && !result.historyFresh);
+      const failed = !response.ok || !result.target;
       const sha = result.remoteBranch?.head?.slice(0, 7);
       const pending = catalog?.repositories.find((item) => repositoryKey(item.repository) === key)?.work?.pending?.files;
-      const status = !result.verified || !sha ? 'GitHub verification is pending for ' + result.target + '.'
+      const status = failed ? result.error ?? 'Git did not confirm the push.'
+        : !result.verified || !sha ? 'GitHub verification is pending for ' + result.target + '.'
         : result.updated ? 'Pushed to ' + result.target + ' · GitHub verified ' + sha + '.'
-        : result.target + ' already has ' + sha + '.' + (pending ? ' ' + number.format(pending) + ' files are awaiting commit.' : '');
-      const detail = !result.verified || !result.refreshed ? ' Use Refresh to check the branch.'
-        : !result.historyFresh ? ' GitHub commit history could not be refreshed.' : '';
-      this.pushes.set(key, { busy: false, text: status + detail, error: !result.verified });
+        : result.target + ' already has ' + sha + '.';
+      const { createdCommit } = result;
+      const commit = createdCommit ? 'Committed ' + number.format(createdCommit.files)
+        + (createdCommit.files === 1 ? ' file' : ' files') + ' locally as ' + createdCommit.sha.slice(0, 7) + '. ' : '';
+      const files = pending ? ' ' + number.format(pending) + (pending === 1 ? ' file is' : ' files are') + ' still awaiting commit.' : '';
+      const detail = result.verified && !result.historyFresh ? ' GitHub commit history could not be refreshed.' : '';
+      this.pushes.set(key, { busy: false, text: commit + status + files + detail, error: failed || !result.verified });
     } catch (error) {
       this.pushes.set(key, { busy: false, text: error instanceof Error ? error.message : 'Git did not confirm the push.', error: true });
     }
     if (!this.isConnected) return;
     if (catalog && revision === this.catalogRevision && !this.savingSections) this.applyCatalog(catalog);
     else this.renderDirectory();
-    void this.refresh(false, true);
+    const fold = this.list.querySelector<HTMLDetailsElement>('li[data-repository="' + CSS.escape(key) + '"] .repo-branches-fold');
+    if (fold) void refreshRepositoryBranchesView(fold);
+    void this.refresh(remoteRefresh, true);
   }
 
   private renderFilters() {
@@ -683,11 +689,11 @@ class RepositoryDirectory extends HTMLElement {
     if (editable && repo.localHead) {
       const state = this.pushes.get(key);
       const branch = repo.localHead.branch;
-      const push = button(state?.busy ? 'Pushing…' : 'Push', 'repo-refresh repo-push');
-      push.setAttribute('aria-label', 'Push ' + repo.name);
+      const push = button(state?.busy ? 'Working…' : 'Commit & push', 'repo-refresh repo-push');
+      push.setAttribute('aria-label', 'Commit and push ' + repo.name);
       push.disabled = !!state?.busy || !branch || repo.archived;
       push.title = state?.busy ? 'Push in progress' : repo.archived ? 'Archived on GitHub'
-        : branch ? 'Push committed changes on ' + branch : 'Check out a branch to push';
+        : branch ? 'Stage and commit Git-visible changes on ' + branch + ', push the branch and refresh its status' : 'Check out a branch to push';
       const feedback = node('p', 'repo-push-feedback', state?.text ?? '');
       feedback.setAttribute('role', 'status');
       feedback.dataset.error = String(!!state?.error);
@@ -767,7 +773,7 @@ class RepositoryDirectory extends HTMLElement {
 
   private async refresh(force = false, queue = false) {
     if (this.refreshing) {
-      if (queue) this.refreshAgain = true;
+      if (queue && (force || !this.refreshAgain)) this.refreshAgain = force ? 'remote' : 'saved';
       return;
     }
     this.refreshing = this.refreshButton.disabled = true;
@@ -802,9 +808,10 @@ class RepositoryDirectory extends HTMLElement {
         ? `Saved list · ${commitTime(this.catalog.checkedAt)} · UTC+8` : 'Could not load repositories. Try Refresh.';
     } finally {
       this.refreshing = this.refreshButton.disabled = false;
-      if (this.refreshAgain) {
-        this.refreshAgain = false;
-        if (this.isConnected) void this.refresh();
+      const queued = this.refreshAgain;
+      this.refreshAgain = undefined;
+      if (queued && this.isConnected) {
+        void this.refresh(queued === 'remote');
       }
     }
   }

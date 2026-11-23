@@ -1,12 +1,16 @@
-import { attendanceDuration as duration, attendanceLabels, attendancePeriods, attendanceShifts, attendanceSlots, attendanceWeekDays, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance';
+import { attendanceDuration as duration, attendanceLabels, attendancePeriods, attendanceShifts, attendanceSlots, attendanceWeekDays,
+  stepAttendanceDate, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance';
 import { addCalendarDays, calendarGrid, dateCount, portalDay, validDay, weekdays } from '../data/dispatch';
+import { biweeklyChangeKey, biweeklyPeriodLimit } from '../data/biweekly';
 import { element } from '../scripts/render-record';
 import { relayButton } from './relay-control';
+import { createPeriodArrow, periodArrowKeys } from './dispatch-period-nav';
 
 const shortDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const utcDate = (day: string) => new Date(day + 'T12:00:00Z');
 const stateLabel = (punch?: AttendancePunch) => punch?.state ? attendanceLabels[punch.state] : '—';
+const shiftRules = 'Morning max 5h · Afternoon max 3h30m · Evening uncapped';
 
 function daily(day: AttendanceDay) {
   const list = element('ul', 'attendance-punches');
@@ -72,9 +76,39 @@ function weekly(report: AttendanceReport, today: string, openDay: (day: string) 
   for (const { total } of columns) totals.insertCell().append(element('span', 'attendance-time', total === null ? '—' : duration(total, true)));
   const weeklyTotal = columns.reduce((sum, { total }) => sum + (total ?? 0), 0);
   const view = element('div', 'attendance-week-view');
-  view.append(table, element('p', 'attendance-week-note',
-    (columns.some(({ total }) => total !== null) ? 'Week total ' + duration(weeklyTotal) + ' · ' : '') + 'Morning max 5h · Afternoon max 3h30m · Evening uncapped'));
+  const total = columns.some(({ total }) => total !== null) ? 'Week total ' + duration(weeklyTotal) : 'No paired punches';
+  view.append(table, element('p', 'attendance-week-note', total + ' · ' + shiftRules));
   return view;
+}
+
+function biweeklyChart(days: ReturnType<typeof attendanceWeekDays>, today: string) {
+  const chart = element('ul', 'attendance-biweekly repo-week-days');
+  chart.setAttribute('aria-label', 'Daily credited attendance hours');
+  const maximum = Math.max(1, ...days.map(({ total }) => total ?? 0));
+  for (const { date, weekday, total } of days) {
+    const day = utcDate(date);
+    const cell = element('li', 'repo-week-day');
+    cell.dataset.day = date;
+    cell.toggleAttribute('data-week-start', day.getUTCDay() === 1);
+    cell.toggleAttribute('data-weekend', day.getUTCDay() === 0 || day.getUTCDay() === 6);
+    cell.toggleAttribute('data-future', date > today);
+    const display = total === null ? '—' : duration(total, true);
+    cell.title = weekday + ', ' + date + ' · ' + (total !== null ? duration(total) + ' credited'
+      : date > today ? 'Upcoming' : 'No paired punches');
+    cell.setAttribute('aria-label', cell.title);
+    const label = element('time', 'repo-week-date', String(day.getUTCDate()));
+    label.dateTime = date;
+    const plot = element('span', 'repo-week-plot');
+    plot.setAttribute('aria-hidden', 'true');
+    if (total !== null && total > 0) {
+      const bar = element('span', 'repo-week-stack attendance-day-bar');
+      bar.style.blockSize = (total / maximum * 100) + '%';
+      plot.append(bar);
+    }
+    cell.append(element('span', 'repo-week-weekday', weekday), label, plot, element('strong', 'repo-week-total', display));
+    chart.append(cell);
+  }
+  return chart;
 }
 
 function monthly(report: AttendanceReport, today: string, openDay: (day: string) => void) {
@@ -122,19 +156,22 @@ function monthly(report: AttendanceReport, today: string, openDay: (day: string)
 }
 
 export function mountAttendance(target: HTMLElement, onRefresh: (source: AttendanceReport['source']) => void) {
+  const lifetime = new AbortController();
   const section = element('section', 'dispatch-attendance');
   const header = element('header', 'dispatch-git-tools');
   const refresh = element('button', 'dispatch-button', 'Refresh attendance');
   refresh.type = 'button';
-  let loadedWeek: AttendanceReport | undefined;
+  let captured: AttendanceReport | undefined;
   const relay = relayButton(async () => {
-    const report = loadedWeek;
-    if (!report) throw new Error('Open a saved attendance week first.');
+    const report = captured;
+    if (!report) throw new Error('Open the weekly or biweekly attendance report first.');
     const { attendanceRelayCapture } = await import('./relay-captures');
     return attendanceRelayCapture(report);
-  }, 'dispatch-button', 'Add week to tray');
+  }, 'dispatch-button', 'Add attendance to tray');
   relay.hidden = true;
-  header.append(element('h3', '', 'Attendance'), refresh, relay);
+  const actions = element('div', 'dispatch-git-actions');
+  actions.append(refresh, relay);
+  header.append(element('h3', '', 'Attendance'), actions);
   const controls = element('div', 'attendance-controls');
   const periods = element('div', 'attendance-periods');
   periods.setAttribute('role', 'group');
@@ -146,6 +183,9 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
   const status = element('p', 'attendance-status');
   status.setAttribute('role', 'status');
   const content = element('div', 'attendance-content');
+  content.tabIndex = 0;
+  content.setAttribute('aria-label', 'Attendance records');
+  content.setAttribute('role', 'region');
   controls.append(periods, dateInput);
   const card = element('div', 'attendance-card');
   card.append(controls, status, content);
@@ -154,29 +194,61 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
 
   let period: AttendancePeriod = 'day';
   let date = dateInput.value;
+  let periodId: number | undefined, latestPeriod: number | undefined;
   let pending: AbortController | undefined;
+  const previous = createPeriodArrow(-1, 'Previous day', () => step(-1));
+  const next = createPeriodArrow(1, 'Next day', () => step(1));
+  const tabs = new Map<AttendancePeriod, HTMLButtonElement>();
 
   function openDay(day: string) {
     period = 'day';
+    periodId = undefined;
     dateInput.value = date = day;
     void load();
     periods.querySelector<HTMLButtonElement>('[data-period="day"]')?.focus();
+  }
+
+  function canStep(direction: -1 | 1) {
+    if (period === 'biweekly') return periodId !== undefined && latestPeriod !== undefined
+      && periodId + direction <= latestPeriod && Math.abs(periodId + direction) <= biweeklyPeriodLimit;
+    const desired = stepAttendanceDate(period, date, direction);
+    return validDay(desired) && desired <= portalDay();
+  }
+
+  function step(direction: -1 | 1) {
+    if (!canStep(direction)) return;
+    if (period === 'biweekly') periodId = periodId! + direction;
+    else dateInput.value = date = stepAttendanceDate(period, date, direction);
+    void load();
+  }
+
+  function updateControls() {
+    for (const [id, button] of tabs) button.setAttribute('aria-pressed', String(id === period));
+    for (const [direction, button, prefix] of [[-1, previous, 'Previous'], [1, next, 'Next']] as const) {
+      const label = prefix + ' ' + (period === 'biweekly' ? 'biweekly period' : period);
+      button.disabled = !canStep(direction);
+      button.setAttribute('aria-label', label);
+      button.title = label;
+    }
   }
 
   async function load(force = false) {
     pending?.abort();
     const request = new AbortController();
     pending = request;
-    loadedWeek = undefined;
-    relay.hidden = period !== 'week';
+    captured = undefined;
+    relay.hidden = period !== 'week' && period !== 'biweekly';
     relay.disabled = true;
     const today = portalDay();
     dateInput.max = today;
-    for (const button of periods.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.period === period));
+    updateControls();
     const query = new URLSearchParams({ view: 'attendance', period, date });
+    if (period === 'biweekly' && periodId !== undefined) query.set('periodId', String(periodId));
     if (force) query.set('refresh', '1');
     refresh.disabled = true;
     status.dataset.error = 'false';
+    delete status.dataset.biweekly;
+    status.removeAttribute('title');
     status.textContent = 'Reading ' + period + ' attendance…';
     if (!force) content.replaceChildren();
     try {
@@ -189,11 +261,28 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
       if (report.period === 'day' && report.days[0]) {
         status.textContent = from + ' · Asia/Shanghai';
         content.replaceChildren(daily(report.days[0]));
-      } else if (report.period === 'week') {
-        loadedWeek = report;
+      } else if (report.period === 'week' || report.period === 'biweekly') {
+        captured = report;
         relay.disabled = false;
-        status.textContent = from + ' – ' + shortDate.format(utcDate(report.dates.to)) + (report.days.length ? '' : ' · No records');
-        content.replaceChildren(weekly(report, today, openDay));
+        if (report.period === 'biweekly') {
+          if (report.biweekly) {
+            periodId = report.biweekly.id;
+            latestPeriod = report.currentPeriodId;
+            if (date < report.dates.from || date > report.dates.to) dateInput.value = date = report.dates.from;
+          }
+          const days = attendanceWeekDays(report);
+          const totals = days.flatMap(({ total }) => total === null ? [] : [total]);
+          const total = totals.length ? duration(totals.reduce((sum, value) => sum + value, 0)) : '—';
+          const range = shortDate.formatRange(utcDate(report.dates.from), utcDate(report.dates.to));
+          status.dataset.biweekly = '';
+          status.replaceChildren(range + ' · ', element('strong', 'attendance-period-total', 'Biweekly total ' + total),
+            element('span', 'attendance-period-rules', ' · ' + shiftRules));
+          status.title = status.textContent ?? '';
+          content.replaceChildren(biweeklyChart(days, today));
+        } else {
+          status.textContent = from + ' – ' + shortDate.format(utcDate(report.dates.to)) + (report.days.length ? '' : ' · No records');
+          content.replaceChildren(weekly(report, today, openDay));
+        }
       } else if (report.period === 'month') {
         status.textContent = monthName.format(utcDate(report.dates.from)) + (report.source === 'query' ? ' · From daily records' : '')
           + (report.days.length ? '' : ' · No records');
@@ -205,10 +294,11 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
       status.dataset.error = 'true';
       status.textContent = error instanceof Error ? error.message : 'Attendance could not be loaded.';
     } finally {
-      if (!request.signal.aborted) refresh.disabled = false;
+      if (!request.signal.aborted) { refresh.disabled = false; updateControls(); }
     }
   }
 
+  periods.append(previous);
   for (const id of Object.keys(attendancePeriods) as AttendancePeriod[]) {
     const button = element('button', 'dispatch-button', attendancePeriods[id]);
     button.type = 'button';
@@ -216,16 +306,24 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
     button.addEventListener('click', () => {
       if (period === id) return;
       period = id;
+      periodId = undefined;
       void load();
     });
     periods.append(button);
+    tabs.set(id, button);
   }
+  periods.append(next);
+  periodArrowKeys(periods, previous, next);
   dateInput.addEventListener('change', () => {
     if (!validDay(dateInput.value) || dateInput.value > portalDay()) { dateInput.value = date; return; }
     date = dateInput.value;
+    periodId = undefined;
     void load();
   });
   refresh.addEventListener('click', () => void load(true));
+  window.addEventListener('storage', (event) => {
+    if (event.key === biweeklyChangeKey && period === 'biweekly') void load();
+  }, { signal: lifetime.signal });
   void load();
-  return () => pending?.abort();
+  return () => { pending?.abort(); lifetime.abort(); };
 }

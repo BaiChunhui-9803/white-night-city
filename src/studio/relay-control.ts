@@ -10,8 +10,11 @@ export function relayFeedback(message: string) {
 }
 
 export function relayButton(capture: () => RelayCapture | Promise<RelayCapture>, className = '', label = 'Add to tray') {
-  const button = element('button', className, label);
+  const button = element('button', (className + ' relay-add').trim(), 'Tray+');
   button.type = 'button';
+  button.dataset.relayAdd = '';
+  button.setAttribute('aria-label', label);
+  button.title = label;
   button.addEventListener('click', async () => {
     if (button.disabled || button.getAttribute('aria-busy') === 'true') return;
     button.setAttribute('aria-busy', 'true');

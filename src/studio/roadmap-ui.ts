@@ -16,6 +16,7 @@ import { roadmapNodeEditor } from './roadmap-node-editor';
 import { roadmapResourceEditor } from './roadmap-resource-ui';
 import { roadmapScene, sceneHash } from '../data/interiors';
 import { relayButton } from './relay-control';
+import { mountRoadmapThemePreview, readExportTheme } from './roadmap-theme-preview';
 
 const endpoint = '/studio/roadmaps.json';
 const date = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
@@ -97,11 +98,12 @@ export function mountRoadmaps(room: HTMLElement) {
                 <button type="button" data-export="pdf">PDF</button>
               </div>
             </details>
-            <details name="roadmap-canvas-tool"><summary>To tray</summary>
+            <details name="roadmap-canvas-tool"><summary class="relay-add" data-relay-add aria-label="Canvas tray options">Tray+</summary>
               <div class="roadmap-canvas-menu roadmap-relay-menu">
                 <label>Canvas file<select data-relay-format><option value="svg">SVG</option><option value="png">PNG</option><option value="pdf">PDF</option></select></label>
+                <label>Theme<select data-relay-theme></select></label>
                 <label class="roadmap-relay-check"><input type="checkbox" data-relay-children /> Attach subdiagrams separately</label>
-                <div data-roadmap-relay></div>
+                <div data-roadmap-relay><button type="button" data-preview-export-theme disabled>Preview</button></div>
               </div>
             </details>
             <details name="roadmap-canvas-tool"><summary>Canvas fonts</summary>
@@ -217,6 +219,13 @@ export function mountRoadmaps(room: HTMLElement) {
   let exporting = false;
   const relayFormat = find<HTMLSelectElement>('[data-relay-format]');
   const relayChildren = find<HTMLInputElement>('[data-relay-children]');
+  const relayTheme = find<HTMLSelectElement>('[data-relay-theme]');
+  const previewTheme = find<HTMLButtonElement>('[data-preview-export-theme]');
+  mountRoadmapThemePreview(panel, relayTheme, previewTheme, () => {
+    const diagram = level(editingLevel);
+    if (!diagram?.nodes.length) return;
+    return { diagram: structuredClone({ nodes: diagram.nodes, edges: diagram.edges }), fonts: readRoadmapFonts(activeCanvas().view) };
+  }, lifetime.signal);
   const sendCanvas = relayButton(async () => {
     const record = snapshot ?? active?.record;
     const diagram = level(editingLevel);
@@ -234,17 +243,18 @@ export function mountRoadmaps(room: HTMLElement) {
     }
     copy(name, diagram);
     const fonts = readRoadmapFonts(activeCanvas().view);
-    const format = relayFormat.value as RoadmapExportFormat, face = hanFace();
+    const format = relayFormat.value as RoadmapExportFormat, face = hanFace(), theme = readExportTheme(relayTheme);
     const route = '/?roadmap=' + encodeURIComponent(record.id) + sceneHash(roadmapScene);
     const { roadmapRelayCapture } = await import('./roadmap-export');
-    return roadmapRelayCapture(diagrams, route, format, fonts, face);
+    return roadmapRelayCapture(diagrams, route, format, fonts, face, theme);
   }, '', 'Add canvas to tray');
   sendCanvas.disabled = true;
   find('[data-roadmap-relay]').append(sendCanvas);
   const openTool = () => canvasTools.querySelector<HTMLDetailsElement>('details[open]');
   document.addEventListener('pointerdown', (event) => {
     const tool = openTool();
-    if (tool && !tool.contains(event.target as Node)) tool.open = false;
+    const target = event.target as Element;
+    if (tool && !tool.contains(target) && !target.closest?.('.roadmap-theme-preview')) tool.open = false;
   }, { signal: lifetime.signal });
   canvasTools.addEventListener('keydown', (event) => {
     const tool = openTool();
@@ -305,6 +315,7 @@ export function mountRoadmaps(room: HTMLElement) {
     const enabled = diagram?.nodes.length && !exporting;
     for (const button of exportButtons) button.disabled = !enabled;
     sendCanvas.disabled = !enabled;
+    previewTheme.disabled = !enabled;
     relayChildren.disabled = !diagram?.nodes.some((node) => !!node.subdiagram);
   }
 

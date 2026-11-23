@@ -2,7 +2,7 @@ import type { APIContext, APIRoute } from 'astro';
 import { attendancePeriods, type AttendancePeriod } from '../data/attendance';
 import { addCalendarDays, portalDay, validDay, type Dates } from '../data/dispatch';
 import type { BiweeklyPeriod } from '../data/biweekly';
-import type { DirectionReport } from '../data/dispatch-directions';
+import { directionWeights, type DirectionReport } from '../data/dispatch-directions';
 import { AttendanceError, readAttendance, readAttendanceRange } from './dispatch-attendance';
 import { assignDirection, removePeriodDirection, readAgenda, categorizeTask, changeAgenda, codexStats, codexWorkTurns, currentMonth, dateRange, DispatchInputError, saveDirection, setAgenda, trainingStats } from './dispatch-db';
 import { syncDispatchCodex } from './dispatch-codex';
@@ -46,20 +46,12 @@ async function directionReport(period: BiweeklyPeriod): Promise<DirectionReport>
   const dates = { from: period.from, to: period.to };
   const { tasks, directions, palette } = codexStats(dates, period.id);
   const report = { dates, period, tasks, directions, palette };
-  if (!tasks.length) return { ...report, shares: {}, basis: 'count' };
+  if (!tasks.length) return { ...report, ...directionWeights(tasks) };
   try {
     const work = await workReport(dates);
-    const scores = tasks.map(({ id }) => [id, work.conversationShares[id] ?? 0] as const);
-    const total = scores.reduce((sum, [, score]) => sum + score, 0);
-    if (total > 0) return { ...report,
-      shares: Object.fromEntries(scores.map(([id, score]) => [id, score / total])), basis: 'weighted' };
+    return { ...report, ...directionWeights(tasks, work.conversationShares) };
   } catch (error) { if (!(error instanceof AttendanceError)) throw error; }
-  const metrics = (['milliseconds', 'exchanges', 'tokens'] as const).map((key) => ({
-    key, total: tasks.reduce((sum, task) => sum + task[key], 0),
-  })).filter(({ total }) => total > 0);
-  const shares = Object.fromEntries(tasks.map((task) => [task.id, metrics.length
-    ? metrics.reduce((sum, { key, total }) => sum + task[key] / total, 0) / metrics.length : 1 / tasks.length]));
-  return { ...report, shares, basis: metrics.length ? 'activity' : 'count' };
+  return { ...report, ...directionWeights(tasks) };
 }
 
 export const GET: APIRoute = async (context) => {
@@ -67,9 +59,18 @@ export const GET: APIRoute = async (context) => {
   if (context.url.searchParams.get('view') === 'attendance') {
     const query = context.url.searchParams;
     const period = query.get('period') ?? 'day';
-    if (!Object.hasOwn(attendancePeriods, period)) return json({ error: 'Choose day, week, or month.' }, 400);
+    if (!Object.hasOwn(attendancePeriods, period)) return json({ error: 'Choose day, week, biweekly, or month.' }, 400);
     try {
-      return json(await readAttendance(period as AttendancePeriod, query.get('date') ?? portalDay(), query.get('refresh') === '1'));
+      const today = portalDay(), date = query.get('date') ?? today, refresh = query.get('refresh') === '1';
+      if (period === 'biweekly') {
+        if (!validDay(date) || date > today) throw new AttendanceError('Choose an attendance date up to today.', 400);
+        const { currentPeriod, selectedPeriod } = readDispatchPeriods(query.get('periodId'), date);
+        if (selectedPeriod.id > currentPeriod.id) throw new AttendanceError('Choose this period or an earlier one.', 400);
+        const { from, to } = selectedPeriod;
+        const days = await readAttendanceRange({ from, to: to < today ? to : today }, refresh);
+        return json({ period, dates: { from, to }, biweekly: selectedPeriod, currentPeriodId: currentPeriod.id, days, source: 'query' });
+      }
+      return json(await readAttendance(period as Exclude<AttendancePeriod, 'biweekly'>, date, refresh));
     } catch (error) {
       return error instanceof AttendanceError ? json({ error: error.message }, error.status) : errorResponse(error);
     }
@@ -81,7 +82,8 @@ export const GET: APIRoute = async (context) => {
   if (context.url.searchParams.get('view') === 'github-contributions') {
     try {
       const calendar = context.url.searchParams.get('refresh') === '1' ? await readGitHubCalendar(true) : savedGitHubCalendar();
-      return calendar ? json(calendar) : json({ error: 'GitHub contributions are waiting for the first check.' }, 503);
+      return calendar ? json({ ...calendar, biweeklyPeriod: readDispatchPeriods().currentPeriod })
+        : json({ error: 'GitHub contributions are waiting for the first check.' }, 503);
     }
     catch { return json({ error: 'GitHub contributions are unavailable.' }, 502); }
   }
@@ -107,7 +109,13 @@ export const GET: APIRoute = async (context) => {
     const month = context.url.searchParams.get('month') ?? currentMonth();
     if (!validDay(month + '-01')) throw new DispatchInputError('Choose a valid calendar month.');
     const agenda = readAgenda(context.url.searchParams.get('view') === 'agenda' ? undefined : month);
-    return json({ dates, currentPeriod, selectedPeriod, today: portalDay(), ...codexStats(dates, currentPeriod.id),
+    const activity = codexStats(dates, currentPeriod.id);
+    let periodActivity;
+    if (isActivity && (dates.from !== selectedPeriod.from || dates.to !== selectedPeriod.to || selectedPeriod.id !== currentPeriod.id)) {
+      const { tasks, palette } = codexStats(selectedPeriod, selectedPeriod.id);
+      periodActivity = { tasks, palette };
+    }
+    return json({ dates, currentPeriod, selectedPeriod, today: portalDay(), ...activity, periodActivity,
       ...agenda, training: trainingStats(dates, trainingConnected()) });
   } catch (error) { return error instanceof AttendanceError ? json({ error: error.message }, error.status) : errorResponse(error); }
 };

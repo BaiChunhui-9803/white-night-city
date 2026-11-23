@@ -2,6 +2,7 @@ import type { AgendaItem } from '../data/dispatch';
 import { addCalendarDays, calendarGrid, dateCount, stepCalendarMonth, validDay, weekdays } from '../data/dispatch';
 import { element } from '../scripts/render-record';
 import { agendaCountdown } from '../data/agenda-countdown';
+import { createPeriodArrow, periodArrowKeys } from './dispatch-period-nav';
 
 const beijingTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 type CountdownBar = (item: AgendaItem) => HTMLElement;
@@ -137,12 +138,11 @@ function calendarPanel(items: AgendaItem[], nav: Navigation) {
     }
     picker.value = month;
   }
-  const prev = button('←', () => selectMonth(stepCalendarMonth(month, -1)));
-  const next = button('→', () => selectMonth(stepCalendarMonth(month, 1)));
-  prev.setAttribute('aria-label', 'Previous month');
-  next.setAttribute('aria-label', 'Next month');
+  const prev = createPeriodArrow(-1, 'Previous month', () => selectMonth(stepCalendarMonth(month, -1)));
+  const next = createPeriodArrow(1, 'Next month', () => selectMonth(stepCalendarMonth(month, 1)));
   picker.addEventListener('change', () => selectMonth(picker.value));
   months.append(prev, picker, next);
+  periodArrowKeys(months, prev, next);
   header.append(element('h3', 'dispatch-agenda-heading', 'Calendar'), months);
   panel.append(header, grid);
   return panel;

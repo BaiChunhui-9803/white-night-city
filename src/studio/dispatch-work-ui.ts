@@ -2,11 +2,11 @@ import { workWeights, type ClockSpan, type WorkDay, type WorkReport } from '../d
 import { categories, dayMilliseconds, type Dates, type TaskCategory } from '../data/dispatch';
 import { element } from '../scripts/render-record';
 import { metricAmount } from './dispatch-sunburst';
+import { sharePercentages, type ShareSegment } from '../data/dispatch-directions';
 
 const colorFor = (id: TaskCategory) => categories[id].color;
 const ids = Object.keys(categories) as TaskCategory[];
 const dateLabel = new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-const percent = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 });
 const pageSize = 14;
 
 function gradient(shares: NonNullable<WorkReport['shares']>) {
@@ -24,34 +24,27 @@ function gradient(shares: NonNullable<WorkReport['shares']>) {
   return 'linear-gradient(90deg, ' + stops.join(', ') + ')';
 }
 
-export function shareDisplay(segments: { name: string; color: string; share: number }[], background?: string) {
-  const parts = segments.map(({ share }, index) => {
-    const scaled = share * 1000;
-    const whole = Math.floor(scaled);
-    return { index, whole, remainder: scaled - whole };
-  });
-  const remaining = 1000 - parts.reduce((sum, { whole }) => sum + whole, 0);
-  parts.sort((a, b) => b.remainder - a.remainder);
-  const labels = new Map(parts.map(({ index, whole }, rank) => [index, percent.format((whole + Number(rank < remaining && segments[index].share > 0)) / 1000)]));
+export function shareDisplay(segments: ShareSegment[], background?: string) {
+  const labels = sharePercentages(segments);
   const display = element('span', 'work-share-display');
   const legend = element('span', 'work-share-legend');
   const bar = element('span', 'work-mix-bar');
   if (background) bar.style.backgroundImage = background;
   for (const [index, segment] of segments.entries()) {
-    const title = segment.name + ' · ' + labels.get(index);
+    const title = segment.name + ' · ' + labels[index];
     const label = element('span', '', segment.name);
     label.style.setProperty('--share-color', segment.color);
     label.title = title;
     legend.append(label);
     if (!segment.share) continue;
-    const fill = element('span', 'work-share-segment', labels.get(index));
+    const fill = element('span', 'work-share-segment', labels[index]);
     fill.style.setProperty('--share-width', segment.share * 100 + '%');
     if (!background) fill.style.background = segment.color;
     fill.toggleAttribute('data-small', segment.share < .09);
     fill.title = title;
     bar.append(fill);
   }
-  bar.setAttribute('aria-label', segments.map(({ name }, index) => name + ' ' + labels.get(index)).join(', '));
+  bar.setAttribute('aria-label', segments.map(({ name }, index) => name + ' ' + labels[index]).join(', '));
   display.append(legend, bar);
   return display;
 }
@@ -174,9 +167,12 @@ export function createWorkAnalysis(personal: HTMLElement) {
   const formula = element('p', 'work-mix-rule', `${workWeights.work} at work · ${workWeights.off} off work`);
   summary.append(mix, formula, personal);
   const details = element('details', 'dispatch-details work-timeline-details');
+  const heading = element('summary', '', 'Work hours and Codex timeline');
+  const period = element('span', 'dispatch-detail-period');
+  heading.append(period);
   const timeline = element('div', 'work-timeline');
   const tooltip = timelineTooltip();
-  details.append(element('summary', '', 'Work hours and Codex timeline'), timeline, tooltip.card);
+  details.append(heading, timeline, tooltip.card);
   let key = '';
   let report: WorkReport | undefined;
   let message = 'Reading attendance…';
@@ -244,6 +240,7 @@ export function createWorkAnalysis(personal: HTMLElement) {
   return {
     summary, details,
     pending(dates: Dates) {
+      period.textContent = dates.from + ' – ' + dates.to;
       const next = dates.from + '/' + dates.to;
       if (key === next && report) return;
       if (key !== next) page = -1;

@@ -36,7 +36,7 @@ export function mountResourceRelay() {
         <label>Title<input data-relay-title maxlength="120" required /></label>
         <label data-relay-text>Content<textarea rows="4" maxlength="12000"></textarea></label>
         <label data-relay-image hidden>Image<input type="file" accept="image/png,image/jpeg,image/webp" /></label>
-        <button type="submit">Add to tray</button>
+        <button type="submit" class="relay-add" data-relay-add aria-label="Add material to tray">Tray+</button>
       </form>
     </details>
     <ul class="relay-items" aria-label="Resources in the tray"></ul>

@@ -1,11 +1,13 @@
 import { categories, type TaskStats } from '../data/dispatch';
-import { directionColors, unassignedColor, type ConversationQA, type ConversationQAPage, type DirectionHistory, type DirectionReport, type PersonalDirection } from '../data/dispatch-directions';
+import { directionColors, summarizeDirections, unassignedColor, type ConversationQA, type ConversationQAPage, type DirectionHistory, type DirectionReport,
+  type DirectionSummary, type PersonalDirection } from '../data/dispatch-directions';
 import { codexRecency } from '../data/codex-recency';
 import { biweeklyScene, sceneHash } from '../data/interiors';
 import { element as node } from '../scripts/render-record';
 import { copyLinkButton, setPageQuery } from '../scripts/copy-link';
 import { metricAmount } from './dispatch-sunburst';
 import { shareDisplay } from './dispatch-work-ui';
+import { createPeriodArrow } from './dispatch-period-nav';
 
 const beijingTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 const dragType = 'application/x-white-night-conversation';
@@ -75,14 +77,12 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
   const historyControls = node('div', 'direction-history-controls');
   const historyPeriod = node('select');
   historyPeriod.setAttribute('aria-label', 'Historical biweekly period');
-  const older = button('‹', () => {
+  const older = createPeriodArrow(-1, 'Earlier historical periods', () => {
     if (history) void loadHistory(history.selected - history.periods.length);
   });
-  older.setAttribute('aria-label', 'Earlier historical periods');
-  const newer = button('›', () => {
+  const newer = createPeriodArrow(1, 'More recent historical periods', () => {
     if (history) void loadHistory(Math.min(history.current - 1, history.selected + history.periods.length));
   });
-  newer.setAttribute('aria-label', 'More recent historical periods');
   historyControls.append(older, historyPeriod, newer);
   const historyRows = node('div', 'direction-history-rows');
   const historyNote = node('p', 'direction-status', 'Choose a completed period.');
@@ -112,27 +112,17 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
   const selectedHistory = new Set<string>();
   const expanded = new Set<string>();
   const qa = new Map<string, { items: ConversationQA[]; next: number | null }>();
+  let preview: DirectionSummary | undefined;
 
   function drawProgress() {
-    const assigned = data?.tasks.filter(({ directionId }) => directionId).length ?? 0;
+    const display = preview ?? (data && summarizeDirections(data.tasks, palette, known, data));
     const heading = node('span', 'direction-progress-title', 'Personal directions');
-    const count = node('span', 'direction-progress-count', data ? `${assigned}/${data.tasks.length} assigned` : 'Current biweekly period');
+    const count = node('span', 'direction-progress-count', display ? display.assigned + '/' + display.total + ' assigned' : 'Current biweekly period');
     const labels = node('span', 'direction-progress-heading');
     labels.append(heading, count);
-    const carrying = new Set(data?.tasks.map(({ directionId }) => directionId));
-    const visible = [...palette, ...known.filter(({ id }) => carrying.has(id) && !palette.some((item) => item.id === id))];
-    const totals = new Map(visible.map(({ id }) => [id, 0]));
-    let rest = 0;
-    for (const task of data?.tasks ?? []) {
-      const share = data?.shares[task.id] ?? 0;
-      if (task.directionId && totals.has(task.directionId)) totals.set(task.directionId, totals.get(task.directionId)! + share);
-      else rest += share;
-    }
-    const segments = visible.map(({ id, name, color }) => ({ name, color, share: totals.get(id) ?? 0 }));
-    if (rest > 0 || assigned < (data?.tasks.length ?? 0)) segments.push({ name: 'Unassigned', color: unassignedColor, share: rest });
-    if (!data?.tasks.length) {
-      progress.replaceChildren(labels, node('span', 'direction-progress-empty', data ? 'No recent conversations' : 'Open direction manager'));
-    } else progress.replaceChildren(labels, shareDisplay(segments));
+    if (!display?.total) {
+      progress.replaceChildren(labels, node('span', 'direction-progress-empty', display ? 'No conversations in this period' : 'Open direction manager'));
+    } else progress.replaceChildren(labels, shareDisplay(display.segments));
   }
 
   function editableGroup(direction?: PersonalDirection) {
@@ -465,5 +455,6 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
     void save({ name: newName.value, color }).then((saved) => { if (saved) newName.value = ''; });
   });
   drawEditor();
-  return { progress, load, open, assign, get saving() { return writes > 0; }, close() { if (dialog.open) dialog.close(); } };
+  return { progress, load, open, assign, showPeriod(value?: DirectionSummary) { preview = value; drawProgress(); },
+    get saving() { return writes > 0; }, close() { if (dialog.open) dialog.close(); } };
 }

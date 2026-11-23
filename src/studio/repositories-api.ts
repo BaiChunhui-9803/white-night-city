@@ -62,8 +62,8 @@ export const POST: APIRoute = async (context) => {
     return json({ error: 'Unknown repository action.' }, 400);
   } catch (error) {
     if (error instanceof RepositoryPushError) {
-      const catalog = await readLocalRepositoryCatalog().catch(() => undefined);
-      return json({ error: error.message, catalog }, error.status);
+      const catalog = error.reply?.catalog ?? await readLocalRepositoryCatalog().catch(() => undefined);
+      return json({ ...error.reply, error: error.message, catalog }, error.status);
     }
     return error instanceof SyntaxError ? json({ error: 'Invalid request.' }, 400) :
       json({ error: 'The repository action could not be completed.' }, 500);

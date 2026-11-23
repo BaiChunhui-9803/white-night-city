@@ -53,3 +53,10 @@
 .report-item-preview ul { margin: 0; padding-inline-start: 15px; }
 .report-item-preview p { white-space: pre-wrap; }
 .report-item-preview section { min-inline-size: 0; border-block-end: 1px solid #35534f; padding-block-end: 5px; }
+.relay-add[data-relay-add] {
+  color: #d1e8f5; background: #21394e; border: 1px solid #658eac;
+  white-space: nowrap; font-family: var(--font-button);
+}
+.relay-add[data-relay-add]:is(:hover, :focus-visible, [open]) {
+  color: #eff9ff; background: #2c4b64; border-color: #9fcbe6;
+}
