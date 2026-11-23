@@ -2,6 +2,8 @@ import type { APIContext, APIRoute } from 'astro';
 import { ownedRepository } from '../data/repository-catalog';
 import { changeRepositorySections, readLocalRepositoryCatalog, saveRepositorySections } from '../db/repository-catalog';
 import { readCommitHistory } from './github-commit-history';
+import { readRepositoryBranches } from './repository-branches';
+import { pushRepository, refreshRepositoryBranches, RepositoryPushError } from './repository-push';
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -21,11 +23,17 @@ export const GET: APIRoute = async (context) => {
   if (!local(context)) return json({ error: 'Use the local repository editor.' }, 403);
   try {
     const query = context.url.searchParams;
+    if (query.get('view') === 'branches') {
+      const repository = query.get('repository');
+      if (!ownedRepository(repository)) return json({ error: 'Choose a registered repository.' }, 400);
+      const branches = await readRepositoryBranches(repository);
+      return branches ? json(branches) : json({ error: 'Repository is outside the catalogue.' }, 404);
+    }
     if (query.get('view') === 'commits') {
       const repository = query.get('repository');
       if (!ownedRepository(repository)) return json({ error: 'Choose a registered repository.' }, 400);
-      const history = await readCommitHistory(repository, query.get('refresh') === '1');
-      return history ? json(history) : json({ error: 'Waiting for the first history check.' }, 503);
+      const history = await readCommitHistory(repository, query.get('refresh') === '1', query.get('branch') || undefined);
+      return history ? json({ ...history, commits: history.commits.slice(0, 5) }) : json({ error: 'Waiting for the first history check.' }, 503);
     }
     return json(await readLocalRepositoryCatalog());
   } catch { return json({ error: 'GitHub repository information is unavailable.' }, 502); }
@@ -39,18 +47,25 @@ export const POST: APIRoute = async (context) => {
     return json({ error: 'Use the local repository editor.' }, 403);
   try {
     const data = await request.json() as Record<string, unknown> | null;
-    if (data?.action === 'refresh') return json(await readLocalRepositoryCatalog(true));
+    if (data?.action === 'refresh') return json(await refreshRepositoryBranches());
+    if (data?.action === 'push') return json(await pushRepository(data.repository, data.branch));
     if (data?.action === 'sections') {
       const sections = saveRepositorySections(data.repository, data.sections);
-      return sections ? json({ sections }) : json({ error: 'Choose an available repository and its sections.' }, 400);
+      return sections ? json({ sections, catalog: await readLocalRepositoryCatalog() })
+        : json({ error: 'Choose an available repository and the Pinned or Archived sections.' }, 400);
     }
     if (data?.action === 'bulk-sections') {
       const sections = changeRepositorySections(data.repositories, data.sections, data.mode);
-      return sections ? json({ sections }) : json({ error: 'Choose available repositories and a valid section change.' }, 400);
+      return sections ? json({ sections, catalog: await readLocalRepositoryCatalog() })
+        : json({ error: 'Choose available repositories and a Pinned or Archived section change.' }, 400);
     }
     return json({ error: 'Unknown repository action.' }, 400);
   } catch (error) {
+    if (error instanceof RepositoryPushError) {
+      const catalog = await readLocalRepositoryCatalog().catch(() => undefined);
+      return json({ error: error.message, catalog }, error.status);
+    }
     return error instanceof SyntaxError ? json({ error: 'Invalid request.' }, 400) :
-      json({ error: 'The repository preferences could not be saved.' }, 500);
+      json({ error: 'The repository action could not be completed.' }, 500);
   }
 };

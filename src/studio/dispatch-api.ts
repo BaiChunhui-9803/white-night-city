@@ -12,7 +12,7 @@ import { readTrainingDetail, syncXunji, trainingConnected } from './dispatch-xun
 import { buildWorkReport } from './dispatch-work';
 import { readConversationQA } from './dispatch-qa';
 import { agencyControls, saveRefreshControl } from './refresh-control';
-import { moveBiweeklyBoundary, readBiweeklySchedule, readCurrentPeriod, readDirectionHistory, reuseDirections } from './dispatch-periods';
+import { moveBiweeklyBoundary, readBiweeklySchedule, readDirectionHistory, readDispatchPeriods, reuseDirections } from './dispatch-periods';
 
 export const prerender = false;
 
@@ -91,19 +91,23 @@ export const GET: APIRoute = async (context) => {
     if (view === 'agency') return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });
     if (view === 'biweekly') return json(readBiweeklySchedule(query.get('period')));
     if (view === 'direction-history') return json(readDirectionHistory(query.get('period')));
-    const fallback = readCurrentPeriod();
-    if (view === 'directions') return json(await directionReport(fallback));
-    if (context.url.searchParams.get('view') === 'task-qa') {
-      return json(await readConversationQA(context.url.searchParams.get('task'), fallback, context.url.searchParams.get('offset')));
+    const isActivity = view === null || view === 'activity';
+    const requestedPeriod = isActivity ? query.get('period') : null;
+    const from = query.get('from');
+    const { currentPeriod, selectedPeriod } = readDispatchPeriods(requestedPeriod, isActivity && from && validDay(from) ? from : undefined);
+    if (view === 'directions') return json(await directionReport(currentPeriod));
+    if (view === 'task-qa') {
+      return json(await readConversationQA(query.get('task'), currentPeriod, query.get('offset')));
     }
-    const dates = dateRange(context.url.searchParams.get('from') ?? fallback.from, context.url.searchParams.get('to') ?? fallback.to);
-    if (context.url.searchParams.get('view') === 'work-analysis') {
-      return json(await workReport(dates, context.url.searchParams.get('refresh') === '1'));
+    const dates = requestedPeriod === null ? dateRange(from ?? currentPeriod.from, query.get('to') ?? currentPeriod.to)
+      : { from: selectedPeriod.from, to: selectedPeriod.to };
+    if (view === 'work-analysis') {
+      return json(await workReport(dates, query.get('refresh') === '1'));
     }
     const month = context.url.searchParams.get('month') ?? currentMonth();
     if (!validDay(month + '-01')) throw new DispatchInputError('Choose a valid calendar month.');
     const agenda = readAgenda(context.url.searchParams.get('view') === 'agenda' ? undefined : month);
-    return json({ dates, currentPeriod: fallback, today: portalDay(), ...codexStats(dates, fallback.id),
+    return json({ dates, currentPeriod, selectedPeriod, today: portalDay(), ...codexStats(dates, currentPeriod.id),
       ...agenda, training: trainingStats(dates, trainingConnected()) });
   } catch (error) { return error instanceof AttendanceError ? json({ error: error.message }, error.status) : errorResponse(error); }
 };
@@ -120,12 +124,13 @@ export const POST: APIRoute = async (context) => {
     const data = await request.json() as Record<string, unknown> | null;
     switch (data?.action) {
       case 'sync-codex': {
-        const dates = data.from === undefined && data.to === undefined ? readCurrentPeriod() : dateRange(data.from, data.to);
+        const dates = data.from === undefined && data.to === undefined
+          ? readDispatchPeriods(data.period).selectedPeriod : dateRange(data.from, data.to);
         return json(await syncDispatchCodex(dates, data.automatic === true));
       }
       case 'sync-training': return json(await syncXunji(dateRange(data.from, data.to), data.today === true, undefined, data.today === true));
       case 'refresh-setting':
-        if (!saveRefreshControl(String(data.service), data.enabled, data.seconds, data.migrate === true)) {
+        if (!saveRefreshControl(String(data.service), data.enabled, data.seconds, data.migrate === true, data.server, data.activeSeconds)) {
           throw new DispatchInputError('Choose a service and a listed refresh interval.');
         }
         return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });

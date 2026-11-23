@@ -6,9 +6,11 @@ import { addCalendarDays, midnight, portalDay } from '../src/data/dispatch.ts';
 import { moveBiweeklyBoundary, readCurrentPeriod } from '../src/studio/dispatch-periods.ts';
 import { refreshServices } from '../src/data/refresh.ts';
 import { readRepositoryCatalog } from '../src/db/repository-catalog.ts';
+import { cityRepository } from '../src/db/registered-repositories.ts';
 import { startAgencyCollectors } from '../src/studio/agency-collectors.ts';
 import { codexStats, trainingStats } from '../src/studio/dispatch-db.ts';
-import { agencyControls, noteRefresh, readRefreshSnapshot, saveRefreshControl, watchBackgroundRefresh } from '../src/studio/refresh-control.ts';
+import { agencyControls, experimentRefreshControls, noteRefresh, readRefreshSnapshot, refreshControl, saveRefreshControl, watchBackgroundRefresh } from '../src/studio/refresh-control.ts';
+import { saveRegisteredServer } from '../src/studio/experiment-server-management.ts';
 import { activityReport } from '../src/studio/skills-db.ts';
 
 const work = resolve('work');
@@ -69,7 +71,9 @@ const fetcher = mock.method(globalThis, 'fetch', async (address, options) => {
     net.add('catalogue');
     return Response.json([{ full_name: slug, name: 'hex-research-platform', private: false, pushed_at: pushed }]);
   }
-  return Response.json({ full_name: 'BaiChunhui-9803/HRL-IMCBS', private: true, pushed_at: pushed });
+  const registered = url.pathname.slice('/repos/'.length);
+  assert.ok(['BaiChunhui-9803/HRL-IMCBS', cityRepository].includes(registered));
+  return Response.json({ full_name: registered, private: true, pushed_at: pushed });
 });
 
 for (const [id, service] of Object.entries(refreshServices)) assert.ok(saveRefreshControl(id, true, service.seconds));
@@ -82,6 +86,7 @@ try {
   assert.ok(agencyControls().every(({ lastRun }) => lastRun?.outcome === 'success'));
   assert.ok(readRefreshSnapshot('github-calendar', 'BaiChunhui-9803').days[today]);
   assert.equal(readRefreshSnapshot('github-commits', slug.toLowerCase()).commits.length, 1);
+  assert.deepEqual(readRefreshSnapshot('github-commits', slug.toLowerCase()).commitDates, [pushed]);
   assert.equal(readRepositoryCatalog().repositories.find(({ repository }) => repository === slug).pushedAt, pushed);
   assert.equal(trainingStats({ from: today, to: today }, true).checkedDays, 1);
   const tasks = codexStats(readCurrentPeriod()).tasks;
@@ -107,4 +112,30 @@ try {
   mock.timers.tick(15_000);
   assert.equal(runs, 2);
 } finally { stopClock(); mock.timers.reset(); }
-console.log('All six Agency collectors ran with no browser, wrote fresh results and honored the timer and enabled setting.');
+
+mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+let backgroundSamples = 0;
+noteRefresh('experiment-servers', 'success');
+assert.equal(refreshControl('experiment-servers').seconds, 3600);
+assert.equal(refreshServices['experiment-servers'].activeSeconds, 60);
+const stopServerClock = watchBackgroundRefresh('experiment-servers', async () => {
+  backgroundSamples++;
+  noteRefresh('experiment-servers', 'success');
+}, { keepAlive: true });
+try {
+  for (let step = 0; step < 239; step++) mock.timers.tick(15_000);
+  assert.equal(backgroundSamples, 0);
+  mock.timers.tick(15_000);
+  assert.equal(backgroundSamples, 1);
+} finally { stopServerClock(); mock.timers.reset(); }
+
+const sampleServers = [{ id: 'gpu-test', label: 'GPU Test' }, { id: 'cpu-test', label: 'CPU Test' }];
+for (const { id, label } of sampleServers) await saveRegisteredServer({ id, label, device: id.slice(0, 3), auth: 'key', host: '127.0.0.1' });
+const settings = () => experimentRefreshControls(sampleServers).map(({ server, enabled, seconds, activeSeconds, lastRun }) => [server, enabled, seconds, activeSeconds, lastRun?.outcome]);
+assert.deepEqual(settings(), [['gpu-test', true, 3600, 60, undefined], ['cpu-test', true, 3600, 60, undefined]]);
+assert.equal(saveRefreshControl('experiment-servers', false, 7200, false, 'cpu-test', 300), true);
+noteRefresh('experiment-servers', 'success', 'gpu-test');
+assert.deepEqual(settings(), [['gpu-test', true, 3600, 60, 'success'], ['cpu-test', false, 7200, 300, undefined]]);
+noteRefresh('experiment-servers', 'failed', 'cpu-test');
+assert.deepEqual(settings(), [['gpu-test', true, 3600, 60, 'success'], ['cpu-test', false, 7200, 300, 'failed']]);
+console.log('Agency collectors honored automatic settings, and saved independent hot and cold timings for each server.');

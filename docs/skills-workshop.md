@@ -1,12 +1,12 @@
 # Skills Workshop
 
-本地运行 `npm run dev` 后，进入 [Studio → B02 Skills → Skills Workshop](http://127.0.0.1:4321/#creations/skills/codex)。Library 直接读取本机 Codex 的 Skill 文件。新建 Skill 放到当前用户的 `.agents/skills`，读写也覆盖 Codex 主目录下普通的 `skills`。内置 Skill 和这个项目的 Skill 可查看。系统包、跨目录的符号链接、云端 Skill 和插件缓存在这版的文件管理范围之外。[Codex 官方 Skill 目录](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+本地运行 `npm run dev` 后，进入 [Studio → Codex skills → Skills Workshop](http://127.0.0.1:4321/#studio/skills/codex)。Library 直接读取本机 Codex 的 Skill 文件。新建 Skill 放到当前用户的 `.agents/skills`，读写也覆盖 Codex 主目录下普通的 `skills`。内置 Skill 和这个项目的 Skill 可查看。系统包、跨目录的符号链接、云端 Skill 和插件缓存在这版的文件管理范围之外。[Codex 官方 Skill 目录](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
 
 编辑器处理 `SKILL.md`，新建模板包括必要的 YAML 名称和描述。保存前会检查文件是否被其他软件修改。Archive 将整套 Skill 目录移出 Codex 扫描范围，附件和脚本一起保留。Restore 会尝试移回原目录，遇到同名目录会提示冲突。
 
 ## 日志和矩形树图
 
-[Activity](http://127.0.0.1:4321/?skills=activity#creations/skills/codex) 有矩形树图和分页明细。点击矩形按 Skill 筛选明细。每行显示北京时间、会话链接、回合 ID 和证据。历史来源缺失时，会把只能追溯到日期的记录标出来。
+[Activity](http://127.0.0.1:4321/?skills=activity#studio/skills/codex) 有矩形树图和分页明细。点击矩形按 Skill 筛选明细。每行显示北京时间、会话链接、回合 ID 和证据。历史来源缺失时，会把只能追溯到日期的记录标出来。
 
 | 证据 | 口径 |
 | --- | --- |
@@ -18,7 +18,7 @@
 
 ## 自动采集
 
-开发预览按 Agency 设置扫描本机 Codex 主目录的 `sessions` 与 `archived_sessions`，默认每 30 秒一次。活动页可见时每 15 秒读取本地统计并刷新显示。关闭浏览器标签不会停止开发服务器中的采集。手动同步仍可用。升级后首次扫描会重新读取最近 30 天的日志，补全旧记录的时间和会话，并恢复能确认的漏记。 [打开 Agency](http://127.0.0.1:4321/#creations/services/agency)
+开发预览按 Agency 设置扫描本机 Codex 主目录的 `sessions` 与 `archived_sessions`，默认每 30 秒一次。活动页可见时每 15 秒读取本地统计并刷新显示。关闭浏览器标签不会停止开发服务器中的采集。手动同步仍可用。升级后首次扫描会重新读取最近 30 天的日志，补全旧记录的时间和会话，并恢复能确认的漏记。 [打开 Agency](http://127.0.0.1:4321/#studio/services/agency)
 
 如果主要在终端工作，可以用 `npm run skills:collect -- --watch` 单独运行采集器，按 Ctrl+C 结束。只扫一次用 `npm run skills:collect`。两种采集用相同的 SQLite 记录和增量位置。旧记录的日期和计数保留，只有原始事件可读时补充细节。
 

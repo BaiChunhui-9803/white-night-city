@@ -10,21 +10,24 @@ type Snapshot = { checkedAt: number; commits: RepositoryCommit[]; live: boolean 
 const cached = new Map<string, Snapshot>();
 const pending = new Map<string, Promise<Snapshot>>();
 
-async function loadCommits(repository: string, revision = '', force = false): Promise<Snapshot> {
+async function loadCommits(repository: string, revision = '', force = false, branch = ''): Promise<Snapshot> {
   if (import.meta.env.DEV) {
     const params = new URLSearchParams({ view: 'commits', repository });
     if (force) params.set('refresh', '1');
+    if (branch) params.set('branch', branch);
     const response = await fetch('/studio/repositories.json?' + params, { signal: AbortSignal.timeout(16_000) });
     if (!response.ok) return { checkedAt: 0, commits: [], live: false };
     const data = await response.json() as { commits: RepositoryCommit[]; checkedAt: number; stale: boolean };
     return { checkedAt: data.checkedAt, commits: data.commits, live: !data.stale };
   }
-  const key = `${repository.toLowerCase()}@${revision}`;
+  const key = `${repository.toLowerCase()}@${branch}@${revision}`;
   const previous = cached.get(key);
   if (previous && Date.now() - previous.checkedAt < refreshInterval) return previous;
   const active = pending.get(key);
   if (active) return active;
-  const url = `https://api.github.com/repos/${repository}/commits?per_page=5`;
+  const params = new URLSearchParams({ per_page: '5' });
+  if (branch) params.set('sha', branch);
+  const url = `https://api.github.com/repos/${repository}/commits?${params}`;
   const request = fetch(url, {
     signal: AbortSignal.timeout(8000),
   }).then(async (response) => {
@@ -151,7 +154,8 @@ class RepositoryTimeline extends HTMLElement {
   private showAge() {
     const source = this.querySelector('[data-repo-source]')!;
     const service = this.hasAttribute('data-private-repository') ? 'Private GitHub commits' : 'GitHub commits';
-    source.textContent = this.live ? service + ' · UTC+8' : this.commits.length ? 'Saved commits · UTC+8' : 'No commit dates available';
+    const branch = this.dataset.branch ? ' · ' + this.dataset.branch : '';
+    source.textContent = this.live ? service + branch + ' · UTC+8' : this.commits.length ? 'Saved commits' + branch + ' · UTC+8' : 'No commit dates available' + branch;
     for (const [index, dot] of this.querySelectorAll<HTMLElement>('.repo-history .repo-node').entries()) {
       const commit = this.commits[index];
       if (!commit) continue;
@@ -167,7 +171,7 @@ class RepositoryTimeline extends HTMLElement {
     this.refreshing = true;
     this.showAge();
     try {
-      const { commits, live } = await loadCommits(this.dataset.repository!, this.dataset.revision, force);
+      const { commits, live } = await loadCommits(this.dataset.repository!, this.dataset.revision, force, this.dataset.branch);
       if (!this.isConnected) return;
       this.live = live;
       if (commits.length && commits.map(({ sha }) => sha).join(',') !== this.commits.map(({ sha }) => sha).join(',')) {

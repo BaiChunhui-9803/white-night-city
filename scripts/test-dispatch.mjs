@@ -9,10 +9,10 @@ import { codexRecency, recencyScale } from '../src/data/codex-recency.ts';
 import { agendaCountdown } from '../src/data/agenda-countdown.ts';
 import { assignDirection, removePeriodDirection, readAgenda, cacheTraining, categorizeTask, changeAgenda, codexStats, codexWorkTurns, dispatchDatabase, saveDirection, setAgenda, storeCodex, trainingDetail, trainingStats } from '../src/studio/dispatch-db.ts';
 import { visitCompanion } from '../src/studio/companion-store.ts';
-import { moveBiweeklyBoundary, readBiweeklySchedule, readCurrentPeriod, readDirectionHistory, reuseDirections } from '../src/studio/dispatch-periods.ts';
+import { moveBiweeklyBoundary, readBiweeklySchedule, readCurrentPeriod, readDirectionHistory, readDispatchPeriods, reuseDirections } from '../src/studio/dispatch-periods.ts';
 import { readConversationQA } from '../src/studio/dispatch-qa.ts';
 import { rolloutParser, syncDispatchCodex, taskMetadata } from '../src/studio/dispatch-codex.ts';
-import { parseGitStatus } from '../src/studio/dispatch-git.ts';
+import { parseRepositoryStatus } from '../src/db/local-git.ts';
 import { parseGitHubCalendar, readGitHubCalendar } from '../src/studio/github-contributions.ts';
 import { agencyControls, refreshControl, saveRefreshControl, watchBackgroundRefresh } from '../src/studio/refresh-control.ts';
 import { readCity } from '../src/db/content.ts';
@@ -48,12 +48,12 @@ const calendarPeriod = (day) => {
   const { from, to } = activeBiweeklyPeriod(naturalPeriods, day);
   return { from, to };
 };
-assert.deepEqual(calendarPeriod('2026-11-09'), { from: '2026-11-09', to: '2026-11-22' });
-assert.deepEqual(calendarPeriod('2026-11-18'), calendarPeriod('2026-11-09'));
-assert.deepEqual(calendarPeriod('2026-11-22'), calendarPeriod('2026-11-09'));
-assert.deepEqual(calendarPeriod('2026-11-23'), { from: '2026-11-23', to: '2026-12-06' });
-assert.deepEqual(calendarPeriod('2027-01-01'), { from: '2026-12-21', to: '2027-01-03' });
-assert.equal(biweeklyPeriod(-1, naturalPeriods).to, '2026-11-08');
+assert.deepEqual(calendarPeriod('2026-11-09'), { from: '2026-11-02', to: '2026-11-15' });
+assert.deepEqual(calendarPeriod('2026-11-23'), { from: '2026-11-16', to: '2026-11-29' });
+assert.deepEqual(calendarPeriod('2026-11-29'), calendarPeriod('2026-11-23'));
+assert.deepEqual(calendarPeriod('2026-11-30'), { from: '2026-11-30', to: '2026-12-13' });
+assert.deepEqual(calendarPeriod('2027-01-01'), { from: '2026-12-28', to: '2027-01-10' });
+assert.equal(biweeklyPeriod(-1, naturalPeriods).to, '2026-11-01');
 assert.deepEqual(monthDates('2024-02'), { from: '2024-02-01', to: '2024-02-29' });
 assert.deepEqual(calendarGrid('2026-10'), { from: '2026-09-28', to: '2026-11-01' });
 assert.deepEqual(calendarGrid('2026-10', 6), { from: '2026-09-28', to: '2026-11-08' });
@@ -114,10 +114,19 @@ assert.equal(logRow().lastActive, end + 7000);
 assert.equal((await syncDispatchCodex(dates)).turns, 0, 'Unchanged rollouts are skipped.');
 assert.equal(refreshControl('codex-sessions').lastRun, null, 'A custom historical scan does not postpone the two-week schedule.');
 
-assert.deepEqual(parseGitStatus([
-  '# branch.head main', '# branch.upstream origin/main', '# branch.ab +2 -1', '1 modified',
-  '2 renamed', '? original-path', 'u conflict', '? untracked',
-].join('\0')), { branch: 'main', upstream: 'origin/main', ahead: 2, behind: 1, changed: 3, untracked: 1 });
+const object = 'a'.repeat(40);
+const repositoryStatus = parseRepositoryStatus([
+  '# branch.head main', '# branch.upstream origin/main', '# branch.ab +2 -1',
+  `1 MM N... 100644 100644 100644 ${object} ${object} modified file`,
+  `2 R. N... 100644 100644 100644 ${object} ${object} R100 new name`, '? original-path',
+  `u UU N... 100644 100644 100644 100644 ${object} ${object} ${object} conflict`, '? untracked',
+].join('\0'));
+assert.deepEqual(repositoryStatus.summary, { branch: 'main', upstream: 'origin/main', ahead: 2, behind: 1, changed: 3, untracked: 1 });
+assert.deepEqual(repositoryStatus.workingTree, { files: 4, staged: 2, unstaged: 1, untracked: 1, conflicts: 1, ahead: 2 });
+const recreated = parseRepositoryStatus([
+  `1 D. N... 100644 000000 000000 ${object} ${'0'.repeat(40)} recreated file`, '? recreated file',
+].join('\0'));
+assert.equal(recreated.workingTree.files, 1, 'A staged deletion and a recreated untracked file refer to the same path.');
 
 const profileDays = Array.from({ length: 365 }, (_, i) => {
   const date = addCalendarDays('2025-11-20', i);
@@ -235,7 +244,8 @@ try {
     UPDATE rooms SET floor_id = (SELECT id FROM floors WHERE building_id = 'creations' AND slug = 'skills'), position = 1
     WHERE workspace = 'agency';
     DELETE FROM floors WHERE building_id = 'creations' AND slug = 'services';
-    DELETE FROM rooms WHERE workspace = 'companion';
+    DELETE FROM rooms WHERE workspace IN ('companion', 'experiment-console');
+    DELETE FROM buildings WHERE id = 'writing';
     PRAGMA user_version = 5;
   `);
   readCity();
@@ -379,6 +389,38 @@ try {
 assert.equal(codexStats(dates).tasks.find((task) => task.id === id).directionId, legacyDirection.id);
 assert.ok(codexStats(dates).palette.some(({ id }) => id === legacyDirection.id));
 
+mock.timers.enable({ apis: ['Date'], now: midnight('2026-11-29') });
+try {
+  const planned = readBiweeklySchedule(undefined);
+  assert.equal(planned.current, 1);
+  assert.equal(planned.currentEnds, '2026-11-29');
+  assert.equal(planned.periods.at(-1).period.to, '2027-01-10');
+  mock.timers.setTime(midnight('2026-11-30'));
+  const rolled = readBiweeklySchedule(undefined);
+  assert.equal(rolled.current, 2);
+  assert.equal(rolled.selected, 2);
+  assert.equal(rolled.currentEnds, '2026-12-13');
+  assert.equal(rolled.periods.at(-1).period.to, '2027-01-24');
+  mock.timers.setTime(midnight('2027-02-08'));
+  assert.equal(readCurrentPeriod().from, '2027-02-08');
+  const historyView = readBiweeklySchedule(1);
+  assert.equal(historyView.selected, 1);
+  assert.equal(historyView.current, 7);
+  assert.equal(historyView.currentEnds, '2027-02-21');
+} finally { mock.timers.reset(); }
+
+const palettePeriod = readCurrentPeriod().id;
+const savedPalette = codexStats(dates, palettePeriod).palette;
+const oldCalendar = dispatchDatabase();
+try {
+  oldCalendar.exec("INSERT INTO biweekly_boundaries VALUES (10, '2027-03-31'); PRAGMA user_version = 4");
+} finally { oldCalendar.close(); }
+const movedSchedule = () => readBiweeklySchedule(10).periods.find(({ period }) => period.id === 10).period;
+assert.equal(movedSchedule().from, '2027-03-24');
+assert.equal(movedSchedule().from, '2027-03-24', 'The saved boundary moves only once');
+assert.equal(movedSchedule().customStart, true);
+assert.deepEqual(codexStats(dates, palettePeriod).palette, savedPalette);
+
 const today = portalDay();
 let outgoing = readCurrentPeriod();
 if (outgoing.from === today) {
@@ -409,6 +451,10 @@ assert.equal(incoming.from, today);
 const calendar = readBiweeklySchedule(incoming.id);
 const previous = calendar.periods.find(({ period }) => period.id === outgoing.id);
 const current = calendar.periods.find(({ period }) => period.id === incoming.id);
+assert.deepEqual(readDispatchPeriods(String(outgoing.id)), { currentPeriod: incoming, selectedPeriod: previous.period });
+assert.deepEqual(readDispatchPeriods(null, previous.period.to).selectedPeriod, previous.period);
+assert.deepEqual(readDispatchPeriods(String(incoming.id + 1)).selectedPeriod, calendar.periods.find(({ period }) => period.id === incoming.id + 1).period);
+assert.throws(() => readDispatchPeriods('1.5'), /valid biweekly period/);
 assert.equal(addCalendarDays(previous.period.to, 1), current.period.from);
 assert.equal(previous.period.customEnd, true);
 assert.equal(current.period.customStart, true);
@@ -430,4 +476,4 @@ assert.deepEqual(reuseDirections(outgoing.id, [carry.id], incoming.id).map(({ id
 assert.equal(saveDirection({ id: carry.id, name: 'Reused work', color: '#6933ab', period: incoming.id }).id, carry.id);
 assert.equal(readDirectionHistory(outgoing.id).directions.find(({ id }) => id === carry.id).name, carry.name);
 assert.throws(() => reuseDirections(incoming.id, [carry.id], incoming.id), /completed biweekly period/);
-console.log('Dispatch tests passed including persisted biweekly boundaries, saved directions, history, and companion growth.');
+console.log('Dispatch tests passed including shifted biweekly boundaries, automatic rollover, saved directions, history, and companion growth.');

@@ -1,5 +1,6 @@
 ---
 import { constructionLabels, type CityRecord } from '../data/interiors';
+import { readingBuildingHref } from '../data/building-addresses';
 import { BLOCK_ROWS, CITY_HEIGHT, CITY_WIDTH, seamAt, sites } from '../lib/city-layout';
 import { buildingArtwork, cityDefs, skyArtwork } from '../lib/night-city-art';
 import CityCat from './CityCat.astro';
@@ -24,13 +25,13 @@ const { places } = Astro.props;
         const place = places.find((item) => item.id === site.id);
         if (!place) return null;
         return (
-          <a id={place.id} href={'/reading/#' + place.id}
+          <a id={place.id} href={readingBuildingHref(place.id)}
             class:list={['city-building', { 'is-selected': place.id === 'about' }]}
             data-building={place.id} data-visit={place.id} data-name={place.name} data-number={place.number}
             data-summary={place.summary} data-district={place.district} data-stage={place.stage}
             aria-label={'Visit ' + place.name + ', ' + place.category}
             aria-current={place.id === 'about' ? 'location' : undefined} tabindex="0">
-            <title>{place.category} · {constructionLabels[place.stage]}</title>
+            <title>{place.name} · {constructionLabels[place.stage]}</title>
             <defs><g id={'facade-' + place.id} set:html={buildingArtwork(site, place)} /></defs>
             <use href={'#facade-' + place.id} />
             <use href={'#facade-' + place.id} class="lit-facade" mask="url(#spotlight-reflection)" pointer-events="none" />

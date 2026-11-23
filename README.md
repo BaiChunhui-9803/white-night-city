@@ -30,19 +30,21 @@ npm run preview
 
 ## 设计与模块
 
-楼名默认使用 Cinzel，界面与等宽文字默认使用 IBM Plex Mono。本地的 **Settings → Design fonts** 提供 40 个独立设置，用边框标出当前场景的文字，**This view only** 可筛选这些设置。中文可独立选择系统字族。试选结果保存在当前浏览器。**Settings → Building layout** 可以为每栋楼设置施工状态和层数，新增层预留一个房间，已有楼层和房间保留。
+楼名默认使用 Cinzel，界面与等宽文字默认使用 IBM Plex Mono。本地的 **Settings → Design fonts** 可分别调节各类文字的字体，用边框标出当前场景的文字，**This view only** 可筛选这些设置。中文可独立选择系统字族。试选结果保存在当前浏览器。**Settings → Building layout** 可以为每栋楼设置施工状态和层数，新增层预留一个房间，已有楼层和房间保留。
 
-照片墙在 **Cabinet → B01 Places → City walks**，也可在同栋楼的其他照片墙房间查看。**Settings → Photo studio** 用于上传照片、日期和配文。
+照片墙在 **Cabinet → Places → City walks**，也可在同栋楼的其他照片墙房间查看。**Settings → Photo studio** 用于上传照片、日期和配文。
 
 楼栋、楼层、房间和照片的关系见 [内容模型](docs/content-model.md)。
 
-[Dispatch](http://127.0.0.1:4321/#dispatch) 提供 Activity、月度日程工作台和训记训练月历。Activity 上方是 GitHub 贡献日历和本地 Git 状态，下方是 Codex 用量。Codex 默认使用 [Biweekly Calendar](http://127.0.0.1:4321/#creations/services/biweekly) 中的当前双周。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
+[Dispatch](http://127.0.0.1:4321/#dispatch) 提供 Activity、月度日程工作台和训记训练月历。Activity 上方是 GitHub 贡献日历和本地 Git 状态，下方是 Codex 用量。Codex 默认使用 [Biweekly Calendar](http://127.0.0.1:4321/#studio/services/biweekly) 中的当前双周。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
 
-[Laboratory → B01 Records → Experiments & code](http://127.0.0.1:4321/#projects/records/archive) 将 GitHub 仓库与实验面板放在同一个工作区。目录默认显示 Active，点击仓库名可打开站内展板或独立实验网站。[MM4 状态编码展板](http://127.0.0.1:4321/experiment-panels/hrl-imcbs-state-encoding/) 也有独立入口。
+[Laboratory → Experiments & servers → Experiments & code](http://127.0.0.1:4321/#laboratory/records/archive) 将 GitHub 仓库与实验面板放在同一个工作区。目录默认显示 Active，点击仓库名可打开站内展板或独立实验网站。[MM4 状态编码展板](http://127.0.0.1:4321/experiment-panels/hrl-imcbs-state-encoding/) 也有独立入口。
 
-本地开发版的 **Studio → B02 Skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill。开发预览自动采集活动，矩形树图显示频次，日志可追溯到会话与回合。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
+[Laboratory → Experiments & servers → Experiment Console](http://127.0.0.1:4321/#laboratory/records/servers) 以任务为入口，支持普通计划、SMAC 训练和 worker 自定义类型。可按偏好派发到服务器、关联仓库与 Panel，并查看派发时间轴和归档。 [本机配置与操作](docs/experiment-console.md)
 
-**Studio → B03 Services → Agency** 集中设置本地自动刷新的开关和间隔，显示训记、GitHub 与 Codex 服务的最近检查状态。
+本地开发版的 **Studio → Codex skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill。开发预览自动采集活动，矩形树图显示频次，日志可追溯到会话与回合。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
+
+**Studio → Site services → Agency** 集中设置本地自动刷新的开关和间隔，显示训记、GitHub、Codex 和已接入实验服务器的最近检查状态。
 
 ## 城市与房间
 

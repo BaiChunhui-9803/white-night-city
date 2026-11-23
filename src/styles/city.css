@@ -1,7 +1,5 @@
 :root { --page: #080e14; --surface: #111b23; --surface-alt: #16222c; --ink: #e3e7e5; --muted: #a5b4ba; --faint: #82969f; --line: #2b3b47; --accent: #b8b29c; }
-.world-brand, .document-brand { display: flex; align-items: center; gap: 12px; }
-.document-brand > span { font: 10px/1.4 var(--font-brand); letter-spacing: .15em; }
-.document-brand > span > span { display: block; font-size: 7px; color: var(--muted); margin-top: 5px; }
+.world-brand { display: flex; align-items: center; gap: 12px; }
 .night-city {
   position: relative;
   height: 100%;

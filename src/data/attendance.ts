@@ -1,4 +1,4 @@
-import { dayMilliseconds, midnight, type Dates } from './dispatch.ts';
+import { addCalendarDays, dayMilliseconds, midnight, weekdays, type Dates } from './dispatch.ts';
 
 export const attendancePeriods = { day: 'Day', week: 'Week', month: 'Month' } as const;
 export type AttendancePeriod = keyof typeof attendancePeriods;
@@ -44,5 +44,24 @@ export function attendanceIntervals(day: AttendanceDay) {
     let to = startOfDay + offset(checkOut);
     if (id === 'evening' && to < from) to += dayMilliseconds;
     return to >= from ? { from, to, credited: Math.min(to - from, limit) } : null;
+  });
+}
+
+export function attendanceDuration(ms: number, compact = false) {
+  const minutes = Math.floor(ms / 60_000);
+  if (ms > 0 && !minutes) return '<1m';
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  if (!hours) return rest + 'm';
+  return rest ? hours + 'h' + (compact ? '' : ' ') + rest + 'm' : hours + 'h';
+}
+
+export function attendanceWeekDays(report: AttendanceReport) {
+  const days = new Map(report.days.map((day) => [day.date, day]));
+  return weekdays.map((weekday, index) => {
+    const date = addCalendarDays(report.dates.from, index);
+    const day = days.get(date);
+    const shifts = day ? attendanceIntervals(day) : [];
+    const total = shifts.some(Boolean) ? shifts.reduce((sum, interval) => sum + (interval?.credited ?? 0), 0) : null;
+    return { weekday, date, shifts, total };
   });
 }

@@ -64,11 +64,13 @@
   .city-interior { grid-template-rows: auto minmax(0, 1fr); }
   .city-interior .interior-architecture { inset-inline-start: 0; width: 100%; }
   .interior-header {
-    grid-template-columns: minmax(0, 1fr) auto; gap: 4px; min-height: calc(63px + env(safe-area-inset-top));
+    grid-template-columns: minmax(0, 1fr) auto; gap: 1px 6px;
     margin-inline: calc(57px + env(safe-area-inset-left)) max(7px, env(safe-area-inset-right));
     padding-block: calc(4px + env(safe-area-inset-top)) 4px;
   }
-  .interior-header > .interior-location { grid-column: 1; min-width: 0; justify-content: start; gap: 2px; }
+  .interior-header > .city-home-link { grid-column: 1; grid-row: 1; }
+  .interior-header > .interior-actions { grid-column: 2; grid-row: 1; }
+  .interior-header > .interior-location { grid-column: 1 / -1; grid-row: 2; min-width: 0; justify-content: start; gap: 2px; }
   #interior-path { justify-content: start; gap: 1px 5px; min-width: 0; font-size: 10px; }
   #interior-path > * { overflow-wrap: anywhere; }
   #interior-path > :not(:first-child)::before { margin-inline-end: 4px; }
@@ -84,10 +86,9 @@
   #floor-links { display: flex; overflow-x: auto; overscroll-behavior-inline: contain; }
   #floor-links:empty { display: none; }
   .floor-link {
-    flex: 0 0 auto; display: flex; gap: 5px; white-space: nowrap; min-height: 44px;
+    flex: 0 0 auto; display: flex; align-items: center; white-space: nowrap; min-height: 44px;
     padding: 6px 10px; border: 0; border-inline-end: 1px solid #2c4249;
   }
-  .floor-number { font-size: 10px; }
   .interior-content {
     min-width: 0; padding: 12px 0 calc(18px + env(safe-area-inset-bottom)); overscroll-behavior-y: contain;
   }
@@ -103,6 +104,7 @@
   .document-header .icon-button { width: 42px; height: 44px; }
   .pause-dialog { width: calc(100% - 28px); max-height: calc(100dvh - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
   .pause-heading .icon-button { width: 44px; height: 44px; }
+  :is(.pause-heading, .font-design-heading) .city-home-link { min-width: 0; }
   :is(.city-interior, .pause-dialog) :is(input[type='text'], input[type='search'], textarea) { font-size: 16px; }
 }
 
@@ -113,4 +115,5 @@
   .interior-actions > button { width: 34px; }
   .city-readout .visit-button svg { display: none; }
   .city-readout .eyebrow { gap: 3px 7px; }
+  :is(.pause-heading, .font-design-heading) { flex-wrap: wrap; }
 }

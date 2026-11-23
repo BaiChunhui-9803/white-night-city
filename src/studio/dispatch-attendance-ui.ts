@@ -1,20 +1,12 @@
-import { attendanceIntervals, attendanceLabels, attendancePeriods, attendanceShifts, attendanceSlots, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance';
+import { attendanceDuration as duration, attendanceLabels, attendancePeriods, attendanceShifts, attendanceSlots, attendanceWeekDays, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance';
 import { addCalendarDays, calendarGrid, dateCount, portalDay, validDay, weekdays } from '../data/dispatch';
 import { element } from '../scripts/render-record';
+import { relayButton } from './relay-control';
 
 const shortDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const utcDate = (day: string) => new Date(day + 'T12:00:00Z');
 const stateLabel = (punch?: AttendancePunch) => punch?.state ? attendanceLabels[punch.state] : '—';
-
-function duration(ms: number, compact = false) {
-  const minutes = Math.floor(ms / 60_000);
-  if (ms > 0 && !minutes) return '<1m';
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (!hours) return rest + 'm';
-  return rest ? hours + 'h' + (compact ? '' : ' ') + rest + 'm' : hours + 'h';
-}
 
 function daily(day: AttendanceDay) {
   const list = element('ul', 'attendance-punches');
@@ -32,14 +24,7 @@ function daily(day: AttendanceDay) {
 function weekly(report: AttendanceReport, today: string, openDay: (day: string) => void) {
   const table = element('table', 'attendance-week');
   table.setAttribute('aria-label', 'Attendance duration by day and shift');
-  const days = new Map(report.days.map((day) => [day.date, day]));
-  const columns = weekdays.map((weekday, index) => {
-    const date = addCalendarDays(report.dates.from, index);
-    const day = days.get(date);
-    const shifts = day ? attendanceIntervals(day) : [];
-    const total = shifts.some(Boolean) ? shifts.reduce((sum, interval) => sum + (interval?.credited ?? 0), 0) : null;
-    return { weekday, date, shifts, total };
-  });
+  const columns = attendanceWeekDays(report);
   const header = table.createTHead().insertRow();
   const shiftHeading = element('th', '', 'Shift');
   shiftHeading.scope = 'col';
@@ -141,7 +126,15 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
   const header = element('header', 'dispatch-git-tools');
   const refresh = element('button', 'dispatch-button', 'Refresh attendance');
   refresh.type = 'button';
-  header.append(element('h3', '', 'Attendance'), refresh);
+  let loadedWeek: AttendanceReport | undefined;
+  const relay = relayButton(async () => {
+    const report = loadedWeek;
+    if (!report) throw new Error('Open a saved attendance week first.');
+    const { attendanceRelayCapture } = await import('./relay-captures');
+    return attendanceRelayCapture(report);
+  }, 'dispatch-button', 'Add week to tray');
+  relay.hidden = true;
+  header.append(element('h3', '', 'Attendance'), refresh, relay);
   const controls = element('div', 'attendance-controls');
   const periods = element('div', 'attendance-periods');
   periods.setAttribute('role', 'group');
@@ -174,6 +167,9 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
     pending?.abort();
     const request = new AbortController();
     pending = request;
+    loadedWeek = undefined;
+    relay.hidden = period !== 'week';
+    relay.disabled = true;
     const today = portalDay();
     dateInput.max = today;
     for (const button of periods.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.period === period));
@@ -194,6 +190,8 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
         status.textContent = from + ' · Asia/Shanghai';
         content.replaceChildren(daily(report.days[0]));
       } else if (report.period === 'week') {
+        loadedWeek = report;
+        relay.disabled = false;
         status.textContent = from + ' – ' + shortDate.format(utcDate(report.dates.to)) + (report.days.length ? '' : ' · No records');
         content.replaceChildren(weekly(report, today, openDay));
       } else if (report.period === 'month') {

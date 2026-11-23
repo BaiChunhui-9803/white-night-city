@@ -8,6 +8,8 @@
 .agency-toggle { display: inline-flex; align-items: center; gap: 5px; color: #cfdfd7; font: 11px/1.5 var(--font-field); }
 .agency-row select, .agency-reload { border: 1px solid #496663; background: #16262c; color: var(--ink); min-height: 30px; padding: 4px 7px; }
 .agency-row select { font: 11px/1.4 var(--font-field); }
+.agency-intervals { display: flex; flex-wrap: wrap; align-items: end; gap: 5px 9px; }
+.agency-intervals label { display: grid; gap: 3px; font: 10px/1.4 var(--font-label); color: var(--muted); }
 .agency-reload { font: 11px/1.4 var(--font-button); }
 .agency-reload:hover { border-color: #8fc7bb; }
 .agency-last { display: grid; gap: 2px; color: var(--muted); font: 10px/1.4 var(--font-feedback); }

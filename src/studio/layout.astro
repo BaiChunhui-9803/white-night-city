@@ -1,6 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import { constructionLabels, MAX_BASEMENT_FLOORS } from '../data/interiors';
+import { constructionLabels, MAX_BASEMENT_FLOORS, sceneHash } from '../data/interiors';
 import { ContentInputError, readCity, saveBuildingLayout } from '../db/content';
 
 const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(Astro.clientAddress);
@@ -35,7 +35,7 @@ const saved = Astro.url.searchParams.get('saved') === '1' && !error;
     <a class="text-link studio-back" href="/" data-studio-back>← Back to city</a>
     <header><h1>Building layout</h1><p>Set the site’s construction stage and the number of basement floors.</p></header>
     {error && <p role="alert" class="layout-notice">{error}</p>}
-    {saved && <p role="status" class="layout-notice">Layout saved. <a href={'/#' + building.id}>Open {building.name}</a></p>}
+    {saved && <p role="status" class="layout-notice">Layout saved. <a href={'/' + sceneHash({ building: building.id })}>Open {building.name}</a></p>}
     <div class="layout-body">
       <nav aria-label="Buildings">
         {records.map((item) => <a href={'/studio/layout/?building=' + item.id} aria-current={item.id === building.id ? 'page' : undefined}><span>{item.name}</span><small>{item.floors.length}</small></a>)}

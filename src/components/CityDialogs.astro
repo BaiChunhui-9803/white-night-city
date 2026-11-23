@@ -1,8 +1,10 @@
 ---
 import { readCity } from '../db/content';
+import { readingBuildingHref } from '../data/building-addresses';
 import { designFontRoles, fontFamiliesFor } from '../data/typography';
 import Icon from './Icon.astro';
 import CopyLink from './CopyLink.astro';
+import CityReturn from './CityReturn.astro';
 interface Props { interactive?: boolean; studio?: boolean; }
 const { interactive = false, studio = import.meta.env.DEV } = Astro.props;
 const { records: places } = readCity();
@@ -10,7 +12,10 @@ const { records: places } = readCity();
 <dialog id="directory-dialog" class="pause-dialog" aria-labelledby="directory-title">
   <div class="pause-heading">
     <div><p class="eyebrow">WHITE NIGHT CITY</p><h2 id="directory-title" class="copy-title">Settings<CopyLink overlay="settings" /></h2></div>
-    <button class="icon-button" type="button" id="close-directory" aria-label="Close settings"><Icon name="close" /></button>
+    <div class="dialog-header-actions">
+      <CityReturn placement="header" />
+      <button class="icon-button" type="button" id="close-directory" aria-label="Close settings"><Icon name="close" /></button>
+    </div>
   </div>
   <div class="pause-settings">
     <button type="button" id="motion-toggle"><span>Ambient motion</span><strong id="motion-label">ON</strong><Icon name="settings" size={14} /></button>
@@ -18,6 +23,11 @@ const { records: places } = readCity();
     {studio && <a href="/studio/" data-studio-entry><span>Photo studio</span><Icon name="arrow" size={14} /></a>}
     {studio && <a href="/studio/layout/" data-studio-entry><span>Building layout</span><Icon name="arrow" size={14} /></a>}
   </div>
+  <fieldset class="pause-home-view">
+    <legend>Homepage</legend>
+    <label><input type="radio" name="home-view" value="game" checked /> Game city</label>
+    <label><input type="radio" name="home-view" value="menu" /> Simple menu</label>
+  </fieldset>
   <fieldset class="pause-layout">
     <legend>Layout</legend>
     <div><label for="sidebar-width">Interior sidebar</label><output id="sidebar-width-value" for="sidebar-width">156 px</output></div>
@@ -25,14 +35,17 @@ const { records: places } = readCity();
   </fieldset>
   <p class="eyebrow pause-section-label">CITY DIRECTORY</p>
   <nav class="record-index" aria-label="City buildings">
-    {places.map((place) => <a href={'/reading/#' + place.id} data-visit={interactive ? place.id : undefined}><span>{place.number}</span><strong>{place.category}</strong><Icon name="arrow" size={14} /></a>)}
+    {places.map((place) => <a href={readingBuildingHref(place.id)} data-visit={interactive ? place.id : undefined}><span>{place.number}</span><strong>{place.name}</strong><Icon name="arrow" size={14} /></a>)}
   </nav>
   <div class="pause-bottom"><button type="button" id="resume-world" class="bracket-button">Return <Icon name="play" size={13} /></button><a href="/reading/" class="text-link">Text index <Icon name="external" size={12} /></a></div>
 </dialog>
 {studio && <dialog id="font-design" class="font-design" aria-labelledby="font-design-title">
   <header class="font-design-heading">
     <div><h2 id="font-design-title" class="copy-title">Typography<CopyLink overlay="fonts" /></h2><p class="font-context">Framed fonts are used in this view.</p></div>
-    <button type="button" class="icon-button" id="close-font-design" aria-label="Close typography preview"><Icon name="close" size={17} /></button>
+    <div class="dialog-header-actions">
+      <CityReturn placement="header" />
+      <button type="button" class="icon-button" id="close-font-design" aria-label="Close typography preview"><Icon name="close" size={17} /></button>
+    </div>
   </header>
   <label class="font-view-only"><input type="checkbox" id="font-view-only" /> This view only</label>
   <div class="font-design-fields">

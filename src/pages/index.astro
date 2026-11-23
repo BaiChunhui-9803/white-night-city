@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import CityScene from '../components/CityScene.astro';
+import CityMenu from '../components/CityMenu.astro';
 import CityInterior from '../components/CityInterior.astro';
 import ModuleSidebar from '../components/ModuleSidebar.astro';
 import Icon from '../components/Icon.astro';
@@ -41,6 +42,7 @@ const first = places.find((place) => place.id === 'about') ?? places[0];
     <footer class="game-footer"><div class="city-key-hints"><span><kbd>←</kbd><kbd>→</kbd> Select</span><span><kbd>M</kbd> Index</span><span><kbd>Esc</kbd> Settings</span></div><span class="city-map-hint">Swipe the map ↔</span><a href="/reading/" class="text-index-link">Text index <Icon name="external" size={11} /></a></footer>
     <noscript><div class="noscript-note">The city walk needs JavaScript. <a href="/reading/">Read all twelve records in the text index.</a></div></noscript>
     </div>
+    <CityMenu places={places} />
     <CityInterior />
   </section>
 </BaseLayout>

@@ -1,6 +1,6 @@
 import type { RepositoryActivity } from './repository-activity.ts';
 
-export type PlaceId = 'about' | 'journal' | 'books' | 'interests' | 'creations' | 'links' | 'research' | 'questions' | 'publications' | 'projects' | 'notes' | 'academic' | 'dispatch';
+export type PlaceId = 'about' | 'journal' | 'books' | 'interests' | 'creations' | 'links' | 'research' | 'questions' | 'publications' | 'projects' | 'notes' | 'academic' | 'dispatch' | 'writing';
 export type CityDistrict = 'personal' | 'research' | 'neutral';
 export const districtLabels = { research: 'Research', personal: 'After hours', neutral: 'Dispatch' } as const;
 export interface ContentCard { label: string; title: string; text: string; tags?: string[]; href?: string; linkText?: string; activity?: RepositoryActivity; }
@@ -28,6 +28,15 @@ export const dispatch: CityPlace = {
   summary: 'A checkpoint for time, plans, and training.',
   introduction: 'The board at the boundary between research and after hours.',
   cards: [{ label: 'DISPATCH BOARD', title: 'Time, agenda, and training', text: 'Enter Dispatch to view the board.', href: '/#dispatch', linkText: 'Enter Dispatch' }],
+};
+
+export const manuscript: CityPlace = {
+  id: 'writing', number: '14', district: 'research', name: 'Manuscript', english: 'PAPER WRITING',
+  category: 'Paper writing', icon: 'notes', accent: '#c7af83',
+  summary: 'Develop the reasoning behind a paper.',
+  introduction: 'Connect research motivations, challenges, scientific questions, and supporting evidence.',
+  cards: [{ label: 'RESEARCH PLANNING', title: 'Research Roadmaps', text: 'Open the writing room to work on research diagrams.',
+    href: '/#manuscript/planning/roadmaps', linkText: 'Open Research Roadmaps' }],
 };
 
 export const places: CityPlace[] = [
@@ -61,7 +70,7 @@ export const places: CityPlace[] = [
     summary: 'Places, discoveries, and personal milestones.',
     introduction: 'A collection of things seen, noticed, and done. Each room keeps its own timeline.',
     cards: [
-      { label: 'PHOTO WALLS', title: 'Encounters', text: 'Explore the floors of Cabinet to find personal photos and the stories that go with them.', href: '/#interests', linkText: 'Enter Cabinet' },
+      { label: 'PHOTO WALLS', title: 'Encounters', text: 'Explore the floors of Cabinet to find personal photos and the stories that go with them.', href: '/#cabinet', linkText: 'Enter Cabinet' },
     ],
   },
   {
@@ -69,7 +78,7 @@ export const places: CityPlace[] = [
     summary: 'Making things after hours.',
     introduction: 'Personal builds, small experiments, and creative work. These projects exist on their own terms, separate from the research collection.',
     cards: [
-      { label: '2026 / PERSONAL BUILD', title: 'White Night City', text: 'A city in perpetual night. Twelve buildings hold its records; a small cat carries each visit from the street to the door.', tags: ['Personal site', 'Ongoing'], href: '/', linkText: 'Return to the city' },
+      { label: '2026 / PERSONAL BUILD', title: 'White Night City', text: 'Research and personal buildings hold the records of a city in perpetual night. A small cat guides each visit.', tags: ['Personal site', 'Ongoing'], href: '/', linkText: 'Return to the city' },
     ],
   },
   {
@@ -128,5 +137,5 @@ export const places: CityPlace[] = [
       { label: 'RESEARCH CODE', title: 'Open implementations.', text: profile.github ? 'Public repositories and research implementations.' : 'A research GitHub profile has not yet been supplied.', ...(profile.github ? { href: profile.github, linkText: 'Open GitHub' } : {}) },
     ],
   },
-  dispatch,
+  dispatch, manuscript,
 ];

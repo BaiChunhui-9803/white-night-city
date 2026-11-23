@@ -1,13 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
-  activeBiweeklyPeriod, biweeklyBoundaryLimits, biweeklyPeriod, boundaryDay, defaultBiweeklyStart,
+  activeBiweeklyPeriod, biweeklyBoundaryLimits, biweeklyPeriod, boundaryDay, defaultBiweeklyStart, parseBiweeklyPeriodId,
   type BiweeklyPeriod, type BiweeklySchedule,
 } from '../data/biweekly.ts';
 import { portalDay, validDay } from '../data/dispatch.ts';
 import type { DirectionHistory, HistoricalDirection, PersonalDirection } from '../data/dispatch-directions.ts';
 import { companionGrowthIn } from './companion-store.ts';
 import {
-  addPeriodDirection, codexPeriodDirections, codexTasksIn, dispatchDatabase, DispatchInputError,
+  addPeriodDirection, codexPeriodDirections, codexTasksIn, dispatchDatabase, DispatchInputError, noteDispatchEdit,
   periodForDirectionWrite, readBiweeklyBoundaries,
 } from './dispatch-db.ts';
 
@@ -15,18 +15,24 @@ const historyPageSize = 8;
 
 function periodNumber(value: unknown, fallback?: number) {
   if ((value === null || value === undefined) && fallback !== undefined) return fallback;
-  const id = typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : value;
-  if (typeof id !== 'number' || !Number.isSafeInteger(id) || Math.abs(id) > 10_000) {
-    throw new DispatchInputError('Choose a valid biweekly period.');
-  }
+  const id = parseBiweeklyPeriodId(value);
+  if (id === undefined) throw new DispatchInputError('Choose a valid biweekly period.');
   return id;
 }
 
-export function readCurrentPeriod() {
+export function readDispatchPeriods(requested?: unknown, from?: string) {
   const db = dispatchDatabase();
-  try { return activeBiweeklyPeriod(readBiweeklyBoundaries(db)); }
-  finally { db.close(); }
+  try {
+    const boundaries = readBiweeklyBoundaries(db);
+    const currentPeriod = activeBiweeklyPeriod(boundaries);
+    const selectedPeriod = requested === null || requested === undefined
+      ? (from ? activeBiweeklyPeriod(boundaries, from) : currentPeriod)
+      : biweeklyPeriod(periodNumber(requested), boundaries);
+    return { currentPeriod, selectedPeriod };
+  } finally { db.close(); }
 }
+
+export function readCurrentPeriod() { return readDispatchPeriods().currentPeriod; }
 
 export function readBiweeklySchedule(value: unknown): BiweeklySchedule {
   const db = dispatchDatabase();
@@ -34,8 +40,8 @@ export function readBiweeklySchedule(value: unknown): BiweeklySchedule {
     db.exec('BEGIN');
     const today = portalDay();
     const boundaries = readBiweeklyBoundaries(db);
-    const current = activeBiweeklyPeriod(boundaries, today).id;
-    const selected = periodNumber(value, current);
+    const current = activeBiweeklyPeriod(boundaries, today);
+    const selected = periodNumber(value, current.id);
     const periods = Array.from({ length: 7 }, (_, offset) => {
       const period = biweeklyPeriod(selected - 3 + offset, boundaries);
       const tasks = codexTasksIn(db, period);
@@ -49,7 +55,7 @@ export function readBiweeklySchedule(value: unknown): BiweeklySchedule {
         growth: companionGrowthIn(db, period),
       };
     });
-    return { today, current, selected, periods };
+    return { today, current: current.id, currentEnds: current.to, selected, periods };
   } finally { db.close(); }
 }
 
@@ -70,6 +76,7 @@ export function moveBiweeklyBoundary(value: unknown, day: unknown, expected: unk
       INSERT INTO biweekly_boundaries (period_id, start_day) VALUES (?, ?)
       ON CONFLICT(period_id) DO UPDATE SET start_day = excluded.start_day
     `).run(id, day);
+    if (day !== expected) noteDispatchEdit(db, 'biweekly');
     db.exec('COMMIT');
   } finally { db.close(); }
 }

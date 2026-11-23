@@ -54,6 +54,7 @@ export interface TrainingDayDetail { day: string; sessions: TrainingSessionDetai
 export interface DispatchState {
   dates: Dates;
   currentPeriod: BiweeklyPeriod;
+  selectedPeriod: BiweeklyPeriod;
   today: string;
   tasks: TaskStats[];
   directions: PersonalDirection[];

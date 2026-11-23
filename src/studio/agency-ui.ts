@@ -1,5 +1,5 @@
 import '../styles/agency.css';
-import { refreshIntervals, refreshLabel, refreshServices, type AgencyState, type RefreshControl } from '../data/refresh';
+import { experimentActiveIntervals, refreshIntervals, refreshLabel, refreshServices, type AgencyState, type RefreshControl } from '../data/refresh';
 import { element } from '../scripts/render-record';
 import { readAgencyState, writeRefreshSetting } from './refresh-client';
 
@@ -25,10 +25,13 @@ export function mountAgency(target: HTMLElement) {
     rows.replaceChildren();
     if (!state) return;
     for (const control of state.controls) {
-      const { title, scope } = refreshServices[control.id];
+      const { title: serviceTitle, scope } = refreshServices[control.id];
+      const title = control.serverLabel ?? serviceTitle;
       const row = element('article', 'agency-row');
       row.dataset.service = control.id;
+      if (control.server) row.dataset.server = control.server;
       const info = element('div', '');
+      const experiment = !!control.server;
       info.append(element('h4', '', title), element('p', 'agency-scope', scope));
       const toggle = element('input', '');
       toggle.type = 'checkbox';
@@ -38,10 +41,25 @@ export function mountAgency(target: HTMLElement) {
       const auto = element('label', 'agency-toggle');
       auto.append(toggle, 'Auto');
       const interval = element('select', '');
-      interval.setAttribute('aria-label', 'Interval for ' + title);
+      interval.setAttribute('aria-label', (experiment ? 'Background interval for ' : 'Interval for ') + title);
       interval.disabled = control.blocked;
       for (const seconds of refreshIntervals(control.id)) interval.append(new Option(refreshLabel(seconds), String(seconds)));
       interval.value = String(control.seconds);
+      const intervals = element('div', 'agency-intervals');
+      intervals.append(interval);
+      if (experiment) {
+        const active = element('select', '');
+        active.setAttribute('aria-label', 'Visible interval for ' + title);
+        for (const seconds of experimentActiveIntervals) active.append(new Option(refreshLabel(seconds), String(seconds)));
+        active.value = String(control.activeSeconds);
+        active.dataset.mode = 'active';
+        active.addEventListener('change', () => void save(control, control.enabled, control.seconds, '[data-mode="active"]', Number(active.value)));
+        const hot = element('label', '', 'Visible');
+        const cold = element('label', '', 'Background');
+        hot.append(active);
+        cold.append(interval);
+        intervals.replaceChildren(hot, cold);
+      }
       const latest = element('div', 'agency-last');
       if (control.lastRun) {
         latest.dataset.outcome = control.lastRun.outcome;
@@ -51,13 +69,14 @@ export function mountAgency(target: HTMLElement) {
       } else latest.append(element('span', '', 'No check recorded'));
       if (control.enabled) {
         const due = (control.lastRun?.at ?? 0) + control.seconds * 1000;
-        latest.append(element('small', '', due > Date.now() ? 'Next check · ' + timestamp.format(due) : 'Check due'));
+        const label = experiment ? 'Background check' : 'Next check';
+        latest.append(element('small', '', due > Date.now() ? label + ' · ' + timestamp.format(due) : 'Check due'));
       }
       if (control.blocked) latest.append(element('small', '', 'Preview collector disabled by configuration.'));
       if (control.id === 'xunji' && !state.xunjiConfigured) latest.append(element('small', '', 'Local training credential required.'));
       toggle.addEventListener('change', () => void save(control, toggle.checked, control.seconds, 'input'));
-      interval.addEventListener('change', () => void save(control, control.enabled, Number(interval.value), 'select'));
-      row.append(info, auto, interval, latest);
+      interval.addEventListener('change', () => void save(control, control.enabled, Number(interval.value), 'select:not([data-mode])'));
+      row.append(info, auto, intervals, latest);
       rows.append(row);
     }
   }
@@ -85,9 +104,11 @@ export function mountAgency(target: HTMLElement) {
     }
   }
 
-  async function save(control: RefreshControl, enabled: boolean, seconds: number, focus: string) {
-    await update('Saving refresh settings…', () => writeRefreshSetting(control.id, enabled, seconds, lifetime.signal));
-    rows.querySelector<HTMLElement>('[data-service="' + control.id + '"] ' + focus)?.focus({ preventScroll: true });
+  async function save(control: RefreshControl, enabled: boolean, seconds: number, focus: string, activeSeconds = control.activeSeconds) {
+    const scope = control.server && activeSeconds ? { server: control.server, activeSeconds } : undefined;
+    await update('Saving refresh settings…', () => writeRefreshSetting(control.id, enabled, seconds, lifetime.signal, scope));
+    const row = '[data-service="' + control.id + '"]' + (control.server ? '[data-server="' + control.server + '"]' : '');
+    rows.querySelector<HTMLElement>(row + ' ' + focus)?.focus({ preventScroll: true });
   }
 
   const load = () => update('Reading service settings…', () => readAgencyState(lifetime.signal, true));

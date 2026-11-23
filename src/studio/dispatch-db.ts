@@ -5,15 +5,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { contentDirectory } from '../db/content.ts';
 import type { WorkTurn } from '../data/dispatch-work.ts';
 import type { PersonalDirection } from '../data/dispatch-directions.ts';
+import type { ExperimentConversation } from '../data/experiment-console.ts';
 import { activeBiweeklyPeriod } from '../data/biweekly.ts';
 import { installCompanion, recordPlanGrowth, type CompletedPlan } from './companion-store.ts';
 import {
-  categories, dateCount, dayMilliseconds, midnight, portalDay, validDay,
+  addCalendarDays, categories, dateCount, dayMilliseconds, midnight, portalDay, validDay,
   type AgendaItem, type Dates, type TaskCategory, type TaskStats, type TrainingDayDetail, type TrainingItem, type TrainingSessionDetail,
 } from '../data/dispatch.ts';
 
 export class DispatchInputError extends Error {}
-const schemaVersion = 4;
+const schemaVersion = 5;
 
 export interface TurnMetric {
   taskId: string;
@@ -64,6 +65,7 @@ export function dispatchDatabase() {
         done INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0
       ) STRICT;
       CREATE INDEX IF NOT EXISTS agenda_days ON agenda_items(removed, day);
+      CREATE TABLE IF NOT EXISTS dispatch_edits (module TEXT PRIMARY KEY, updated_ms INTEGER NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS training_days (day TEXT PRIMARY KEY, synced_ms INTEGER NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS training_items (
         id TEXT PRIMARY KEY, day TEXT NOT NULL REFERENCES training_days(day), title TEXT NOT NULL, kind TEXT NOT NULL,
@@ -89,12 +91,15 @@ export function dispatchDatabase() {
           UPDATE codex_turns SET observed_ms = MAX(started_ms, ended_ms, usage_ms);
           CREATE INDEX IF NOT EXISTS codex_task_activity ON codex_turns(task_id, observed_ms);
         `);
-      } else if (version !== 2 && version !== 3 && version !== schemaVersion) {
+      } else if (version !== 2 && version !== 3 && version !== 4 && version !== schemaVersion) {
         throw new Error('Unsupported Dispatch database schema version.');
       }
       if (version === 0 || version === 1 || version === 2) installCompanion(db);
       if (version !== schemaVersion) {
-        installBiweekly(db);
+        if (version === 4) {
+          const update = db.prepare('UPDATE biweekly_boundaries SET start_day = ? WHERE period_id = ?');
+          for (const [id, day] of readBiweeklyBoundaries(db)) update.run(addCalendarDays(day, -7), id);
+        } else installBiweekly(db);
         db.exec(`PRAGMA user_version = ${schemaVersion}`);
       }
       db.exec('COMMIT');
@@ -213,6 +218,18 @@ export function codexTasksIn(db: DatabaseSync, dates: Dates) {
   `).all(from, until) as unknown as TaskStats[];
 }
 
+export function codexExperimentConversations(ids?: string[]): ExperimentConversation[] {
+  if (ids && !ids.length) return [];
+  const db = dispatchDatabase();
+  try {
+    if (!ids) return db.prepare(`SELECT id, title FROM codex_tasks AS task
+      ORDER BY (SELECT MAX(observed_ms) FROM codex_turns WHERE task_id = task.id) DESC, title
+      LIMIT 200`).all() as unknown as ExperimentConversation[];
+    const find = db.prepare('SELECT id, title FROM codex_tasks WHERE id=?');
+    return [...new Set(ids)].flatMap((id) => (find.get(id) as unknown as ExperimentConversation | undefined) ?? []);
+  } finally { db.close(); }
+}
+
 export function codexStats(dates: Dates, periodId?: number) {
   const db = dispatchDatabase();
   try {
@@ -275,13 +292,13 @@ export function assignDirection(task: string, direction: unknown) {
   } finally { db.close(); }
 }
 
-export function conversationTurns(task: string, dates: Dates, offset: number, limit: number) {
+export function conversationTurns(task: string, dates: Dates, offset: number, limit: number, turn?: string) {
   const db = dispatchDatabase();
   try {
     return db.prepare(`SELECT turn_id AS id, ended_ms AS at FROM codex_turns
       WHERE task_id = ? AND thread_id = ? AND main = 1 AND exchange = 1 AND ended_ms >= ? AND ended_ms < ?
-      ORDER BY ended_ms DESC, turn_id DESC LIMIT ? OFFSET ?`)
-      .all(task, task, midnight(dates.from), midnight(dates.to) + dayMilliseconds, limit, offset) as { id: string; at: number }[];
+      ${turn ? 'AND turn_id = ?' : ''} ORDER BY ended_ms DESC, turn_id DESC LIMIT ? OFFSET ?`)
+      .all(task, task, midnight(dates.from), midnight(dates.to) + dayMilliseconds, ...(turn ? [turn] : []), limit, offset) as { id: string; at: number }[];
   } finally { db.close(); }
 }
 
@@ -332,6 +349,11 @@ export function readAgenda(month?: string) {
   } finally { db.close(); }
 }
 
+export function noteDispatchEdit(db: DatabaseSync, module: 'agenda' | 'biweekly') {
+  db.prepare(`INSERT INTO dispatch_edits VALUES (?,?) ON CONFLICT(module) DO UPDATE SET updated_ms = excluded.updated_ms`)
+    .run(module, Date.now());
+}
+
 export function setAgenda(data: Record<string, unknown>) {
   const title = typeof data.title === 'string' ? data.title.trim() : '';
   const day = String(data.day ?? ''), start = String(data.start ?? ''), end = String(data.end ?? '');
@@ -358,6 +380,7 @@ export function setAgenda(data: Record<string, unknown>) {
       itemId = db.prepare('INSERT INTO agenda_items (title,day,start_time,end_time,notes,important,urgent,done) VALUES (?,?,?,?,?,?,?,?)').run(...values).lastInsertRowid;
     }
     if (!wasDone && data.done === true) recordPlanGrowth(db, { id: itemId, day, important: values[5], urgent: values[6] });
+    noteDispatchEdit(db, 'agenda');
     db.exec('COMMIT');
   } finally { db.close(); }
 }
@@ -372,6 +395,7 @@ export function changeAgenda(id: unknown, action: 'toggle' | 'archive') {
       .get(id) as (CompletedPlan & { done: number }) | undefined;
     if (!item) throw new DispatchInputError('The agenda item is unavailable.');
     if (action === 'toggle' && item.done === 1) recordPlanGrowth(db, item);
+    noteDispatchEdit(db, 'agenda');
     db.exec('COMMIT');
   } finally { db.close(); }
 }

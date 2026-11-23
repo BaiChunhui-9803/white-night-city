@@ -1,4 +1,4 @@
-const chineseSystemFonts = {
+export const chineseSystemFonts = {
   label: 'Chinese system fonts', fallback: 'sans-serif',
   fonts: [
     ['yahei', 'Microsoft YaHei'],
@@ -105,10 +105,9 @@ export const designFontRoles = [
     label: 'Rooms',
     roles: [
       { id: 'interior-title', label: 'Interior titles', defaultFamily: 'cinzel' },
-      { id: 'floor-number', label: 'Floor numbers', defaultFamily: 'ibm-plex-mono' },
       { id: 'floor-name', label: 'Floor names', defaultFamily: 'ibm-plex-mono' },
       { id: 'room-name', label: 'Door names', defaultFamily: 'ibm-plex-mono' },
-      { id: 'room-status', label: 'Door and floor labels', defaultFamily: 'ibm-plex-mono' },
+      { id: 'room-status', label: 'Status and type labels', defaultFamily: 'ibm-plex-mono' },
       { id: 'breadcrumb', label: 'Location trail', defaultFamily: 'ibm-plex-mono' },
     ],
   },

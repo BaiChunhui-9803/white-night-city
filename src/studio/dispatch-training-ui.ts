@@ -1,6 +1,7 @@
 import { addCalendarDays, calendarGrid, dateCount, monthDates, weekdays, type DispatchState, type TrainingDayDetail, type TrainingItem,
   type WorkoutValue } from '../data/dispatch';
 import { element } from '../scripts/render-record';
+import { sceneHash } from '../data/interiors';
 
 const labels = { gym: 'Fitness', swimming: 'Swimming', other: 'Other' } as const;
 const detailDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeZone: 'Asia/Shanghai' });
@@ -164,7 +165,7 @@ export function showTraining(content: HTMLElement, { training, today }: Dispatch
     : training.configured ? 'Sync Xunji for this month.' : 'Configure a local Xunji training credential.';
   const coverageLabel = element('p', '', coverage());
   const skill = element('a', 'text-link', 'Xunji skill ↗');
-  skill.href = '/?skill=xunji-all-skills#creations/skills/codex';
+  skill.href = '/?skill=xunji-all-skills' + sceneHash({ building: 'creations', floor: 'skills', room: 'codex' });
   header.append(element('h3', '', 'Training time'), coverageLabel, skill);
   let summary = summaryCards(items, checkedDays());
   content.append(header, summary);

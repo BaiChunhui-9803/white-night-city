@@ -3,14 +3,17 @@ import { Interior } from './interior';
 import { RecordStore } from './record-store';
 import { setupCopyLinks, setPageQuery } from './copy-link';
 import { openCity } from './city-opening';
-import { agencyScene, panelScene, constructionLabels, entryScene, sceneHash, type CityRecord, type ConstructionStage, type ScenePath } from '../data/interiors';
-import { districtLabels, type CityDistrict } from '../data/world';
+import { constructionLabels, entryScene, parseSceneHash, sceneHash, type CityRecord, type ConstructionStage, type ScenePath } from '../data/interiors';
+import { readingBuildingHref } from '../data/building-addresses';
+import { districtLabels, type CityDistrict, type PlaceId } from '../data/world';
 import { sites } from '../lib/city-layout';
 
 const root = document.documentElement;
 const body = document.body;
 const city = document.querySelector<HTMLElement>('#night-city');
 const exterior = document.querySelector<HTMLElement>('#city-exterior');
+const homeMenu = document.querySelector<HTMLElement>('#home-menu');
+const menuHome = () => root.dataset.homeView === 'menu';
 const stage = document.querySelector<HTMLElement>('#city-interior');
 const scene = document.querySelector<SVGSVGElement>('#city-scene');
 const events = new AbortController();
@@ -36,7 +39,7 @@ const interior = stage ? new Interior(stage, reduced, (path) => {
 let storage: Storage | null = null;
 try { storage = sessionStorage; } catch {}
 const store = new RecordStore(city?.dataset.recordVersion ?? '', { storage, live: import.meta.env.DEV });
-let selectedId = 'about';
+let selectedId: PlaceId = 'about';
 let serial = 0;
 let journey: AbortController | null = null;
 let returnTransition: ViewTransition | null = null;
@@ -44,7 +47,7 @@ let lastTrigger: Element | null = null;
 let menuTrigger: HTMLElement | null = null;
 let toastTimer: ReturnType<typeof setTimeout>;
 let requestedOverlay = new URLSearchParams(location.search).get('overlay');
-const sceneQuery = { view: null, month: null, period: null, from: null, to: null, directions: null, skills: null, skill: null, skillId: null, repository: null, experiment: null };
+const sceneQuery = { view: null, month: null, period: null, from: null, to: null, directions: null, focus: null, skills: null, skill: null, skillId: null, repository: null, experiment: null, gitRange: null, roadmap: null };
 
 function setText(id: string, value: string) {
   const element = document.getElementById(id);
@@ -66,10 +69,10 @@ function status(state: string, message: string, detail: string) {
   if (retry) retry.hidden = state !== 'error';
   if (fallback) {
     fallback.hidden = state !== 'error';
-    fallback.href = '/reading/#' + selectedId;
+    fallback.href = readingBuildingHref(selectedId);
   }
 }
-function selectBuilding(id: string) {
+function selectBuilding(id: PlaceId) {
   const building = buildings.find((item) => item.dataset.building === id);
   if (!building) return;
   selectedId = id;
@@ -117,6 +120,7 @@ function setView(view: 'city' | 'interior') {
   city.dataset.view = view;
   const inside = view === 'interior';
   exterior.inert = inside;
+  if (homeMenu) homeMenu.inert = inside;
   stage.inert = !inside;
   stage.setAttribute('aria-hidden', String(!inside));
 }
@@ -125,10 +129,11 @@ function finishReturn(focus: boolean) {
   void cat?.leave();
   if (focus) {
     const trigger = lastTrigger;
-    if ((trigger instanceof HTMLElement || trigger instanceof SVGElement) && trigger.isConnected && !trigger.closest('[inert], dialog')) {
+    if ((trigger instanceof HTMLElement || trigger instanceof SVGElement) && trigger.isConnected
+      && trigger.getClientRects().length && !trigger.closest('[inert], dialog')) {
       trigger.focus({ preventScroll: true });
     } else {
-      scene?.focus({ preventScroll: true });
+      (menuHome() ? homeMenu?.querySelector<HTMLElement>('h1') : scene)?.focus({ preventScroll: true });
     }
   }
 }
@@ -153,7 +158,7 @@ function returnToCity(focus = true, clearAddress = false) {
     status('idle', 'Back on the street.', 'Choose another building.');
     clearDoors();
   };
-  if (!focus || reduced() || !document.startViewTransition || document.visibilityState !== 'visible') {
+  if (!focus || menuHome() || reduced() || !document.startViewTransition || document.visibilityState !== 'visible') {
     showStreet();
     // Apply the final styles before restoring the regular room transitions.
     void city.offsetWidth;
@@ -182,15 +187,7 @@ function resetAddress() {
   setPageQuery({ ...sceneQuery, overlay: null });
   history.replaceState(null, '', location.pathname + location.search);
 }
-function parsePath(): ScenePath | null {
-  const [id, floor, room, extra] = location.hash.slice(1).split('/');
-  const building = sites.find((item) => item.id === (id === 'updates' ? 'journal' : id));
-  if (!building || extra !== undefined) return null;
-  if (!floor && !room) return entryScene(building.id);
-  if (building.id === agencyScene.building && floor === 'skills' && room === agencyScene.room) return agencyScene;
-  if (building.id === panelScene.building && floor === panelScene.floor && room === 'panel') return panelScene;
-  return { building: building.id, floor, room };
-}
+const parsePath = () => parseSceneHash(location.hash);
 function renderInside(building: CityRecord, path: ScenePath, focus = true) {
   setView('interior');
   const page = interior?.show(building, path, focus);
@@ -222,6 +219,7 @@ async function visit(path: ScenePath, refresh = false, fromAddress = false) {
   journey = new AbortController();
   const signal = journey.signal;
   const current = () => ticket === serial && !signal.aborted && !events.signal.aborted;
+  const direct = menuHome();
   lastTrigger = document.activeElement;
   selectBuilding(path.building);
   clearDoors();
@@ -237,7 +235,7 @@ async function visit(path: ScenePath, refresh = false, fromAddress = false) {
       if (import.meta.env.DEV) console.warn('Building request failed.', error);
       return null;
     });
-  const walk = cat.travelTo(site, signal).then((arrived) => {
+  const walk = (direct ? Promise.resolve(true) : cat.travelTo(site, signal)).then((arrived) => {
     if (arrived && current() && !settled) status('waiting', 'Waiting at the door.', 'The building will open when its contents are ready.');
     return arrived;
   });
@@ -245,10 +243,11 @@ async function visit(path: ScenePath, refresh = false, fromAddress = false) {
   if (!current() || !arrived) return;
   if (!result?.record || (result.record.layout !== 'board' && !result.record.floors?.length)) {
     status('error', 'This building is unavailable.', 'Try again, or use the text index.');
+    if (direct) notify('This building is unavailable. Try the text index.');
     return;
   }
   status('entering', 'Come in.', 'The light is on.');
-  const entered = await cat.enter(site, signal);
+  const entered = direct || await cat.enter(site, signal);
   if (!current() || !entered) return;
   journey = null;
   building.classList.add('is-entered');
@@ -280,11 +279,18 @@ retry?.addEventListener('click', () => {
   if (path && path.building === selectedId) void visit(path, true, true);
   else visitBuilding(selectedId, true);
 }, options);
-document.querySelector('#city-exit')?.addEventListener('click', (event) => {
-  if (event instanceof MouseEvent && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0)) return;
-  event.preventDefault();
-  returnToCity(true, true);
-}, options);
+for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-city-home]')) {
+  link.addEventListener('click', (event) => {
+    if (!city || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    setPageQuery({ overlay: null });
+    fontPanel?.close();
+    menu?.close();
+    setSidebar(false);
+    if (interior?.building) returnToCity(true, true);
+    else resetAddress();
+  }, options);
+}
 setupCopyLinks(notify, events.signal);
 const refreshButton = document.querySelector<HTMLButtonElement>('#refresh-building');
 refreshButton?.addEventListener('click', async () => {
@@ -319,7 +325,10 @@ function openMenu(trigger?: HTMLElement) {
 function restoreOverlay() {
   const overlay = requestedOverlay;
   requestedOverlay = null;
-  if (overlay === 'directory') setSidebar(true);
+  if (overlay === 'directory') {
+    if (menuHome()) openMenu();
+    else setSidebar(true);
+  }
   if (overlay === 'settings') openMenu();
   if (overlay === 'fonts') void fontDesignReady?.then(() => {
     openMenu();
@@ -332,13 +341,35 @@ for (const selector of ['#close-directory', '#resume-world']) {
 }
 menu?.addEventListener('close', () => {
   body.dataset.paused = 'false';
-  if (!fontPanel?.open && !journey) menuTrigger?.focus({ preventScroll: true });
+  if (!fontPanel?.open && !journey) {
+    const visible = menuTrigger?.getClientRects().length ? menuTrigger
+      : (menuHome() ? homeMenu : exterior)?.querySelector<HTMLElement>('[data-open-directory]');
+    visible?.focus({ preventScroll: true });
+  }
   if (new URLSearchParams(location.search).get('overlay') === 'settings') setPageQuery({ overlay: null });
 }, options);
 menu?.addEventListener('click', (event) => {
   const box = menu.getBoundingClientRect();
   if (event.target === menu && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom)) menu.close();
 }, options);
+
+const homeChoices = [...document.querySelectorAll<HTMLInputElement>('[name="home-view"]')];
+function syncHomeView() {
+  for (const choice of homeChoices) choice.checked = choice.value === (menuHome() ? 'menu' : 'game');
+  city?.setAttribute('aria-labelledby', menuHome() ? 'home-menu-title' : 'world-title');
+}
+for (const choice of homeChoices) choice.addEventListener('change', () => {
+  if (!choice.checked) return;
+  root.dataset.homeView = choice.value;
+  if (menuHome()) {
+    delete root.dataset.cityOpening;
+    setSidebar(false);
+  }
+  try { localStorage.setItem('wnight-home-view', choice.value); } catch {}
+  setPageQuery({ home: null });
+  syncHomeView();
+}, options);
+syncHomeView();
 
 const sidebarWidth = document.querySelector<HTMLInputElement>('#sidebar-width');
 if (sidebarWidth) {
@@ -460,7 +491,8 @@ if (city) {
       } else {
         openMenu();
       }
-    } else if (key === 'm') {
+    } else if (menuHome()) return;
+    else if (key === 'm') {
       event.preventDefault();
       setSidebar(true);
     } else if (['arrowright', 'arrowleft', 'd', 'a'].includes(key)) {

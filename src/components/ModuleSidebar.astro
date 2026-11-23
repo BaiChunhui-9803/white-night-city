@@ -1,5 +1,6 @@
 ---
 import type { CityPlace } from '../data/world';
+import { readingBuildingHref } from '../data/building-addresses';
 import Icon from './Icon.astro';
 import CopyLink from './CopyLink.astro';
 import WorldMark from './WorldMark.astro';
@@ -16,13 +17,13 @@ const { places } = Astro.props;
   </header>
   <nav aria-label="Module shortcuts">
     {places.filter((place) => place.district === 'neutral').map((place) => (
-      <section class="sidebar-group"><a href={'/reading/#' + place.id} data-visit={place.id}><span>{place.number}</span><div><strong>{place.name}</strong><small>{place.category}</small></div><Icon name="arrow" size={15} /></a></section>
+      <section class="sidebar-group"><a href={readingBuildingHref(place.id)} data-visit={place.id}><span>{place.number}</span><div><strong>{place.name}</strong><small>{place.category}</small></div><Icon name="arrow" size={15} /></a></section>
     ))}
     {(['research', 'personal'] as const).map((district) => (
       <section class="sidebar-group">
         <h3>{district === 'research' ? 'RESEARCH' : 'AFTER HOURS'}</h3>
         {places.filter((place) => place.district === district).map((place) => (
-          <a href={'/reading/#' + place.id} data-visit={place.id}><span>{place.number}</span><div><strong>{place.category}</strong><small>{place.name}</small></div><Icon name="arrow" size={15} /></a>
+          <a href={readingBuildingHref(place.id)} data-visit={place.id}><span>{place.number}</span><div><strong>{place.name}</strong><small>{place.category}</small></div><Icon name="arrow" size={15} /></a>
         ))}
       </section>
     ))}

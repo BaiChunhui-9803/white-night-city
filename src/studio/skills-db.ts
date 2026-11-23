@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { contentDirectory } from '../db/content.ts';
-import { addCalendarDays, portalDay } from '../data/dispatch.ts';
+import { addCalendarDays, portalDay, type Dates } from '../data/dispatch.ts';
 import type { ActivityReport, SkillActivityRow, SkillActivitySource, SkillEvidenceSignal, SkillOutcome } from './skill-types.ts';
 import { refreshControl } from './refresh-control.ts';
 
@@ -172,6 +172,21 @@ export function writeEvidence(entries: SkillEvidence[], offsets: LogOffset[], fi
   }
 }
 
+const skillObservation = (condition: string) => 'SELECT skill_id AS id, MAX(skill_name) AS name, MIN(occurred_on) AS date FROM skill_evidence WHERE '
+  + condition + ' GROUP BY COALESCE(event_group,evidence_id), skill_id';
+const rankObservations = (query: string) => 'SELECT id, MAX(name) AS name, COUNT(*) AS count, MAX(date) AS lastDate FROM (' + query
+  + ') GROUP BY id ORDER BY count DESC, name';
+
+export function savedSkillActivity(dates?: Dates) {
+  const db = skillsDatabase();
+  try {
+    const stamp = db.prepare('SELECT synced_at FROM skill_sync WHERE provider = ?').get(CODEX_PROVIDER)?.synced_at;
+    const rows = dates ? db.prepare(rankObservations(skillObservation('provider = ? AND occurred_on BETWEEN ? AND ?')))
+      .all(CODEX_PROVIDER, dates.from, dates.to) as unknown as ActivityReport['ranking'] : [];
+    return { syncedAt: typeof stamp === 'string' ? stamp : undefined, rows };
+  } finally { db.close(); }
+}
+
 export function activityReport(range: 7 | 30, now = new Date(), source: SkillActivitySource = 'all', skill = '', page = 1): ActivityReport {
   const today = activityDay(now);
   const days = Array.from({ length: range }, (_, i) => ({ date: addCalendarDays(today, i - range + 1), count: 0 }));
@@ -182,12 +197,11 @@ export function activityReport(range: 7 | 30, now = new Date(), source: SkillAct
     const params = [CODEX_PROVIDER, start, end];
     const filtered = condition + (source === 'all' ? '' : ' AND signal = ?');
     const filteredParams = source === 'all' ? params : [...params, source];
-    const observations = 'SELECT skill_id AS id, MAX(skill_name) AS name, MIN(occurred_on) AS date FROM skill_evidence WHERE '
-      + filtered + ' GROUP BY COALESCE(event_group,evidence_id), skill_id';
+    const observations = skillObservation(filtered);
     const totals = db.prepare('SELECT date, COUNT(*) AS count FROM (' + observations + ') GROUP BY date').all(...filteredParams);
     const byDay = new Map(totals.map((row) => [String(row.date), Number(row.count)]));
     for (const day of days) day.count = byDay.get(day.date) ?? 0;
-    const ranking = db.prepare('SELECT id, MAX(name) AS name, COUNT(*) AS count, MAX(date) AS lastDate FROM (' + observations + ') GROUP BY id ORDER BY count DESC, name')
+    const ranking = db.prepare(rankObservations(observations))
       .all(...filteredParams) as unknown as ActivityReport['ranking'];
     const bySignal: ActivityReport['bySignal'] = { 'skill-file-read': 0, 'skill-selected': 0, 'skill-executed': 0 };
     for (const row of db.prepare('SELECT signal, COUNT(DISTINCT COALESCE(event_group,evidence_id)) AS n FROM skill_evidence WHERE ' + condition + ' GROUP BY signal').all(...params)) {

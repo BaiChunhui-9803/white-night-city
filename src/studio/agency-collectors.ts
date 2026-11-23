@@ -1,16 +1,17 @@
 import { portalDay } from '../data/dispatch.ts';
 import { readCurrentPeriod } from './dispatch-periods.ts';
 import type { RefreshService } from '../data/refresh.ts';
-import { syncRepositoryCatalog } from '../db/repository-catalog.ts';
+import { needsRegisteredRepositoryCheck, syncRepositoryCatalog } from '../db/repository-catalog.ts';
 import { syncActivity } from './codex-activity.ts';
 import { syncDispatchCodex } from './dispatch-codex.ts';
 import { syncXunji, trainingConnected } from './dispatch-xunji.ts';
-import { needsCommitHistoryCache, syncActiveCommitHistories } from './github-commit-history.ts';
+import { needsCommitHistoryCache, syncRepositoryCommitHistories } from './github-commit-history.ts';
 import { readGitHubCalendar, savedGitHubCalendar } from './github-contributions.ts';
 import { watchBackgroundRefresh } from './refresh-control.ts';
+import { startExperimentBackground } from './experiment-console.ts';
 
 export function startAgencyCollectors(onError?: (service: RefreshService) => void) {
-  const jobs: Record<RefreshService, () => Promise<unknown>> = {
+  const jobs: Record<Exclude<RefreshService, 'experiment-servers'>, () => Promise<unknown>> = {
     xunji: async () => {
       if (!trainingConnected()) throw new Error('Xunji training is not configured.');
       const today = portalDay();
@@ -18,14 +19,15 @@ export function startAgencyCollectors(onError?: (service: RefreshService) => voi
     },
     'github-calendar': () => readGitHubCalendar(true),
     'github-repositories': () => syncRepositoryCatalog(),
-    'github-commits': syncActiveCommitHistories,
+    'github-commits': syncRepositoryCommitHistories,
     'codex-sessions': () => syncDispatchCodex(readCurrentPeriod(), true),
     'codex-skills': () => syncActivity(),
   };
   const initial: Partial<Record<RefreshService, () => boolean>> = {
-    'github-calendar': () => !savedGitHubCalendar(), 'github-commits': needsCommitHistoryCache,
+    'github-calendar': () => !savedGitHubCalendar(), 'github-repositories': needsRegisteredRepositoryCheck, 'github-commits': needsCommitHistoryCache,
   };
   const stops = (Object.entries(jobs) as [RefreshService, () => Promise<unknown>][])
     .map(([service, run]) => watchBackgroundRefresh(service, run, { needsInitial: initial[service], onError: () => onError?.(service) }));
+  stops.push(startExperimentBackground(() => onError?.('experiment-servers')));
   return () => stops.forEach((stop) => stop());
 }

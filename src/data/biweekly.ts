@@ -2,10 +2,10 @@ import { addCalendarDays, dayMilliseconds, midnight, portalDay } from './dispatc
 import type { Growth } from './companion.ts';
 import type { Dates } from './dispatch.ts';
 
-// A Monday that keeps the pre-calendar Dispatch window on 9–22 November 2026.
-const anchor = '2026-11-09';
+const anchor = '2026-11-02';
 const defaultLength = 14;
 export const biweeklyChangeKey = 'wnight-biweekly-changed';
+export const biweeklyPeriodLimit = 10_000;
 
 export interface BiweeklyPeriod extends Dates {
   id: number;
@@ -26,8 +26,14 @@ export interface BiweeklySummary {
 export interface BiweeklySchedule {
   today: string;
   current: number;
+  currentEnds: string;
   selected: number;
   periods: BiweeklySummary[];
+}
+
+export function parseBiweeklyPeriodId(value: unknown) {
+  const id = typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : value;
+  if (typeof id === 'number' && Number.isSafeInteger(id) && Math.abs(id) <= biweeklyPeriodLimit) return id;
 }
 
 export function defaultBiweeklyStart(id: number) {

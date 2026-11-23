@@ -2,15 +2,20 @@ import '../styles/biweekly.css';
 import {
   biweeklyBoundaryLimits, biweeklyChangeKey, defaultBiweeklyStart, type BiweeklySchedule, type BiweeklySummary,
 } from '../data/biweekly';
-import { addCalendarDays, dayMilliseconds, midnight, validDay } from '../data/dispatch';
+import { addCalendarDays, dayMilliseconds, midnight, portalDay, validDay } from '../data/dispatch';
 import { companionScene, sceneHash } from '../data/interiors';
 import { setPageQuery } from '../scripts/copy-link';
 import { element } from '../scripts/render-record';
 import { metricAmount } from './dispatch-sunburst';
+import { watchSavedRefresh } from './refresh-client';
 
 const endpoint = '/studio/dispatch.json';
-const dayWidth = 14;
+const defaultDayWidth = 14;
+const minimumDayWidth = 8;
+const maximumDayWidth = 64;
+const weekdayDayWidth = 27;
 const dateLabel = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const weekdayLabel = new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'Asia/Shanghai' });
 const compact = (day: string) => dateLabel.format(midnight(day) + dayMilliseconds / 2);
 const distance = (from: string, to: string) => (midnight(to) - midnight(from)) / dayMilliseconds;
 
@@ -33,13 +38,19 @@ export function mountBiweekly(view: HTMLElement) {
     <section class="biweekly-calendar" aria-labelledby="biweekly-timeline-title">
       <div class="biweekly-toolbar">
         <h3 id="biweekly-timeline-title">Period timeline</h3>
-        <nav aria-label="Browse periods">
-          <button type="button" data-earlier aria-label="Earlier periods">‹</button>
-          <button type="button" data-current>Current period</button>
-          <button type="button" data-later aria-label="Later periods">›</button>
-        </nav>
+        <div class="biweekly-tools">
+          <div role="group" aria-label="Timeline zoom">
+            <button type="button" data-zoom-out aria-label="Zoom out timeline" disabled>−</button>
+            <button type="button" data-zoom-in aria-label="Zoom in timeline" disabled>+</button>
+          </div>
+          <nav aria-label="Browse periods">
+            <button type="button" data-earlier aria-label="Earlier periods">‹</button>
+            <button type="button" data-current>Current period</button>
+            <button type="button" data-later aria-label="Later periods">›</button>
+          </nav>
+        </div>
       </div>
-      <p class="biweekly-help">Drag the timeline to browse. Drag a divider or enter a date to change the shared boundary.</p>
+      <p class="biweekly-help">Scroll or use − / + to zoom. Drag the timeline to browse, or drag a divider to move a boundary.</p>
       <div class="biweekly-viewport" role="region" aria-label="Biweekly periods" tabindex="0">
         <div class="biweekly-track"></div>
       </div>
@@ -59,6 +70,8 @@ export function mountBiweekly(view: HTMLElement) {
   const viewport = panel.querySelector<HTMLElement>('.biweekly-viewport')!;
   const track = panel.querySelector<HTMLElement>('.biweekly-track')!;
   const earlier = panel.querySelector<HTMLButtonElement>('[data-earlier]')!;
+  const zoomOut = panel.querySelector<HTMLButtonElement>('[data-zoom-out]')!;
+  const zoomIn = panel.querySelector<HTMLButtonElement>('[data-zoom-in]')!;
   const current = panel.querySelector<HTMLButtonElement>('[data-current]')!;
   const later = panel.querySelector<HTMLButtonElement>('[data-later]')!;
   const form = panel.querySelector<HTMLFormElement>('.biweekly-boundary')!;
@@ -74,7 +87,10 @@ export function mountBiweekly(view: HTMLElement) {
   let drag: Drag | undefined;
   let suppressClick = false;
   let saving = false;
+  let reading = false;
+  let calendarChanged = false;
   let sequence = 0;
+  let dayWidth = defaultDayWidth;
   const cards = new Map<number, HTMLButtonElement>();
   const handles = new Map<number, HTMLButtonElement>();
 
@@ -106,8 +122,8 @@ export function mountBiweekly(view: HTMLElement) {
     for (const [id, card] of cards) {
       const from = start(id), next = start(id + 1), to = addCalendarDays(next, -1);
       const days = distance(from, next);
-      card.style.setProperty('--offset', distance(first, from) * dayWidth + 'px');
-      card.style.setProperty('--length', days * dayWidth + 'px');
+      card.style.setProperty('--offset', String(distance(first, from)));
+      card.style.setProperty('--length', String(days));
       card.dataset.compact = String(days < 6);
       card.setAttribute('aria-pressed', String(id === selected));
       card.setAttribute('aria-label', from + ' to ' + to + ', ' + days + ' days');
@@ -116,11 +132,31 @@ export function mountBiweekly(view: HTMLElement) {
     }
     for (const [id, handle] of handles) {
       const day = start(id);
-      handle.style.setProperty('--offset', distance(first, day) * dayWidth + 'px');
+      handle.style.setProperty('--offset', String(distance(first, day)));
       handle.setAttribute('aria-pressed', String(id === edit?.id));
       handle.setAttribute('aria-label', 'Period boundary ' + day);
       handle.title = day;
     }
+  }
+
+  function paintZoom() {
+    track.style.setProperty('--day-width', dayWidth + 'px');
+    viewport.dataset.weekdays = String(dayWidth >= weekdayDayWidth);
+    zoomOut.disabled = dayWidth <= minimumDayWidth;
+    zoomIn.disabled = dayWidth >= maximumDayWidth;
+  }
+
+  function zoom(next: number, at?: number) {
+    if (!schedule || drag) return;
+    const width = Math.max(minimumDayWidth, Math.min(maximumDayWidth, next));
+    if (width === dayWidth) return;
+    const bounds = track.getBoundingClientRect();
+    const cursor = at ?? viewport.getBoundingClientRect().left + viewport.clientLeft + viewport.clientWidth / 2;
+    const position = Math.max(0, Math.min(bounds.width, cursor - bounds.left)) / dayWidth;
+    const scroll = viewport.scrollLeft + position * (width - dayWidth);
+    dayWidth = width;
+    paintZoom();
+    viewport.scrollLeft = scroll;
   }
 
   function drawEdit() {
@@ -167,7 +203,7 @@ export function mountBiweekly(view: HTMLElement) {
     const info = element('div', 'biweekly-entry-info');
     const codex = element('section');
     const activity = element('a', 'text-link', 'Open in Dispatch ↗');
-    activity.href = '/?' + new URLSearchParams({ view: 'activity', from: period.from, to: period.to }) + '#dispatch';
+    activity.href = '/?' + new URLSearchParams({ view: 'activity', period: String(period.id) }) + '#dispatch';
     codex.append(element('h4', '', 'Codex activity'), statList([
       ['Elapsed', metricAmount('milliseconds', milliseconds)], ['Tokens', metricAmount('tokens', tokens)],
       ['Tagged chats', assigned + ' / ' + conversations],
@@ -207,10 +243,20 @@ export function mountBiweekly(view: HTMLElement) {
     const previous = viewport.scrollLeft;
     const first = schedule.periods[0].period.from;
     const last = schedule.periods.at(-1)!.period.to;
-    track.style.width = (distance(first, last) + 1) * dayWidth + 'px';
+    const days = distance(first, last) + 1;
+    track.style.setProperty('--day-count', String(days));
     cards.clear();
     handles.clear();
-    track.replaceChildren(element('div', 'biweekly-rail'));
+    const weekdays = element('div', 'biweekly-weekdays');
+    weekdays.setAttribute('aria-hidden', 'true');
+    for (let offset = 0; offset < days; offset++) {
+      const day = addCalendarDays(first, offset);
+      const label = element('time', '', weekdayLabel.format(midnight(day)));
+      label.dateTime = day;
+      label.style.setProperty('--offset', String(offset));
+      weekdays.append(label);
+    }
+    track.replaceChildren(element('div', 'biweekly-rail'), weekdays);
     for (const [index, { period }] of schedule.periods.entries()) {
       const card = element('button', 'biweekly-period');
       card.type = 'button';
@@ -237,27 +283,46 @@ export function mountBiweekly(view: HTMLElement) {
       handles.set(period.id, handle);
       track.append(handle);
     }
+    paintZoom();
     edit = undefined;
     selectPeriod(selected ?? schedule.selected);
     viewport.scrollLeft = previous;
   }
 
-  async function load(id?: number, keepScroll = false) {
+  function editingBoundary() {
+    return !!drag || document.activeElement === date || !!(edit && edit.day !== edit.expected);
+  }
+
+  async function load(id?: number, keepScroll = false, background = false) {
     const ticket = ++sequence;
-    if (!saving) say('Reading saved periods…');
+    const previousSelection = selected;
+    reading = true;
+    if (!saving && !background) say('Reading saved periods…');
     try {
       const result = await request<BiweeklySchedule>(id);
       if (ticket !== sequence || lifetime.signal.aborted) return false;
+      if (background && (saving || editingBoundary() || selected !== previousSelection)) return false;
       schedule = result;
       selected = result.selected;
       drawTimeline();
       if (!keepScroll) centerPeriod(result.selected);
-      say('');
+      if (!background) say('');
       return true;
     } catch (error) {
-      if (ticket === sequence && !lifetime.signal.aborted) say(error instanceof Error ? error.message : 'The calendar could not be loaded.', true);
+      if (ticket === sequence && !lifetime.signal.aborted && !background) {
+        say(error instanceof Error ? error.message : 'The calendar could not be loaded.', true);
+      }
       return false;
-    }
+    } finally { if (ticket === sequence) reading = false; }
+  }
+
+  async function refreshCalendar() {
+    if (!schedule || reading || saving || editingBoundary()) return;
+    if (!calendarChanged && portalDay() <= schedule.currentEnds) return;
+    const history = selected !== schedule.current;
+    const changed = calendarChanged;
+    calendarChanged = false;
+    if (!await load(history ? selected : undefined, history, true) && changed) calendarChanged = true;
   }
 
   function browse(amount: number) {
@@ -266,6 +331,16 @@ export function mountBiweekly(view: HTMLElement) {
   earlier.addEventListener('click', () => browse(-5));
   later.addEventListener('click', () => browse(5));
   current.addEventListener('click', () => { if (!saving) void load(); });
+  zoomOut.addEventListener('click', () => zoom(dayWidth / 1.35));
+  zoomIn.addEventListener('click', () => zoom(dayWidth * 1.35));
+  viewport.addEventListener('wheel', (event) => {
+    if (!schedule || drag || event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+    const delta = Math.max(-200, Math.min(200, event.deltaY * units));
+    if ((delta > 0 && dayWidth === minimumDayWidth) || (delta < 0 && dayWidth === maximumDayWidth)) return;
+    event.preventDefault();
+    zoom(dayWidth * Math.exp(-delta / 420), event.clientX);
+  }, { passive: false, signal: lifetime.signal });
   date.addEventListener('change', () => draft(date.value));
   reset.addEventListener('click', () => { if (edit) draft(defaultBiweeklyStart(edit.id)); });
   form.addEventListener('submit', (event) => {
@@ -329,6 +404,12 @@ export function mountBiweekly(view: HTMLElement) {
   }, true);
 
   const requested = new URLSearchParams(location.search).get('period');
+  watchSavedRefresh(lifetime.signal, refreshCalendar);
+  window.addEventListener('storage', (event) => {
+    if (event.key !== biweeklyChangeKey) return;
+    calendarChanged = true;
+    if (document.visibilityState === 'visible') void refreshCalendar();
+  }, { signal: lifetime.signal });
   void load(requested !== null && /^-?\d+$/.test(requested) ? Number(requested) : undefined);
   return () => lifetime.abort();
 }

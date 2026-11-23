@@ -1,0 +1,42 @@
+---
+import Icon from './Icon.astro';
+import CopyLink from './CopyLink.astro';
+import { constructionLabels, type CityRecord } from '../data/interiors';
+import { readingBuildingHref } from '../data/building-addresses';
+import '../styles/home-menu.css';
+interface Props { places: CityRecord[]; }
+const { places } = Astro.props;
+const groups = [
+  { district: 'research', title: 'Research', id: 'home-research' },
+  { district: 'neutral', title: 'Planning', id: 'home-dispatch' },
+  { district: 'personal', title: 'Personal', id: 'home-personal' },
+] as const;
+---
+<div class="home-menu" id="home-menu">
+  <div class="home-menu-inner">
+    <header class="home-menu-header">
+      <h1 class="home-menu-title" id="home-menu-title" tabindex="-1">White Night <span lang="zh-CN">白夜</span></h1>
+      <div class="home-menu-tools">
+        <CopyLink href="/?home=menu" />
+        <button type="button" data-open-directory aria-label="Open settings"><Icon name="settings" size={16} /> Settings</button>
+      </div>
+    </header>
+    <nav class="home-menu-columns" aria-label="Site sections">
+      {groups.map(({ district, title, id }) => (
+        <section class:list={['home-menu-group', { 'home-menu-dispatch': district === 'neutral' }]} id={id} aria-labelledby={id + '-title'}>
+          <h3 id={id + '-title'}>{title}</h3>
+          <ul>
+            {places.filter((place) => place.district === district).map((place) => (
+              <li><a href={readingBuildingHref(place.id)} data-visit={place.id}>
+                <span>{place.name}</span>
+                {place.stage !== 'complete' && <small class="home-menu-status" data-stage={place.stage}>{constructionLabels[place.stage]}</small>}
+                <Icon name="arrow" size={13} />
+              </a></li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </nav>
+    <footer class="home-menu-footer"><a href="/reading/">Text index <Icon name="external" size={12} /></a></footer>
+  </div>
+</div>

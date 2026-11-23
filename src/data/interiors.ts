@@ -1,4 +1,5 @@
 import type { CityPlace, PlaceId } from './world';
+import { buildingIdForSlug, buildingSlug } from './building-addresses.ts';
 
 export const constructionLabels = {
   planned: 'Planned',
@@ -23,7 +24,7 @@ export interface Room {
   slug: string;
   title: string;
   description: string;
-  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'biweekly' | 'companion' | 'reserved';
+  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'biweekly' | 'module-catalog' | 'companion' | 'experiment-console' | 'roadmaps' | 'report-builder' | 'reserved';
   entries: TimelineEntry[];
   stage: ConstructionStage;
 }
@@ -49,7 +50,20 @@ export interface ScenePath {
 
 export const agencyScene = { building: 'creations', floor: 'services', room: 'agency' } as const;
 export const biweeklyScene = { building: 'creations', floor: 'services', room: 'biweekly' } as const;
+export const moduleCatalogScene = { building: 'creations', floor: 'services', room: 'modules' } as const;
 export const panelScene = { building: 'projects', floor: 'records', room: 'archive' } as const;
 export const companionScene = { building: 'links', floor: 'records', room: 'companion' } as const;
+export const roadmapScene = { building: 'writing', floor: 'planning', room: 'roadmaps' } as const;
+export const reportBuilderScene = { ...roadmapScene, room: 'reports' } as const;
 export const entryScene = (building: PlaceId): ScenePath => building === companionScene.building ? companionScene : { building };
-export const sceneHash = (path: ScenePath) => '#' + [path.building, path.floor, path.room].filter(Boolean).join('/');
+export const sceneHash = (path: ScenePath) => '#' + [buildingSlug(path.building), path.floor, path.room].filter(Boolean).join('/');
+
+export function parseSceneHash(hash: string): ScenePath | null {
+  const [slug, floor, room, extra] = hash.replace(/^#/, '').replace(/\/+$/, '').split('/');
+  const building = buildingIdForSlug(slug);
+  if (!building || extra !== undefined || (!floor && room)) return null;
+  if (!floor) return entryScene(building);
+  if (building === agencyScene.building && floor === 'skills' && room === agencyScene.room) return agencyScene;
+  if (building === panelScene.building && floor === panelScene.floor && room === 'panel') return panelScene;
+  return room ? { building, floor, room } : { building, floor };
+}

@@ -22,8 +22,9 @@ export async function readAgencyState(signal?: AbortSignal, migrate = false) {
   }) : state;
 }
 
-export async function writeRefreshSetting(service: RefreshService, enabled: boolean, seconds: number, signal: AbortSignal) {
-  const state = await request<AgencyState>(signal, { action: 'refresh-setting', service, enabled, seconds });
+export async function writeRefreshSetting(service: RefreshService, enabled: boolean, seconds: number, signal: AbortSignal,
+  experiment?: { server: string; activeSeconds: number }) {
+  const state = await request<AgencyState>(signal, { action: 'refresh-setting', service, enabled, seconds, ...experiment });
   window.dispatchEvent(new Event(changed));
   try { localStorage.setItem(changed, String(Date.now())); } catch {}
   return state;

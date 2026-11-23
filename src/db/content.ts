@@ -2,15 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { dispatch, laboratoryPlaceholder, places, type CityPlace } from '../data/world.ts';
+import { dispatch, laboratoryPlaceholder, manuscript, places, type CityPlace } from '../data/world.ts';
 import { researchProjects } from '../data/research-projects.ts';
-import { companionScene, constructionLabels, MAX_BASEMENT_FLOORS, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
+import { companionScene, constructionLabels, MAX_BASEMENT_FLOORS, moduleCatalogScene, parseSceneHash, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
 export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
 const mediaDirectory = () => join(contentDirectory(), 'photos');
 const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
-const citySchemaVersion = 10;
+const citySchemaVersion = 16;
 
 type RoomSeed = Omit<Room, 'entries' | 'stage'>;
 type FloorSeed = Omit<Floor, 'rooms' | 'stage'> & { rooms: RoomSeed[] };
@@ -29,15 +29,51 @@ const encounters: FloorSeed[] = [
   ] },
 ];
 
+const recordFloorTitles: Partial<Record<CityPlace['id'], string>> = {
+  about: 'Personal profile',
+  journal: 'Journal entries',
+  books: 'Books & excerpts',
+  creations: 'Personal projects',
+  links: 'Companion & connections',
+  research: 'Academic background',
+  questions: 'Research questions',
+  publications: 'Papers & publications',
+  projects: 'Experiments & servers',
+  notes: 'Literature & notes',
+  academic: 'Profiles & CV',
+};
+
+const futureFloorTitles: Partial<Record<CityPlace['id'], readonly string[]>> = {
+  about: ['Personal stories'],
+  journal: ['Reflections'],
+  books: ['Reading notes'],
+  interests: ['Photo collections', 'Photo essays'],
+  creations: ['Creative experiments'],
+  links: ['Other sites'],
+  research: ['Research experience'],
+  questions: ['Methods & ideas'],
+  publications: ['Supporting material'],
+  projects: ['Results & analysis'],
+  notes: ['Derivations'],
+  academic: ['Research contacts'],
+};
+
+function nameExistingFloors(db: DatabaseSync) {
+  const update = db.prepare('UPDATE floors SET title = ? WHERE building_id = ? AND slug = ? AND title = ?');
+  for (const [building, title] of Object.entries(recordFloorTitles)) update.run(title, building, 'records', 'Records');
+  update.run('Codex skills', 'creations', 'skills', 'Skills');
+  update.run('Site services', 'creations', 'services', 'Services');
+}
+
 function seed(db: DatabaseSync) {
   const insertBuilding = db.prepare('INSERT INTO buildings VALUES (?,?,?,?,?,?,?,?,?,?,?)');
   const insertFloor = db.prepare('INSERT INTO floors (building_id,slug,level,title,description) VALUES (?,?,?,?,?)');
   const insertRoom = db.prepare('INSERT INTO rooms (floor_id,slug,position,title,description,kind) VALUES (?,?,?,?,?,?)');
-  for (const place of places.filter((item) => item.district !== 'neutral')) {
+  for (const place of places.filter((item) => item.district !== 'neutral' && item.id !== manuscript.id)) {
     insertBuilding.run(place.id, Number(place.number), place.district, place.name, place.category, place.english, place.icon,
       place.accent, place.summary, place.introduction, JSON.stringify(place.cards));
     const floors: FloorSeed[] = place.id === 'interests' ? encounters : [{
-      slug: 'records', level: 1, title: 'Records', description: place.summary,
+      slug: 'records', level: 1, title: recordFloorTitles[place.id] ?? place.category, description: place.summary,
       rooms: [{ slug: 'archive', title: place.id === companionScene.building ? 'Personal connections' : place.category,
         description: place.summary, kind: 'record' }],
     }];
@@ -241,6 +277,80 @@ function addBiweeklyRoom(db: DatabaseSync) {
   `);
 }
 
+function addExperimentConsoleRoom(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v11 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'panels', 'companion', 'biweekly', 'experiment-console')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v11 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v11 RENAME TO rooms;
+    INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT f.id, 'servers', COALESCE(MAX(r.position), -1) + 1, 'Experiment Console',
+      'Check server resources, dispatch experiments, and review execution history.',
+      'record', 'experiment-console', 'construction'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id
+    WHERE f.building_id = 'projects' AND f.slug = 'records' GROUP BY f.id;
+  `);
+}
+
+function addManuscript(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v14 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'panels', 'companion', 'biweekly', 'experiment-console', 'roadmaps')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v14 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v14 RENAME TO rooms;
+  `);
+  const ordinal = Number(db.prepare('SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM buildings').get()?.ordinal) + 1;
+  db.prepare(`INSERT OR IGNORE INTO buildings (id, ordinal, district, name, category, label, icon, accent, summary, introduction, cards, stage, floor_count, layout)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,'construction',1,'basement')`).run(manuscript.id, ordinal, manuscript.district, manuscript.name,
+    manuscript.category, manuscript.english, manuscript.icon, manuscript.accent, manuscript.summary, manuscript.introduction, JSON.stringify(manuscript.cards));
+  db.prepare(`INSERT OR IGNORE INTO floors (building_id, slug, level, title, description, stage)
+    VALUES (?, ?, 1, 'Research planning', ?, 'construction')`).run(manuscript.id, roadmapScene.floor, manuscript.summary);
+  db.prepare(`INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT id, ?, 0, 'Research Roadmaps', 'Map your motivation, questions and evidence as you plan a paper.', 'record', 'roadmaps', 'construction'
+    FROM floors WHERE building_id = ? AND slug = ?`).run(roadmapScene.room, manuscript.id, roadmapScene.floor);
+}
+
+function addReportRooms(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v16 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'panels', 'companion', 'biweekly', 'experiment-console', 'roadmaps', 'module-catalog', 'report-builder')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v16 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v16 RENAME TO rooms;
+    CREATE TABLE IF NOT EXISTS city_updates (route TEXT PRIMARY KEY, updated_ms INTEGER NOT NULL) STRICT;
+  `);
+  const insert = db.prepare(`INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT f.id, ?, COALESCE(MAX(r.position), -1) + 1, ?, ?, 'record', ?, 'complete'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id WHERE f.building_id = ? AND f.slug = ? GROUP BY f.id`);
+  insert.run(moduleCatalogScene.room, 'Route Catalogue', 'Browse registered views and combine selected modules into a report.', 'module-catalog',
+    moduleCatalogScene.building, moduleCatalogScene.floor);
+  insert.run(reportBuilderScene.room, 'Report Builder', 'Arrange material from the resource tray for export.', 'report-builder',
+    reportBuilderScene.building, reportBuilderScene.floor);
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
@@ -268,6 +378,11 @@ function database() {
       if (version < 8) mergeExperimentPanels(db);
       if (version < 9) addCompanionRoom(db);
       if (version < 10) addBiweeklyRoom(db);
+      if (version < 11) addExperimentConsoleRoom(db);
+      if (version < 12) nameExistingFloors(db);
+      if (version < 13) db.exec("UPDATE buildings SET stage = 'construction' WHERE id = 'projects' AND stage = 'planned'");
+      if (version < 14) addManuscript(db);
+      if (version < 16) addReportRooms(db);
       if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
       db.exec(`PRAGMA user_version = ${citySchemaVersion}`);
       db.exec('COMMIT; PRAGMA foreign_keys = ON');
@@ -285,16 +400,18 @@ type RoomRow = Omit<Room, 'entries'> & { id: number; floor_id: number };
 type EntryRow = Omit<TimelineEntry, 'photos'> & { room_id: number };
 type PhotoRow = { entry_id: number; file_name: string; alt: string };
 
-function withReservedFloors(floors: Floor[], count: number) {
+function withReservedFloors(floors: Floor[], count: number, building: Pick<CityPlace, 'id' | 'name'>) {
   let level = Math.max(0, ...floors.map((floor) => floor.level));
+  const configured = floors.length;
   const used = new Set(floors.map((floor) => floor.slug));
   while (floors.length < count) {
     level += 1;
     let slug = 'reserve-' + level;
     while (used.has(slug)) slug += '-floor';
     used.add(slug);
+    const title = futureFloorTitles[building.id]?.[floors.length - configured] ?? (building.name + ' workspace');
     floors.push({
-      level, slug, title: 'Reserved floor', description: 'Space set aside for a future room.', reserved: true, stage: 'planned',
+      level, slug, title, description: 'Space for ' + title.toLowerCase() + '.', reserved: true, stage: 'planned',
       rooms: [{ slug: 'reserved-room', title: 'Reserved room', description: 'This entrance is reserved for a future room.', kind: 'reserved', entries: [], stage: 'planned' }],
     });
   }
@@ -302,7 +419,10 @@ function withReservedFloors(floors: Floor[], count: number) {
 }
 
 function buildingCards(building: CityPlace['id'], serialized: string): CityPlace['cards'] {
-  const cards = JSON.parse(serialized) as CityPlace['cards'];
+  const cards = (JSON.parse(serialized) as CityPlace['cards']).map((card) => {
+    const path = card.href?.startsWith('/#') ? parseSceneHash(card.href.slice(1)) : null;
+    return path ? { ...card, href: '/' + sceneHash(path) } : card;
+  });
   if (building === companionScene.building) return [{ label: 'COMPANION', title: 'A quiet room',
     text: 'Visit a cat that grows as you complete your plans.', href: '/' + sceneHash(companionScene), linkText: 'Meet your companion' }, ...cards];
   if (building !== 'projects') return cards;
@@ -333,7 +453,7 @@ export function readCity() {
             photos: photos.filter((photo) => photo.entry_id === entry.id).map((photo) => ({ url: '/media/' + photo.file_name, alt: photo.alt })),
           })),
         })),
-      })), floor_count),
+      })), floor_count, building),
     }));
     db.exec('COMMIT');
     const version = createHash('sha256').update(JSON.stringify(records)).digest('hex').slice(0, 12);
@@ -341,6 +461,19 @@ export function readCity() {
   } finally {
     db.close();
   }
+}
+
+export function readCityUpdates() {
+  const db = database();
+  try {
+    return new Map(db.prepare('SELECT route, updated_ms FROM city_updates').all()
+      .map((row) => [String(row.route), Number(row.updated_ms)]));
+  } finally { db.close(); }
+}
+
+function noteCityUpdate(db: DatabaseSync, route: string) {
+  db.prepare(`INSERT INTO city_updates VALUES (?,?) ON CONFLICT(route) DO UPDATE SET updated_ms=excluded.updated_ms`)
+    .run(route, Date.now());
 }
 
 export function readPhoto(name: string) {
@@ -373,7 +506,10 @@ export function saveBuildingLayout(building: string, floorCount: number, stage: 
     if (!db.prepare('SELECT id FROM buildings WHERE id = ?').get(building)) throw new ContentInputError('Building not found.');
     const minimum = Number(db.prepare('SELECT COUNT(*) AS count FROM floors WHERE building_id = ?').get(building)?.count ?? 0);
     if (floorCount < minimum) throw new ContentInputError('The building already has ' + minimum + ' configured floors.');
-    db.prepare('UPDATE buildings SET floor_count = ?, stage = ? WHERE id = ?').run(floorCount, stage, building);
+    const changed = db.prepare('UPDATE buildings SET floor_count = ?, stage = ? WHERE id = ? AND (floor_count <> ? OR stage <> ?)')
+      .run(floorCount, stage, building, floorCount, stage);
+    const path = parseSceneHash(building);
+    if (changed.changes && path) noteCityUpdate(db, sceneHash({ building: path.building }));
     db.exec('COMMIT');
   } finally {
     db.close();
@@ -382,7 +518,7 @@ export function saveBuildingLayout(building: string, floorCount: number, stage: 
 export interface NewEntry {
   room: string; date: string; title: string; text: string; alt: string; files: Uint8Array[];
 }
-function imageType(bytes: Uint8Array) {
+export function imageType(bytes: Uint8Array) {
   const buffer = Buffer.from(bytes);
   if (buffer.subarray(0, 3).toString('hex') === 'ffd8ff') return { ext: 'jpg', type: 'image/jpeg' };
   if (buffer.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return { ext: 'png', type: 'image/png' };
@@ -424,6 +560,8 @@ export function addTimelineEntry(input: NewEntry) {
       written.push(path);
       insert.run(lastInsertRowid, file.name, file.type, input.alt.trim() || input.title.trim(), index);
     });
+    const path = parseSceneHash(input.room);
+    if (path) noteCityUpdate(db, sceneHash(path));
     db.exec('COMMIT');
   } catch (error) {
     for (const path of written) {

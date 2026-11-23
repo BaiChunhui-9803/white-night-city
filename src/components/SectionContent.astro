@@ -10,7 +10,7 @@ const remaining = place.id === 'projects' ? place.cards.filter((card) => !card.a
 ---
 <div class="section-intro">
   <p class="eyebrow">{place.english} <span>{districtLabels[place.district].toUpperCase()} / {place.number}</span></p>
-  <h2>{place.category}</h2>
+  <h2>{place.name}</h2>
   <p class="section-lead">{place.introduction}</p>
 </div>
 {place.id === 'projects' && <RepositoryCatalog projects={projectCards} />}

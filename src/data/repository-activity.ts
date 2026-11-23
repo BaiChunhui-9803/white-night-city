@@ -1,3 +1,5 @@
+import { addCalendarDays, portalDay } from './dispatch.ts';
+
 export interface RepositoryCommit {
   sha: string;
   date: string;
@@ -7,6 +9,96 @@ export interface RepositoryCommit {
 export interface RepositoryActivity {
   repository: string;
   commits: readonly RepositoryCommit[];
+}
+
+export interface RepositoryCommitHistory {
+  commits: RepositoryCommit[];
+  checkedAt: number;
+  stale: boolean;
+  commitDates?: string[];
+  pushedAt?: string | null;
+}
+
+export interface RepositoryWorkingTree {
+  files: number;
+  staged: number;
+  unstaged: number;
+  untracked: number;
+  conflicts: number;
+  ahead: number | null;
+}
+
+export interface RepositoryFileChange {
+  path: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  conflict: boolean;
+}
+
+export interface RepositoryCheckoutChanges {
+  branch: string;
+  files: RepositoryFileChange[];
+}
+
+export interface RepositoryCommitCount {
+  count: number;
+  source: 'local' | 'github';
+  partial?: boolean;
+}
+
+export interface RepositoryCommitDay {
+  count: number;
+  commits: RepositoryCommit[];
+}
+
+export interface RepositoryCommitWindow {
+  committed: RepositoryCommitCount | null;
+  days: Record<string, RepositoryCommitDay>;
+}
+
+export interface RepositoryWorkSummary extends RepositoryCommitWindow {
+  pending: RepositoryWorkingTree | null;
+  checkout?: RepositoryCheckoutChanges;
+}
+
+export const repositoryCommitSampleSize = 50;
+
+export function recentRepositoryDays(today = portalDay()) {
+  return Array.from({ length: 7 }, (_, index) => addCalendarDays(today, index - 6));
+}
+
+export function groupRepositoryCommits(dates: readonly string[], commits: readonly RepositoryCommit[], from: number, until: number) {
+  const days: Record<string, RepositoryCommitDay> = {};
+  let count = 0;
+  for (const date of dates) {
+    const at = Date.parse(date);
+    if (!Number.isFinite(at) || at < from || at > until) continue;
+    const entry = days[portalDay(new Date(at))] ??= { count: 0, commits: [] };
+    entry.count++;
+    count++;
+  }
+  for (const commit of orderedCommits(commits)) {
+    const at = Date.parse(commit.date);
+    if (!Number.isFinite(at) || at < from || at > until) continue;
+    const entry = days[portalDay(new Date(at))];
+    if (entry && entry.commits.length < 5) entry.commits.push({ ...commit, title: commit.title.slice(0, 200) });
+  }
+  return { count, days };
+}
+
+export function savedRepositoryCommitWindow(history: RepositoryCommitHistory | undefined, pushedAt: string | null,
+  from: number, until: number, metadataStale: boolean): RepositoryCommitWindow {
+  const dates = history?.commitDates ?? history?.commits?.map(({ date }) => date);
+  if (!Array.isArray(dates)) {
+    const committed = !metadataStale && pushedAt && Date.parse(pushedAt) < from ? { count: 0, source: 'github' } as const : null;
+    return { committed, days: {} };
+  }
+  const { count, days } = groupRepositoryCommits(dates, history?.commits ?? [], from, until);
+  const limit = history?.commitDates ? repositoryCommitSampleSize : 5;
+  const partial = !!history?.stale || Boolean(pushedAt && history?.pushedAt !== pushedAt)
+    || (dates.length >= limit && dates.every((date) => Date.parse(date) >= from));
+  return { committed: { count, source: 'github', ...(partial ? { partial } : {}) }, days };
 }
 
 const minute = 60_000;
@@ -58,7 +150,7 @@ export function updateAge(date: string, now = Date.now()) {
   return { ...band, age: interval ? relative.format(-Math.floor(elapsed / interval[0]), interval[1]) : 'just now' };
 }
 
-export function githubCommits(payload: unknown): RepositoryCommit[] {
+export function githubCommits(payload: unknown, limit = 5): RepositoryCommit[] {
   if (!Array.isArray(payload)) return [];
   const commits: RepositoryCommit[] = [];
   for (const entry of payload) {
@@ -69,5 +161,5 @@ export function githubCommits(payload: unknown): RepositoryCommit[] {
     };
     if (validCommit(candidate)) commits.push(candidate);
   }
-  return orderedCommits(commits).slice(0, 5);
+  return orderedCommits(commits).slice(0, limit);
 }

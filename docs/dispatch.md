@@ -2,7 +2,7 @@
 
 从光暗交界处进入 [Dispatch](http://127.0.0.1:4321/#dispatch)。本地开发预览打开完整大屏。公开静态构建展示楼栋与大屏简介。
 
-默认日期按 Asia/Shanghai 计算。Codex 默认使用当前双周，起止日期也可自选。训练和日程各自按自然月浏览。
+默认日期按 Asia/Shanghai 计算。Codex 日期栏用 `‹` 和 `›` 切换共享日历的相邻双周，中间的 **Current biweekly period** 返回当前期。手填范围以开始日所属的周期为切换基准。训练和日程各自按自然月浏览。
 
 ## Codex 指标
 
@@ -28,7 +28,9 @@
 
 ## 双周日历
 
-[Studio → B03 Services → Biweekly Calendar](http://127.0.0.1:4321/#creations/services/biweekly) 管理默认连续的两个自然周，初始对齐到 2026 年 11 月 9 日开始的那一期。移动并保存一条分界线会同时改变前一期的截止和后一期的开始。方向表按周期 ID 保存，日期改变后仍属于原周期。历史可按已有 Codex 记录和成长账本重新汇总。功能启用前没有方向快照的周期会从保存的会话和其标签列出可复用的方向。
+在 **Period timeline** 上使用滚轮可围绕指针所在日期缩放，也可使用 `−` 和 `+`。放大到每日刻度时，标尺下方显示倾斜的星期缩写。拖动时间轴可浏览，拖动分界线可预览新的日期。
+
+[Studio → Site services → Biweekly Calendar](http://127.0.0.1:4321/#studio/services/biweekly) 以 2026 年 11 月 2 日为起算点，默认每期连续两个自然周。上海时间跨入下一期时，日历会自动补出后续周期，当前视图跟随新一期。移动并保存一条分界线会同时改变前一期的截止和后一期的开始。方向表按周期 ID 保存，日期改变后仍属于原周期。历史可按已有 Codex 记录和成长账本重新汇总。功能启用前没有方向快照的周期会从保存的会话和其标签列出可复用的方向。
 
 ## 考勤
 
@@ -50,7 +52,7 @@ Agenda 的月份选择器用于浏览左侧日历。显示范围内跨到上月�
 
 Git 热力图读取 BaiChunhui-9803 的 GitHub 公开贡献日历，沿用 GitHub 返回的日期、贡献数和色阶。自动刷新按 Agency 设置执行，**Refresh Git** 会手动检查。读取失败时会标记最近一次成功的缓存时间。日历下方显示本地分支、上游比较、已跟踪的变动文件和未跟踪的文件。上游比较基于本机已获取的引用。 [Dispatch → Activity](http://127.0.0.1:4321/?view=activity#dispatch) · [GitHub 贡献规则](https://docs.github.com/en/account-and-profile/reference/profile-contributions-reference)
 
-本地预览的 Laboratory → B01 Records → Experiments & code 在仓库目录前显示同一份热力图。 [打开 Laboratory](http://127.0.0.1:4321/#projects/records/archive)
+本地预览的 Laboratory → Experiments & servers → Experiments & code 在仓库目录前显示同一份热力图。 [打开 Laboratory](http://127.0.0.1:4321/#laboratory/records/archive)
 
 按仓库或作者筛选需要独立的提交视图。PR、Issue 和评审的逐条详情可通过 GitHub 授权连接读取。
 
@@ -58,7 +60,7 @@ Git 热力图读取 BaiChunhui-9803 的 GitHub 公开贡献日历，沿用 GitHu
 
 ## Agency
 
-在 After Hours 的 **Studio → B03 Services → Agency** 设置六项服务的自动开关和间隔。本地预览服务运行时统一触发采集，浏览器页面可以关闭。面板显示上次检查的结果及下一次预计检查时间。设置、最近运行状态、贡献日历和提交快照保存在 `local-content/refresh.sqlite`。GitHub 提交任务定期更新 Active 仓库，其他仓库可展开历史并手动刷新。 [打开 Agency](http://127.0.0.1:4321/#creations/services/agency)
+在 After Hours 的 **Studio → Site services → Agency** 设置各服务的自动开关和间隔，包括已接入实验服务器的状态采样。本地预览服务运行时统一触发采集，浏览器页面可以关闭。面板显示上次检查的结果及下一次预计检查时间。设置、最近运行状态、贡献日历和提交快照保存在 `local-content/refresh.sqlite`。GitHub 提交任务定期更新 Active 仓库，其他仓库可展开历史并手动刷新。 [打开 Agency](http://127.0.0.1:4321/#studio/services/agency)
 
 ## 本地表
 

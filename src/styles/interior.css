@@ -29,6 +29,7 @@
   margin-inline: clamp(25px, 4.1vw, 84px);
 }
 .interior-header > .interior-location { grid-column: 2; }
+.interior-header > .city-home-link { justify-self: start; }
 #interior-path { font: 11px/1.6 var(--font-breadcrumb); color: var(--muted); }
 #interior-path a:hover { color: var(--ink); }
 #interior-path { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: center; gap: 4px 10px; }
@@ -45,9 +46,8 @@
 }
 .floor-directory { min-width: 0; border-right: 1px solid #2a3a44; padding: clamp(20px, 4.5vh, 52px) 10px 25px 0; overflow: auto; }
 #floor-links { border-bottom: 1px solid var(--line); }
-.floor-link { display: grid; gap: 6px; grid-template-columns: 25px minmax(0, 1fr); align-items: center; border-top: 1px solid var(--line); padding: 10px 5px; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; font-family: var(--font-floor-name); }
+.floor-link { display: block; border-top: 1px solid var(--line); padding: 10px 6px; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; font-family: var(--font-floor-name); }
 .floor-link:hover, .floor-link[aria-current] { color: #f1eee4; background: #23323b; }
-.floor-number { font: 12px/1.5 var(--font-floor-number); color: var(--room-accent); }
 .interior-content { min-height: 0; overflow: auto; padding: clamp(24px, 5vh, 63px) 0 30px clamp(14px, 2.5vw, 42px); scrollbar-width: thin; scrollbar-color: #40545a transparent; }
 .interior-content h2 { outline: none; }
 .interior-lead > .eyebrow, .wall-header .eyebrow { color: var(--room-accent); }
@@ -107,15 +107,14 @@
 .basement-level[data-reserved='true']::before { opacity: .16; animation: none; }
 .basement-sign {
   align-self: center;
-  justify-self: start;
-  display: grid;
-  gap: 6px;
+  justify-self: stretch;
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 10px 12px;
   margin-left: clamp(6px, 1.25vw, 20px);
   border-left: 2px solid color-mix(in srgb, #5b706e, var(--room-accent) calc(var(--floor-light) * 100%));
   color: color-mix(in srgb, var(--muted), #f4e4bc calc(var(--floor-light) * 100%));
 }
-.basement-sign > span { font: 16px/1 var(--font-floor-number); }
 .basement-sign > strong { font: 600 clamp(10px, 1.1vw, 15px)/1.4 var(--font-floor-name); }
 .basement-sign:hover { color: var(--ink); }
 .basement-doors {
@@ -184,7 +183,6 @@
   background: repeating-linear-gradient(-35deg, #b77862 0 7px, #d7d4bb 7px 14px);
 }
 .basement-door[data-stage='planned'] .basement-doorframe { border-style: dashed; }
-.basement-level[data-stage='construction'] .basement-sign { border-left-style: dashed; }
 .city-interior[data-interior-view='board'] .interior-layout { grid-template-columns: minmax(0, 1fr); }
 .city-interior[data-interior-view='board'] .floor-directory { display: none; }
 .city-interior[data-interior-view='board'] .interior-content { padding-inline: 0; }

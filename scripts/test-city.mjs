@@ -1,11 +1,26 @@
 import assert from 'node:assert/strict';
 import { places } from '../src/data/world.ts';
+import { buildingSlug } from '../src/data/building-addresses.ts';
+import { agencyScene, panelScene, parseSceneHash, roadmapScene, sceneHash } from '../src/data/interiors.ts';
 import { sites, doorAt, CAT_START, DOOR_STEP, STREET_LINKS, seamAt, routeToDoor, routeLength, pointOnRoute } from '../src/lib/city-layout.ts';
 import { RecordStore } from '../src/scripts/record-store.ts';
 
-assert.equal(places.length, 13);
-assert.equal(new Set(sites.map((site) => site.id)).size, 13);
+assert.equal(places.length, 14);
+assert.equal(new Set(sites.map((site) => site.id)).size, 14);
 assert.deepEqual(new Set(sites.map((site) => site.id)), new Set(places.map((place) => place.id)));
+assert.equal(new Set(places.map((place) => buildingSlug(place.id))).size, places.length);
+for (const place of places) {
+  assert.equal(buildingSlug(place.id), place.name.toLowerCase());
+  assert.equal(parseSceneHash('#' + place.id + '/').building, place.id);
+  assert.equal(parseSceneHash(sceneHash({ building: place.id })).building, place.id);
+}
+assert.deepEqual(parseSceneHash('#projects/records/panel/'), panelScene);
+assert.equal(sceneHash(panelScene), '#laboratory/records/archive');
+assert.deepEqual(parseSceneHash('#creations/skills/agency'), agencyScene);
+assert.equal(sceneHash(agencyScene), '#studio/services/agency');
+assert.deepEqual(parseSceneHash('#manuscript/planning/roadmaps'), roadmapScene);
+assert.equal(parseSceneHash('#updates').building, 'journal');
+assert.equal(parseSceneHash('#laboratory/records/archive/extra'), null);
 for (const site of sites) {
   const place = places.find((item) => item.id === site.id);
   if (place.district === 'neutral') {
@@ -81,4 +96,4 @@ assert.equal((await racing.load(data.id)).record.name, 'The refreshed room', 'A 
 assert.equal(requestOptions[1].cache, 'reload', 'Refresh bypasses the browser HTTP cache.');
 assert.ok(requestOptions[0].signal instanceof AbortSignal, 'Requests have a bounded timeout.');
 
-console.log('City tests passed: thirteen sites, street routing, continuous movement, request deduplication, memory/session cache, TTL, content invalidation, retry, blocked storage and refresh races.');
+console.log('City tests passed: fourteen sites, street routing, continuous movement, request deduplication, memory/session cache, TTL, content invalidation, retry, blocked storage and refresh races.');

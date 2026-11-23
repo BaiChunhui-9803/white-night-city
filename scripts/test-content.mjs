@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempDisposableSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import { addTimelineEntry, readCity, readPhoto, saveBuildingLayout } from '../src/db/content.ts';
-import { commitTime, githubCommits, updateAge, updateBands, validCommit } from '../src/data/repository-activity.ts';
-import { experimentPanelTimeline, fetchGithubRepositories, repositorySectionsFor } from '../src/data/repository-catalog.ts';
-import { changeRepositorySections, readRepositoryCatalog, saveRepositorySections } from '../src/db/repository-catalog.ts';
+import { commitTime, githubCommits, recentRepositoryDays, savedRepositoryCommitWindow, updateAge, updateBands, validCommit } from '../src/data/repository-activity.ts';
+import { experimentPanelTimeline, fetchGithubRepositories, rankRepositoryActivity, repositoryKey, repositorySectionsFor } from '../src/data/repository-catalog.ts';
+import { changeRepositorySections, readLocalRepositoryCatalog, readRepositoryCatalog, saveRepositoryBranch, saveRepositorySections } from '../src/db/repository-catalog.ts';
+import { cityRepository } from '../src/db/registered-repositories.ts';
+import { readLocalMergeSummary, readRepositoryStatus, runGit } from '../src/db/local-git.ts';
+import { pushCheckedOutBranch } from '../src/studio/repository-push.ts';
+import { inspectRepositoryBranches } from '../src/studio/repository-branches.ts';
+import { sceneHash } from '../src/data/interiors.ts';
+import { setAgenda } from '../src/studio/dispatch-db.ts';
+import { buildModuleReport, readModuleCatalog } from '../src/studio/module-catalog.ts';
+import { moduleReportTex } from '../src/studio/module-report-export.ts';
 
 const scratch = resolve('work');
 mkdirSync(scratch, { recursive: true });
@@ -13,11 +23,17 @@ using temporary = mkdtempDisposableSync(join(scratch, 'test-city-content-'));
 process.env.WNC_CONTENT_DIR = temporary.path;
 
 const initial = readCity();
-assert.equal(initial.records.length, 13);
+assert.equal(initial.records.length, 14);
+const manuscript = initial.records.find(({ id }) => id === 'writing');
+assert.equal(manuscript.district, 'research');
+assert.deepEqual(manuscript.floors.map(({ slug, rooms }) => [slug, rooms.map(({ kind }) => kind)]), [['planning', ['roadmaps', 'report-builder']]]);
 const laboratory = initial.records.find((building) => building.id === 'projects');
 const projects = laboratory.cards;
+assert.deepEqual(laboratory.floors.map(({ title }) => title), ['Experiments & servers', 'Results & analysis']);
+assert.deepEqual(initial.records.find(({ id }) => id === 'books').floors.map(({ title }) => title), ['Books & excerpts', 'Reading notes']);
+assert.ok(initial.records.every(({ floors }) => floors.every(({ title }) => !/^(Records|Reserved floor|B\d+)/i.test(title))));
 assert.deepEqual(laboratory.floors.find(({ slug }) => slug === 'records').rooms.map(({ slug, kind }) => [slug, kind]),
-  [['archive', 'record']]);
+  [['archive', 'record'], ['servers', 'experiment-console']]);
 assert.deepEqual(projects.map(({ title, href }) => ({ title, href })), [{
   title: 'HEX Research Games',
   href: 'https://baichunhui-9803.github.io/hex-research-platform/?tab=problems&problem=fusion&scenario=rush--mixed&profile=gentle&seed=28',
@@ -42,7 +58,7 @@ assert.deepEqual(githubCommits([
 const catalog = readRepositoryCatalog();
 const panel = experimentPanelTimeline(catalog).find(({ id }) => id === 'hrl-imcbs-state-encoding');
 assert.equal(panel.repository, 'BaiChunhui-9803/HRL-IMCBS');
-assert.deepEqual(panel.sections, ['active']);
+assert.deepEqual(panel.sections, [], 'An unverified panel repository has no activity to rank.');
 assert.deepEqual(saveRepositorySections(panel.repository, ['archived', 'pinned']), ['pinned', 'archived']);
 assert.deepEqual(experimentPanelTimeline(readRepositoryCatalog()).find(({ id }) => id === panel.id).sections, ['pinned', 'archived']);
 assert.deepEqual(saveRepositorySections(panel.repository, []), []);
@@ -54,27 +70,213 @@ assert.deepEqual(saveRepositorySections(hex.repository, ['archived', 'pinned', '
 assert.deepEqual(repositorySectionsFor(hex, readRepositoryCatalog().sections), ['pinned', 'archived']);
 assert.equal(saveRepositorySections(hex.repository, ['invalid']), null);
 assert.deepEqual(saveRepositorySections(hex.repository, []), []);
-assert.deepEqual(repositorySectionsFor(hex, readRepositoryCatalog().sections), []);
-const secondRepo = catalog.repositories.find(({ repository }) => repository !== hex.repository);
+assert.deepEqual(repositorySectionsFor(readRepositoryCatalog().repositories.find(({ repository }) => repository === hex.repository), {}), ['active']);
+const oldHomepage = catalog.repositories.find(({ repository }) => repository.endsWith('.github.io'));
+assert.deepEqual(repositorySectionsFor(oldHomepage, catalog.sections), ['archived']);
+const secondRepo = catalog.repositories.find(({ name }) => name === 'SAGE');
 assert.ok(secondRepo);
-saveRepositorySections(secondRepo.repository, ['active', 'archived']);
+assert.equal(saveRepositorySections(secondRepo.repository, ['active']), null);
+saveRepositorySections(secondRepo.repository, ['archived']);
 const batch = [hex.repository, secondRepo.repository];
 const hexKey = hex.repository.toLowerCase();
 const secondKey = secondRepo.repository.toLowerCase();
 assert.deepEqual(changeRepositorySections([...batch, hexKey], ['pinned'], 'add'), {
-  [hexKey]: ['pinned'], [secondKey]: ['pinned', 'active', 'archived'],
+  [hexKey]: ['pinned'], [secondKey]: ['pinned', 'archived'],
 });
 const beforeRejected = readRepositoryCatalog().sections;
 assert.equal(changeRepositorySections([...batch, 'BaiChunhui-9803/missing-fixture'], ['active'], 'set'), null);
 assert.equal(changeRepositorySections(batch, ['invalid'], 'set'), null);
 assert.deepEqual(readRepositoryCatalog().sections, beforeRejected);
 assert.deepEqual(changeRepositorySections(batch, ['pinned'], 'remove'), {
-  [hexKey]: [], [secondKey]: ['active', 'archived'],
+  [hexKey]: [], [secondKey]: ['archived'],
 });
 assert.deepEqual(changeRepositorySections(batch, ['archived', 'pinned'], 'set'), {
   [hexKey]: ['pinned', 'archived'], [secondKey]: ['pinned', 'archived'],
 });
 assert.deepEqual(repositorySectionsFor(secondRepo, readRepositoryCatalog().sections), ['pinned', 'archived']);
+
+const observed = (name, pushedAt, extra = {}) => ({ repository: `BaiChunhui-9803/${name}`, name, description: '', pushedAt, archived: false, ...extra });
+const samples = [
+  observed('frequent', '2026-11-20T02:00:00Z'),
+  observed('local', null, { localHead: { sha: 'a'.repeat(40), branch: 'main', committedAt: '2026-11-22T01:00:00Z',
+    commitDates: ['2026-11-22T01:00:00Z'] } }),
+  observed('fresh', '2026-11-22T21:00:00Z'),
+  observed('historical', '2026-09-25T03:00:00Z'),
+  observed('retired', '2026-11-22T22:00:00Z'),
+  observed('unknown', null),
+];
+const sampleHistory = new Map([['baichunhui-9803/frequent', [
+  '2026-11-20T01:00:00Z', '2026-11-19T00:00:00Z', '2026-11-14T23:00:00Z', '2026-10-01T00:00:00Z',
+]]]);
+const ranks = (sections) => rankRepositoryActivity(samples, sections, sampleHistory, Date.parse('2026-11-23T00:00:00Z'))
+  .filter(({ activeRank }) => activeRank !== undefined).sort((a, b) => a.activeRank - b.activeRank).map(({ name }) => name);
+assert.deepEqual(ranks({ 'baichunhui-9803/retired': ['archived'] }), ['frequent', 'local', 'fresh']);
+assert.deepEqual(ranks({ 'baichunhui-9803/retired': ['archived'], 'baichunhui-9803/local': ['pinned', 'archived'] }),
+  ['frequent', 'fresh', 'historical']);
+
+const now = new Date().toISOString();
+writeFileSync(join(temporary.path, 'github-registered-repositories.json'), JSON.stringify({
+  checkedAt: now,
+  repositories: [observed('white-night-city', now, { visibility: 'private' })],
+}));
+const checkout = join(temporary.path, 'city-checkout');
+mkdirSync(checkout);
+const git = (...args) => execFileSync('git', ['--no-optional-locks', '-C', checkout, ...args], { encoding: 'utf8', windowsHide: true }).trim();
+git('init', '-q', '-b', 'main');
+git('config', 'user.name', 'Repository fixture');
+git('config', 'user.email', 'fixture@example.test');
+git('config', 'commit.gpgSign', 'false');
+git('config', 'core.autocrlf', 'false');
+git('config', 'core.hooksPath', join(temporary.path, 'empty-git-hooks'));
+git('remote', 'add', 'origin', 'https://github.com/' + cityRepository + '.git');
+writeFileSync(join(checkout, '.gitignore'), 'ignored.txt\n');
+writeFileSync(join(checkout, 'tracked file.txt'), 'initial\n');
+git('add', '.gitignore', 'tracked file.txt');
+git('commit', '-qm', 'First commit');
+git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
+git('branch', '--set-upstream-to=origin/main', 'main');
+writeFileSync(join(checkout, 'committed.txt'), 'second\n');
+git('add', 'committed.txt');
+git('commit', '-qm', 'Second commit');
+git('branch', 'another-local-branch');
+writeFileSync(join(checkout, 'tracked file.txt'), 'staged\n');
+git('add', 'tracked file.txt');
+writeFileSync(join(checkout, 'tracked file.txt'), 'edited again\n');
+writeFileSync(join(checkout, 'new file.txt'), 'untracked\n');
+writeFileSync(join(checkout, 'ignored.txt'), 'not a pending modification\n');
+writeFileSync(join(temporary.path, 'laboratory-checkouts.json'), JSON.stringify({ [repositoryKey(cityRepository)]: checkout }));
+assert.deepEqual(saveRepositorySections(cityRepository, ['pinned']), ['pinned']);
+const localCatalog = await readLocalRepositoryCatalog();
+const city = localCatalog.repositories.find(({ repository }) => repository === cityRepository);
+assert.equal(city.pushedAt, now);
+assert.deepEqual(repositorySectionsFor(city, localCatalog.sections), ['pinned', 'active']);
+assert.deepEqual(city.work.committed, { count: 2, source: 'local' });
+assert.equal(Object.values(city.work.days).reduce((count, day) => count + day.count, 0), 2);
+assert.deepEqual(Object.values(city.work.days).flatMap(({ commits }) => commits.map(({ title }) => title)).sort(),
+  ['First commit', 'Second commit']);
+assert.deepEqual(city.work.pending, { files: 2, staged: 1, unstaged: 1, untracked: 1, conflicts: 0, ahead: 1 });
+assert.deepEqual(city.work.checkout, { branch: 'main', files: [
+  { path: 'tracked file.txt', staged: true, unstaged: true, untracked: false, conflict: false },
+  { path: 'new file.txt', staged: false, unstaged: false, untracked: true, conflict: false },
+] });
+assert.deepEqual(city.localMerge.branches.map(({ name, current }) => ({ name, current })), [
+  { name: 'another-local-branch', current: false }, { name: 'main', current: true },
+]);
+assert.equal(city.localMerge.base, 'main');
+assert.deepEqual(city.localMerge.unmerged, []);
+assert.ok(!readRepositoryCatalog().repositories.some(({ repository }) => repository === cityRepository));
+assert.ok(!Object.hasOwn(readRepositoryCatalog().sections, repositoryKey(cityRepository)));
+assert.equal(readRepositoryCatalog().workPeriod, undefined);
+assert.ok(readRepositoryCatalog().repositories.every(({ work }) => !work));
+
+const bare = join(temporary.path, 'push-destination.git');
+await runGit(['init', '--bare', '-q', bare]);
+const remoteUrl = 'https://github.com/' + cityRepository + '.git';
+const bareUrl = pathToFileURL(bare).href;
+git('push', '-q', bareUrl, 'refs/remotes/origin/main:refs/heads/main');
+let sent = 0;
+const pushThroughFixture = async (args, input, timeout) => {
+  if (args[2] === 'ls-remote') {
+    assert.ok(args.includes(remoteUrl));
+    return runGit(args.map((value) => value === remoteUrl ? bareUrl : value), input, timeout);
+  }
+  if (args[2] !== 'push') return runGit(args, input, timeout);
+  const redirect = ['-c', `url.${bareUrl}.insteadOf=${remoteUrl}`];
+  const destination = await runGit([...redirect, '-C', checkout, 'remote', 'get-url', '--push', '--all', 'origin']);
+  assert.equal(destination.trim(), bareUrl, 'The test push uses the temporary bare repository.');
+  sent++;
+  return runGit([...redirect, ...args], input, timeout);
+};
+const localChanges = git('status', '--porcelain=v2', '-z');
+const pushed = await pushCheckedOutBranch(cityRepository, checkout, 'main', pushThroughFixture);
+assert.deepEqual({ branch: pushed.branch, target: pushed.target, updated: pushed.updated, verified: pushed.verified },
+  { branch: 'main', target: 'origin/main', updated: true, verified: true });
+assert.equal((await runGit(['-C', bare, 'rev-parse', 'refs/heads/main'])).trim(), git('rev-parse', 'HEAD'));
+assert.equal(pushed.remoteBranch.head, git('rev-parse', 'HEAD'));
+assert.equal(pushed.remoteBranch.ahead, 0);
+assert.equal((await readRepositoryStatus(checkout)).workingTree.ahead, 0);
+assert.equal(git('status', '--porcelain=v2', '-z'), localChanges);
+const current = await pushCheckedOutBranch(cityRepository, checkout, 'main', pushThroughFixture);
+assert.equal(current.updated, false);
+assert.equal(current.verified, true);
+const unconfirmed = await pushCheckedOutBranch(cityRepository, checkout, 'main', (args, input, timeout) =>
+  args[2] === 'ls-remote' ? Promise.resolve('') : pushThroughFixture(args, input, timeout));
+assert.equal(unconfirmed.verified, false);
+saveRepositoryBranch(cityRepository, pushed.remoteBranch, true);
+saveRepositoryBranch(cityRepository, current.remoteBranch);
+const pushedCity = (await readLocalRepositoryCatalog()).repositories.find(({ repository }) => repository === cityRepository);
+assert.ok(Date.parse(pushedCity.pushedAt) > Date.parse(city.pushedAt));
+assert.equal(pushedCity.pushedAt, new Date(pushed.remoteBranch.checkedAt).toISOString());
+assert.equal(pushedCity.remoteBranch.head, git('rev-parse', 'HEAD'));
+assert.equal(pushedCity.work.pending.ahead, 0);
+assert.equal(readRepositoryCatalog().repositories.some(({ repository }) => repository === cityRepository), false);
+const remoteCommit = git('commit-tree', git('rev-parse', 'HEAD^{tree}'), '-p', 'HEAD', '-m', 'Remote-only commit');
+git('push', '-q', bareUrl, remoteCommit + ':refs/heads/main');
+await assert.rejects(pushCheckedOutBranch(cityRepository, checkout, 'main', pushThroughFixture), /remote branch has newer commits/);
+assert.equal((await runGit(['-C', bare, 'rev-parse', 'refs/heads/main'])).trim(), remoteCommit);
+git('switch', '-qc', 'next/work');
+await assert.rejects(pushCheckedOutBranch(cityRepository, checkout, 'main', pushThroughFixture), /checked-out branch changed/);
+const first = await pushCheckedOutBranch(cityRepository, checkout, 'next/work', pushThroughFixture);
+assert.deepEqual({ branch: first.branch, target: first.target, updated: first.updated, verified: first.verified },
+  { branch: 'next/work', target: 'origin/next/work', updated: true, verified: true });
+assert.equal((await readRepositoryStatus(checkout)).summary.upstream, 'origin/next/work');
+git('remote', 'set-url', '--push', 'origin', 'https://github.com/BaiChunhui-9803/different.git');
+await assert.rejects(pushCheckedOutBranch(cityRepository, checkout, 'next/work', pushThroughFixture), /push destination does not match/);
+assert.equal(sent, 5);
+
+await runGit(['-C', bare, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+const localOnly = git('commit-tree', git('rev-parse', 'HEAD^{tree}'), '-p', 'refs/heads/main~1', '-m', 'Local branch commit');
+git('update-ref', 'refs/heads/local-design', localOnly);
+git('push', '-q', bareUrl, remoteCommit + ':refs/heads/github-only');
+const branches = await inspectRepositoryBranches({ repository: cityRepository }, checkout, pushThroughFixture);
+assert.deepEqual(branches.base, { source: 'github', name: 'main', sha: remoteCommit });
+assert.deepEqual(branches.localBase, { source: 'local', name: 'main', sha: git('rev-parse', 'refs/heads/main') });
+assert.equal(branches.branches[0].name, 'next/work');
+assert.equal(branches.branches[0].current, true);
+assert.equal(branches.branches[0].upstream, 'origin/next/work');
+assert.deepEqual(branches.branches[0].github.difference, { ahead: 0, behind: 1 });
+const mainBranch = branches.branches.find(({ name }) => name === 'main');
+assert.deepEqual(mainBranch.local.difference, { ahead: 0, behind: 0 });
+assert.deepEqual(mainBranch.github.difference, { ahead: 0, behind: 0 });
+const feature = branches.branches.find(({ name }) => name === 'local-design');
+assert.deepEqual(feature.local.difference, { ahead: 1, behind: 1 });
+assert.equal(feature.local.fork, git('rev-parse', 'refs/heads/main~1'));
+assert.equal(feature.github, undefined);
+const remoteOnly = branches.branches.find(({ name }) => name === 'github-only');
+assert.equal(remoteOnly.local, undefined);
+assert.equal(remoteOnly.github.sha, remoteCommit);
+const offline = await inspectRepositoryBranches({ repository: cityRepository }, checkout, (args, input, timeout) =>
+  args[2] === 'ls-remote' ? Promise.reject(new Error('Unavailable in fixture')) : pushThroughFixture(args, input, timeout));
+assert.equal(offline.githubAvailable, false);
+assert.equal(offline.base.source, 'local');
+assert.deepEqual(offline.branches.find(({ name }) => name === 'local-design').local.difference, { ahead: 1, behind: 1 });
+const fixtureGit = (args) => runGit(['-C', checkout, ...args]);
+const unmerged = await readLocalMergeSummary(fixtureGit);
+assert.equal(unmerged.base, 'main');
+assert.deepEqual(unmerged.unmerged, ['local-design']);
+assert.ok(Number.isFinite(Date.parse(unmerged.branches.find(({ name }) => name === 'local-design').committedAt)));
+const joined = git('commit-tree', git('rev-parse', 'refs/heads/main^{tree}'), '-p', 'refs/heads/main', '-p', 'refs/heads/local-design', '-m', 'Merge local design');
+git('update-ref', 'refs/heads/main', joined);
+assert.deepEqual((await readLocalMergeSummary(fixtureGit)).unmerged, []);
+const shallow = await readLocalMergeSummary((args) => args[0] === 'rev-parse' ? Promise.resolve('true') : fixtureGit(args));
+assert.equal(shallow.unmerged, null);
+assert.equal(shallow.branches.length, unmerged.branches.length);
+
+const beginning = Date.parse('2026-11-16T00:00:00+08:00'), end = Date.parse('2026-11-23T23:59:59+08:00');
+const pushedAt = '2026-11-23T00:00:00Z';
+const cached = { commits: [], pushedAt, checkedAt: end, stale: false,
+  commitDates: ['2026-11-15T15:59:59Z', '2026-11-15T16:00:00Z', pushedAt, '2026-11-23T16:00:00Z'] };
+const savedWeek = savedRepositoryCommitWindow(cached, pushedAt, beginning, end, false);
+assert.deepEqual(savedWeek.committed, { count: 2, source: 'github' });
+assert.deepEqual(Object.fromEntries(Object.entries(savedWeek.days).map(([day, { count }]) => [day, count])),
+  { '2026-11-16': 1, '2026-11-23': 1 });
+assert.deepEqual(savedRepositoryCommitWindow({ ...cached, commitDates: Array(50).fill(pushedAt) }, pushedAt, beginning, end, false).committed,
+  { count: 50, source: 'github', partial: true });
+assert.equal(savedRepositoryCommitWindow(undefined, pushedAt, beginning, end, false).committed, null);
+assert.deepEqual(recentRepositoryDays('2026-11-23'), Array.from({ length: 7 }, (_, day) => '2026-11-' + (17 + day)));
+assert.deepEqual(recentRepositoryDays('2026-11-29'), Array.from({ length: 7 }, (_, day) => '2026-11-' + (23 + day)));
+assert.deepEqual(recentRepositoryDays('2026-12-01'), ['2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01']);
+
 const pageRequests = [];
 const githubRow = (name, extra = {}) => ({
   name, full_name: `BaiChunhui-9803/${name}`, private: false, archived: false, ...extra,
@@ -92,8 +294,8 @@ assert.deepEqual(pageRequests, ['1', '2']);
 assert.equal(mockCatalog.repositories.length, 101);
 assert.equal(mockCatalog.repositories[0].name, 'Latest');
 assert.ok(initial.records.every((building) => !/^the /i.test(building.name)));
-assert.deepEqual(initial.records.filter((building) => building.stage === 'construction').map((building) => building.id), ['interests', 'creations', 'links', 'dispatch']);
-assert.equal(initial.records.filter((building) => building.stage === 'planned').length, 9);
+assert.deepEqual(initial.records.filter((building) => building.stage === 'construction').map((building) => building.id), ['interests', 'creations', 'links', 'projects', 'dispatch', 'writing']);
+assert.equal(initial.records.filter((building) => building.stage === 'planned').length, 8);
 assert.deepEqual(initial.records.find(({ id }) => id === 'links').floors[0].rooms.map(({ slug, kind }) => [slug, kind]),
   [['archive', 'record'], ['companion', 'companion']]);
 assert.equal(initial.records.find((building) => building.id === 'about').floors[1].rooms[0].kind, 'reserved');
@@ -108,9 +310,11 @@ assert.deepEqual(cabinet.floors.map((floor) => floor.level), [1, 2, 3]);
 assert.deepEqual(cabinet.floors[0].rooms.map((room) => room.slug), ['city-walks', 'further-afield']);
 assert.ok(initial.records.every((building) => building.floors.every((floor) => floor.rooms.length > 0)));
 const workshop = initial.records.find((building) => building.id === 'creations');
-assert.deepEqual(workshop.floors.map((floor) => floor.slug), ['records', 'skills', 'services']);
+assert.deepEqual(workshop.floors.map(({ slug, title }) => [slug, title]), [
+  ['records', 'Personal projects'], ['skills', 'Codex skills'], ['services', 'Site services'],
+]);
 assert.equal(workshop.floors[1].rooms[0].kind, 'skills');
-assert.deepEqual(workshop.floors[2].rooms.map(({ slug, kind }) => [slug, kind]), [['agency', 'agency'], ['biweekly', 'biweekly']]);
+assert.deepEqual(workshop.floors[2].rooms.map(({ slug, kind }) => [slug, kind]), [['agency', 'agency'], ['biweekly', 'biweekly'], ['modules', 'module-catalog']]);
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9dyW4AAAAASUVORK5CYII=', 'base64');
 const input = { room: 'interests/places/city-walks', date: '2026-05-08', title: 'Later entry', text: 'A caption.', alt: 'A test image', files: [png] };
@@ -136,25 +340,64 @@ saveBuildingLayout('interests', 5, 'construction');
 const enlarged = readCity().records.find((building) => building.id === 'interests');
 assert.equal(enlarged.floors.length, 5);
 assert.ok(enlarged.floors.slice(3).every((floor) => floor.reserved && floor.rooms[0].kind === 'reserved'));
+assert.deepEqual(enlarged.floors.slice(3).map(({ title }) => title), ['Photo collections', 'Photo essays']);
 assert.throws(() => saveBuildingLayout('interests', 2, 'complete'), /3 configured floors/);
 saveBuildingLayout('interests', 3, 'construction');
 const restored = readCity().records.find((building) => building.id === 'interests');
 assert.equal(restored.floors.length, 3);
 assert.deepEqual(restored.floors[0].rooms[0].entries, rooms[0].entries, 'Resizing generated floors preserves the photo walls.');
 
+const catalogue = readModuleCatalog();
+const registered = new Map(catalogue.routes.map((route) => [route.id, route]));
+assert.equal(registered.size, catalogue.routes.length);
+for (const route of registered.values()) assert.ok(!route.parent || registered.has(route.parent));
+for (const building of readCity().records) {
+  const path = { building: building.id };
+  assert.ok(registered.has(sceneHash(path)));
+  for (const floor of building.floors) {
+    assert.ok(registered.has(sceneHash({ ...path, floor: floor.slug })));
+    for (const room of floor.rooms) assert.ok(registered.has(sceneHash({ ...path, floor: floor.slug, room: room.slug })));
+  }
+}
+assert.equal(registered.get('#studio/services/modules').access, 'Local');
+assert.equal(registered.get('#cabinet/places/city-walks').updated.label, 'Last saved entry');
+const reportingPeriod = catalogue.periods[0];
+const agendaTitle = '研究进度 50% & \\\\{核对}';
+setAgenda({ day: reportingPeriod.from, title: agendaTitle, notes: 'Private test-only detail' });
+const report = buildModuleReport(['agenda', 'codex'], reportingPeriod.id);
+assert.deepEqual(report.sections.map(({ title }) => title), ['Codex activity', 'Agenda']);
+assert.equal(report.sections[1].rows[0][0], agendaTitle);
+assert.ok(report.sections[1].updated.at > 0);
+assert.ok(!JSON.stringify(report).includes('Private test-only detail'));
+assert.ok(moduleReportTex(report).includes('50\\% \\& \\textbackslash{}'));
+assert.throws(() => buildModuleReport(['agenda', 'attendance'], reportingPeriod.id), /no batch export/);
+assert.throws(() => buildModuleReport(['agenda'], reportingPeriod.id + 1), /Choose a period/);
+
 const db = new DatabaseSync(join(temporary.path, 'city.sqlite'));
 try {
   db.exec('PRAGMA foreign_keys = ON');
+  db.exec(`
+    DELETE FROM buildings WHERE id = 'writing';
+    UPDATE floors SET title = 'Records' WHERE building_id = 'projects' AND slug = 'records';
+    UPDATE floors SET title = 'My field notes' WHERE building_id = 'notes' AND slug = 'records';
+    DELETE FROM rooms WHERE workspace IN ('module-catalog','report-builder');
+    PRAGMA user_version = 11;
+  `);
+  const renamed = readCity().records;
+  assert.equal(renamed.find(({ id }) => id === 'projects').floors[0].title, 'Experiments & servers');
+  assert.equal(renamed.find(({ id }) => id === 'notes').floors[0].title, 'My field notes');
+  assert.equal(renamed.find(({ id }) => id === 'writing').floors[0].rooms[0].kind, 'roadmaps');
   assert.throws(() => db.prepare('INSERT INTO timeline_entries (room_id, occurred_on, title, body) VALUES (?,?,?,?)').run(999, input.date, 'Orphan', ''), /FOREIGN KEY/);
   const archive = db.prepare(`SELECT r.id, r.floor_id FROM rooms r JOIN floors f ON r.floor_id = f.id
     WHERE f.building_id = 'projects' AND f.slug = 'records' AND r.slug = 'archive'`).get();
+  db.exec("DELETE FROM rooms WHERE workspace = 'experiment-console'");
   const room = db.prepare(`INSERT INTO rooms (floor_id,slug,position,title,description,kind,workspace,stage)
     VALUES (?,'panel',1,'Panel','','record','panels','complete')`).run(archive.floor_id);
   const entry = db.prepare('INSERT INTO timeline_entries (room_id, occurred_on, title, body) VALUES (?,?,?,?)')
     .run(room.lastInsertRowid, input.date, 'Legacy panel entry', '');
-  db.exec("DELETE FROM rooms WHERE workspace = 'biweekly'; PRAGMA user_version = 7");
+  db.exec("DELETE FROM buildings WHERE id = 'writing'; DELETE FROM rooms WHERE workspace IN ('biweekly','module-catalog'); PRAGMA user_version = 7");
   const merged = readCity().records.find(({ id }) => id === 'projects').floors[0];
-  assert.deepEqual(merged.rooms.map(({ slug }) => slug), ['archive']);
+  assert.deepEqual(merged.rooms.map(({ slug }) => slug), ['archive', 'servers']);
   assert.equal(db.prepare('SELECT room_id FROM timeline_entries WHERE id = ?').get(entry.lastInsertRowid).room_id, archive.id);
   assert.equal(db.prepare('PRAGMA foreign_key_check').get(), undefined);
 } finally {

@@ -1,6 +1,15 @@
 ---
 import Icon from './Icon.astro';
-interface Props { id?: string; }
-const { id } = Astro.props;
+import WorldMark from './WorldMark.astro';
+interface Props { id?: string; placement?: 'edge' | 'header'; brand?: boolean; }
+const { id, placement = 'edge', brand = false } = Astro.props;
+const atTop = placement === 'header';
 ---
-<a class="module-handle city-return" id={id} href="/" aria-label="Back to city"><Icon name="arrow" size={15} /><small>CITY</small></a>
+<a class:list={atTop ? ['city-home-link', brand && 'city-home-brand'] : ['module-handle', 'city-return']} id={id} href="/"
+  data-city-home aria-label={atTop ? 'Back to city homepage' : 'Back to city'}>
+  <Icon name="arrow" size={atTop ? 17 : 15} />
+  {atTop ? <>
+    {brand && <WorldMark size={23} />}
+    <span>{brand && <strong>White Night City</strong>}Back to City</span>
+  </> : <small>CITY</small>}
+</a>

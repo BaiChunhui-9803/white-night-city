@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempDisposableSync, utimesSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { chooseExperimentServer, experimentServerCapacity } from '../src/data/experiment-routing.ts';
+import { advertisedTaskTypes, builtInTaskTypes, legacySmacSubmission, parseExperimentTask } from '../src/data/experiment-task-types.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { experimentProjectHref, experimentProjectPanels } from '../src/data/experiment-project-links.ts';
+import { experimentRecords, groupExperimentRecords, requestRecordKey } from '../src/data/experiment-groups.ts';
+import {
+  assignExperimentGroup, changePendingExperiment, claimExperimentRequest, listExperimentRequests, queuePlannedExperiment,
+  readExperimentGroups, saveExperimentGroup, saveExperimentRequest, settleExperimentRequest,
+} from '../src/studio/experiment-dispatch-store.ts';
+import { codexExperimentConversations, dispatchDatabase } from '../src/studio/dispatch-db.ts';
+import { experimentCodexReferences } from '../src/studio/experiment-codex-links.ts';
+import { experimentConsoleConfigs } from '../src/studio/experiment-console-config.ts';
+import { configuredDispatchOrder, saveRegisteredServer, setDispatchOrder } from '../src/studio/experiment-server-management.ts';
+
+const root = resolve('work');
+mkdirSync(root, { recursive: true });
+using temporary = mkdtempDisposableSync(join(root, 'experiment-routing-'));
+process.env.WNC_CONTENT_DIR = temporary.path;
+
+const oldTraining = { id: 'wnc_' + '1'.repeat(32), map: '3s5z', algorithm: 'mappo', mode: 'train', label: 'fixture',
+  seeds: [1], steps: 9600, allow_mmm2_training: false };
+const spec = parseExperimentTask(oldTraining, builtInTaskTypes);
+const order = ['gpu', 'cpu'];
+const project = { repository: 'BaiChunhui-9803/HRL-IMCBS', panel: 'hrl-imcbs-state-encoding' };
+const request = saveExperimentRequest(spec, order, project);
+assert.deepEqual(saveExperimentRequest(spec, order, project), request);
+assert.equal(saveExperimentRequest(spec, [...order].reverse(), project), null);
+assert.equal(request.state, 'waiting');
+
+const scheduler = { verified: true, paused: false, managed: false };
+const gpu = { id: 'gpu', device: 'gpu', type: 'legacy', snapshot: { connection: 'online', scheduler,
+  jobs: [], resources: { availableGpus: 1, cpu: { tone: 'green' }, memory: { tone: 'green' }, disk: { tone: 'green' } } } };
+const cpu = { id: 'cpu', device: 'cpu', type: 'ssh', snapshot: { connection: 'online', scheduler,
+  admission: { device: 'cpu', available: true, recipes: [{ algorithm: 'mappo', maps: ['3s5z'], modes: ['train'] }] } } };
+assert.equal(chooseExperimentServer(request, [cpu, gpu], new Set()).id, 'gpu');
+const rack = { ...gpu, snapshot: { ...gpu.snapshot, scheduler: { ...scheduler, workers: 3 },
+  jobs: [{ status: 'QUEUED' }], resources: { ...gpu.snapshot.resources, availableGpus: 4 } } };
+assert.equal(experimentServerCapacity(rack), 2);
+assert.equal(chooseExperimentServer(request, [gpu, cpu], new Set(['gpu'])).id, 'cpu');
+assert.equal(chooseExperimentServer({ ...request, preference: ['gpu'] }, [gpu, cpu], new Set(['gpu'])), null);
+const occupied = { ...gpu, snapshot: { ...gpu.snapshot, resources: { ...gpu.snapshot.resources, availableGpus: 0 } } };
+assert.equal(chooseExperimentServer(request, [occupied, cpu], new Set()).id, 'cpu');
+assert.equal(chooseExperimentServer({ ...request, spec: { ...spec, parameters: { ...spec.parameters, map: 'MMM' } } }, [occupied, cpu], new Set()), null);
+const managed = { ...gpu, snapshot: { ...gpu.snapshot, scheduler: { ...scheduler, managed: true } } };
+assert.equal(chooseExperimentServer(request, [managed, cpu], new Set()).id, 'cpu');
+
+assert.equal(claimExperimentRequest(spec.id, 'gpu', 'original'), true);
+assert.equal(claimExperimentRequest(spec.id, 'cpu', 'other'), false);
+assert.equal(settleExperimentRequest(spec.id, 'gpu', 'review', 'No receipt'), true);
+assert.equal(changePendingExperiment(spec.id, 'review', 'waiting'), true);
+assert.equal(changePendingExperiment(spec.id, 'waiting', 'cancelled'), false);
+const pinned = listExperimentRequests()[0];
+assert.equal(pinned.target, 'gpu');
+assert.equal(pinned.targetKey, 'original');
+assert.equal(chooseExperimentServer(pinned, [occupied, cpu], new Set()), null);
+assert.equal(claimExperimentRequest(spec.id, 'gpu', 'reconfigured'), false);
+assert.equal(settleExperimentRequest(spec.id, 'gpu', 'submitted'), true);
+assert.equal(listExperimentRequests()[0].state, 'submitted');
+
+const link = new URL(experimentProjectHref(project, true), 'http://localhost');
+assert.equal(link.searchParams.get('repository'), project.repository);
+assert.equal(link.searchParams.get('experiment'), project.panel);
+assert.equal(link.hash, '#laboratory/records/archive');
+assert(experimentProjectPanels(project.repository).some(({ id }) => id === project.panel));
+const db = new DatabaseSync(join(temporary.path, 'experiment-dispatch.sqlite'));
+const historical = { ...oldTraining, id: 'wnc_' + '2'.repeat(32), label: '', seeds: [3, 1] };
+db.prepare("INSERT INTO experiment_requests VALUES (?,?,?,NULL,'waiting',NULL,NULL,'',1,1)")
+  .run(historical.id, JSON.stringify(historical), '["gpu"]');
+db.close();
+const carried = listExperimentRequests().find(({ spec }) => spec.id === historical.id);
+assert.equal(carried.spec.title, historical.id);
+assert.equal(legacySmacSubmission(carried.spec).label, '');
+assert.deepEqual(legacySmacSubmission(carried.spec).seeds, [1, 3]);
+assert.equal(saveExperimentRequest(parseExperimentTask(historical, builtInTaskTypes), ['gpu'], null).spec.title, historical.id);
+
+const custom = advertisedTaskTypes([{ id: 'dataset-check', label: 'Dataset check', fields: [
+  { key: 'dataset', label: 'Dataset', type: 'text', required: true },
+  { key: 'limit', label: 'Sample limit', type: 'integer', min: 1, max: 5 },
+  { key: 'summary', label: 'Write summary', type: 'boolean' },
+] }]);
+const generic = parseExperimentTask({ id: 'wnc_' + '3'.repeat(32), title: 'Review dataset',
+  taskType: 'dataset-check', parameters: { dataset: 'bench-a', limit: 3, summary: false } }, [...builtInTaskTypes, ...custom]);
+assert.equal(legacySmacSubmission(generic), null);
+assert.equal(saveExperimentRequest(generic, [], project).state, 'planned');
+assert.equal(queuePlannedExperiment(generic.id, ['cpu']), true);
+assert.equal(queuePlannedExperiment(generic.id, ['gpu']), false);
+const genericRequest = listExperimentRequests().find(({ spec }) => spec.id === generic.id);
+assert.equal(genericRequest.state, 'waiting');
+assert.equal(chooseExperimentServer({ ...genericRequest, preference: ['gpu'] }, [gpu], new Set()), null);
+const genericWorker = { ...cpu, snapshot: { ...cpu.snapshot, admission: { ...cpu.snapshot.admission, taskTypes: custom } } };
+assert.equal(chooseExperimentServer(genericRequest, [genericWorker], new Set()).id, 'cpu');
+assert.throws(() => parseExperimentTask({ ...generic, parameters: { dataset: 'bench-a', command: 'unexpected' } }, custom), /parameters/);
+assert.throws(() => parseExperimentTask({ ...generic, parameters: { dataset: 'bench-a', limit: 6 } }, custom), /Sample limit/);
+assert.deepEqual(parseExperimentTask({ id: 'wnc_' + '4'.repeat(32), title: 'Review notes', taskType: 'general' }, builtInTaskTypes).parameters, {});
+
+const run = (id, provider, registeredAt, endedAt = null) => ({ id, provider, status: 'COMPLETE', archived: false,
+  times: { registeredAt, startedAt: registeredAt, trainingAt: null, endedAt } });
+const first = run('kiting_r01_mappo_20261028', 'server_ssh', '2026-10-28T01:32:00Z');
+const second = run('cpu_kiting_r01_mappo_20261028_recovery', 'cpu_kiting_20261028', '2026-10-28T08:33:00Z', '2026-10-29T09:00:00Z');
+const later = run('kiting_r01_mappo_20261031', 'server_ssh', '2026-10-31T01:32:00Z');
+const plannedReceipt = run(spec.id, 'server_ssh', '2026-11-01T01:32:00Z');
+const groupedBoard = { requests: listExperimentRequests(), ...readExperimentGroups(), servers: [
+  { ...gpu, snapshot: { ...gpu.snapshot, jobs: [second, first, later, plannedReceipt], archives: [{ ...second, archived: true }] } },
+] };
+const records = experimentRecords(groupedBoard, 'queue');
+assert.equal(records.filter(({ key }) => key === requestRecordKey(spec.id)).length, 1, 'A dispatch receipt replaces its local request row');
+
+const thread = '01a1eb6e-5e4f-7d02-a459-636f8ddcd015';
+const activity = dispatchDatabase();
+activity.prepare("INSERT INTO codex_tasks (id, title, category) VALUES (?, ?, 'research')").run(thread, 'Kiting experiments');
+activity.close();
+process.env.WNC_CODEX_HOME = join(temporary.path, 'codex');
+const files = join(process.env.WNC_CODEX_HOME, 'sessions');
+mkdirSync(files, { recursive: true });
+const turn = '01a1eb6e-4e8f-7d02-a459-636f8ddcd014';
+const log = join(files, `rollout-2026-10-28T01-32-00-${thread}.jsonl`);
+const event = (timestamp, type, payload) => JSON.stringify({ timestamp, type, payload });
+writeFileSync(log, [
+  event('2026-10-28T01:31:55Z', 'session_meta', { id: thread }),
+  event('2026-10-28T01:31:56Z', 'event_msg', { type: 'task_started', turn_id: turn }),
+  event('2026-10-28T01:31:57Z', 'event_msg', { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: '补训并核对恢复结果' }] } }),
+  event('2026-10-28T01:32:01Z', 'event_msg', { type: 'item_completed', item: { type: 'CommandExecution', exit_code: 0, aggregated_output: `registered ${first.id}` } }),
+  event('2026-10-29T08:30:00Z', 'event_msg', { type: 'item_completed', item: { type: 'CommandExecution', exit_code: 0, aggregated_output: `status ${second.id}\n${later.id}-copy` } }),
+  event('2026-10-29T08:30:01Z', 'event_msg', { type: 'task_complete', last_agent_message: '已核对运行记录' }), '',
+].join('\n'));
+utimesSync(log, new Date('2026-10-29T08:31:00Z'), new Date('2026-10-29T08:31:00Z'));
+groupedBoard.codexReferences = await experimentCodexReferences(records);
+const conversation = groupExperimentRecords(groupedBoard, records).find(({ kind }) => kind === 'conversation');
+assert.equal(conversation.title, 'Kiting experiments');
+assert.deepEqual(conversation.records.map(({ job }) => job.id), [first.id, second.id]);
+assert.equal(conversation.end, Date.parse('2026-10-29T09:00:00Z'));
+const keys = conversation.records.map(({ key }) => key);
+assert.equal(groupedBoard.codexReferences[keys[0]].question, '补训并核对恢复结果');
+assert.equal(groupedBoard.codexReferences[keys[0]].method, 'receipt');
+assert.equal(groupedBoard.codexReferences[keys[1]].method, 'reference');
+assert.equal(groupedBoard.codexReferences[keys[1]].answer, '已核对运行记录');
+const group = saveExperimentGroup({ title: 'Kiting follow-up', purpose: 'Compare recovery runs', conversationId: thread }, keys);
+assert.deepEqual(codexExperimentConversations([thread]).map(({ id, title }) => [id, title]), [[thread, 'Kiting experiments']]);
+let organized = { ...groupedBoard, ...readExperimentGroups() };
+assert.equal(groupExperimentRecords(organized, experimentRecords(organized, 'archive'))[0].group.id, group);
+assert.equal(groupExperimentRecords(organized, experimentRecords(organized, 'queue')).find(({ group: item }) => item?.id === group).records.length, 2);
+const draft = parseExperimentTask({ id: 'wnc_' + '5'.repeat(32), title: 'Check the saved results', taskType: 'general' }, builtInTaskTypes);
+saveExperimentRequest(draft, [], null, group);
+assert.equal(readExperimentGroups().groupMembership[requestRecordKey(draft.id)], group);
+assert.equal(assignExperimentGroup(null, [keys[0]]), true);
+organized = { ...groupedBoard, ...readExperimentGroups() };
+assert.equal(groupExperimentRecords(organized, experimentRecords(organized, 'queue')).find(({ group: item }) => item?.id === group).records.length, 1);
+
+const cpuSettings = { id: 'cpu-check', label: 'CPU test', device: 'cpu', auth: 'key', host: 'cpu-alias', port: '', username: '', worker: '', config: '' };
+assert.deepEqual(await saveRegisteredServer(cpuSettings), { id: 'cpu-check' });
+assert.equal(experimentConsoleConfigs().find(({ id }) => id === 'cpu-check').worker, null);
+assert.throws(() => setDispatchOrder(['cpu-check']), /worker/);
+const deployed = { ...cpuSettings, edit: true, worker: '/home/user/worker.py', config: '/home/user/config.json' };
+await saveRegisteredServer(deployed);
+assert.deepEqual(setDispatchOrder(['cpu-check']).order, ['cpu-check']);
+assert.deepEqual(configuredDispatchOrder(), ['cpu-check']);
+assert.deepEqual(setDispatchOrder([]).order, []);
+await assert.rejects(() => saveRegisteredServer({ ...deployed, host: '-oProxyCommand=foo' }), /SSH address/);
+console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, and persisted priorities.');

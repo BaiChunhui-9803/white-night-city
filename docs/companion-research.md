@@ -11,7 +11,7 @@
 
 ## 白夜城的首版规则
 
-陪伴房间位于 **After Hours → Outpost → B01 Records → Companion**，从城市点击 Outpost 可直达。默认是一只名叫 Moth 的白猫，名字可修改。房间使用 Phaser 3 渲染像素地图。点击或轻触地板可移动，聚焦地图后也可用方向键。小猫用朝向和步态帧表现移动，招呼会切换姿势。成长区用同一刻度的三根柱显示 Focus、Momentum 和 Bond，等级条列出到下一等级还需的 XP。
+陪伴房间位于 **After Hours → Outpost → Companion & connections → Companion**，从城市点击 Outpost 可直达。默认是一只名叫 Moth 的白猫，名字可修改。房间使用 Phaser 3 渲染像素地图。点击或轻触地板可移动，聚焦地图后也可用方向键。小猫用朝向和步态帧表现移动，招呼会切换姿势。成长区用同一刻度的三根柱显示 Focus、Momentum 和 Bond，等级条列出到下一等级还需的 XP。
 
 | 行动 | 成长反馈 |
 | --- | --- |

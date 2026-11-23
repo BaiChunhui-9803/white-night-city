@@ -2,10 +2,11 @@ import '../styles/dispatch.css';
 import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, validDay,
   type AgendaItem, type Dates, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
 import type { WorkReport } from '../data/dispatch-work';
-import { activeBiweeklyPeriod, biweeklyChangeKey } from '../data/biweekly';
+import { activeBiweeklyPeriod, biweeklyChangeKey, biweeklyPeriodLimit, parseBiweeklyPeriodId } from '../data/biweekly';
 import type { PersonalDirection } from '../data/dispatch-directions';
 import { codexRecency, recencyScale } from '../data/codex-recency';
 import { agencyScene, sceneHash } from '../data/interiors';
+import { dispatchActivityTargets } from '../data/module-catalog';
 import { refreshLabel, refreshServices, type RefreshControl, type RefreshService } from '../data/refresh';
 import { element } from '../scripts/render-record';
 import { setPageQuery } from '../scripts/copy-link';
@@ -17,11 +18,13 @@ import { activityTotals, createDirections, personalOptions } from './dispatch-di
 import { showTraining } from './dispatch-training-ui';
 import { createWorkAnalysis } from './dispatch-work-ui';
 import { onRefreshSettingsChange, readAgencyState } from './refresh-client';
+import { relayButton } from './relay-control';
 
 const endpoint = '/studio/dispatch.json';
 const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const beijingTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 type Panel = 'activity' | 'agenda' | 'training';
+type CodexRange = { kind: 'current' } | { kind: 'period'; id: number } | { kind: 'dates'; dates: Dates };
 
 function makeButton(text: string, action: () => void, emphasized = false) {
   const button = element('button', emphasized ? 'dispatch-button dispatch-primary' : 'dispatch-button', text);
@@ -45,10 +48,14 @@ export function mountDispatch(board: HTMLElement) {
     <div class="dispatch-toolbar">
       <h3 class="dispatch-codex-heading" data-codex-heading>Codex activity</h3>
       <form class="dispatch-range" aria-label="Codex date range">
+        <div class="dispatch-period-nav" role="group" aria-label="Biweekly period navigation">
+          <button type="button" data-period-previous class="dispatch-button" aria-label="Previous biweekly period" title="Previous biweekly period" disabled>‹</button>
+          <button type="button" data-range-preset class="dispatch-button">Current biweekly period</button>
+          <button type="button" data-period-next class="dispatch-button" aria-label="Next biweekly period" title="Next biweekly period" disabled>›</button>
+        </div>
         <label>From <input name="from" type="date" required /></label>
         <label>To <input name="to" type="date" required /></label>
         <button type="submit" class="dispatch-button">Apply dates</button>
-        <button type="button" data-range-preset class="dispatch-button">Current biweekly period</button>
       </form>
       <div class="dispatch-month" data-training-month hidden></div>
       <div class="dispatch-actions"></div>
@@ -68,15 +75,23 @@ export function mountDispatch(board: HTMLElement) {
   const status = frame.querySelector<HTMLElement>('.dispatch-status')!;
   const fromInput = datesForm.elements.namedItem('from') as HTMLInputElement;
   const toInput = datesForm.elements.namedItem('to') as HTMLInputElement;
+  const previousPeriod = datesForm.querySelector<HTMLButtonElement>('[data-period-previous]')!;
+  const nextPeriod = datesForm.querySelector<HTMLButtonElement>('[data-period-next]')!;
+  const currentPeriod = datesForm.querySelector<HTMLButtonElement>('[data-range-preset]')!;
   const lifetime = new AbortController();
   const now = portalDay();
-  let codexDates: Dates = activeBiweeklyPeriod(new Map(), now);
   const currentMonth = now.slice(0, 7);
   const view = new URLSearchParams(location.search);
+  const focus = view.get('focus');
+  let pendingFocus = focus && Object.hasOwn(dispatchActivityTargets, focus)
+    ? dispatchActivityTargets[focus as keyof typeof dispatchActivityTargets] : null;
   const requestedFrom = view.get('from') ?? '', requestedTo = view.get('to') ?? '';
-  let customDates = validDay(requestedFrom) && validDay(requestedTo) && requestedFrom <= requestedTo
+  const requestedPeriod = parseBiweeklyPeriodId(view.get('period'));
+  const hasCustomDates = validDay(requestedFrom) && validDay(requestedTo) && requestedFrom <= requestedTo
     && dateCount({ from: requestedFrom, to: requestedTo }) <= 366;
-  if (customDates) codexDates = { from: requestedFrom, to: requestedTo };
+  let codexRange: CodexRange = requestedPeriod !== undefined ? { kind: 'period', id: requestedPeriod }
+    : hasCustomDates ? { kind: 'dates', dates: { from: requestedFrom, to: requestedTo } } : { kind: 'current' };
+  let codexDates: Dates = codexRange.kind === 'dates' ? codexRange.dates : activeBiweeklyPeriod(new Map(), now);
   const initialView = view.get('view');
   let panel: Panel = initialView === 'training' || initialView === 'agenda' ? initialView : 'activity';
   const requestedMonth = view.get('month') ?? '';
@@ -88,7 +103,7 @@ export function mountDispatch(board: HTMLElement) {
   let state: DispatchState | null = null;
   let closeActivity: (() => void) | undefined;
   let tickAgenda: (() => void) | undefined;
-  let sequence = 0, pending = false, readingSaved = false;
+  let sequence = 0, pending = false, loading = false;
   let tasksOpen = false;
   let chartGroup: TaskCategory | null = null;
   let refreshControls: RefreshControl[] = [];
@@ -98,6 +113,19 @@ export function mountDispatch(board: HTMLElement) {
   let directionRevision = 0;
   const personal = createDirections(frame, request, updateDirectionFields, say);
   const workAnalysis = createWorkAnalysis(personal.progress);
+  let workForRelay: { dates: Dates; report: WorkReport } | undefined;
+  const sameRange = (a?: Dates, b?: Dates) => !!a && !!b && a.from === b.from && a.to === b.to;
+  const sendCodex = relayButton(async () => {
+    const source = workForRelay, board = state;
+    if (!source || !board || !sameRange(source.dates, board.dates)) throw new Error('Wait for the overview and timeline to finish loading.');
+    const { codexRelayCapture } = await import('./relay-captures');
+    return codexRelayCapture(board.dates, board.tasks, source.report);
+  }, 'dispatch-button', 'Add activity to tray');
+
+  function updateRelay() {
+    sendCodex.disabled = panel !== 'activity' || !sameRange(state?.dates, workForRelay?.dates);
+    sendCodex.title = sendCodex.disabled ? 'Wait for the selected dates and timeline to load' : 'Capture this overview and timeline';
+  }
 
   const policy = (id: RefreshService) => refreshControls.find((control) => control.id === id) ?? refreshServices[id];
 
@@ -107,8 +135,42 @@ export function mountDispatch(board: HTMLElement) {
   }
 
   function updateAddress() {
+    const dates = panel === 'activity' && codexRange.kind === 'dates' ? codexRange.dates : null;
     setPageQuery({ view: panel, month: panel === 'training' ? trainingMonth : panel === 'agenda' ? agendaMonth : null,
-      from: panel === 'activity' && customDates ? codexDates.from : null, to: panel === 'activity' && customDates ? codexDates.to : null });
+      from: dates?.from ?? null, to: dates?.to ?? null,
+      period: panel === 'activity' && codexRange.kind === 'period' ? String(codexRange.id) : null });
+  }
+
+  function rangeParameters(): Record<string, string> {
+    if (codexRange.kind === 'period') return { period: String(codexRange.id) };
+    if (codexRange.kind === 'dates') return { ...codexRange.dates };
+    return {};
+  }
+
+  function browsingPeriod() {
+    if (codexRange.kind === 'period') return codexRange.id;
+    if (codexRange.kind === 'current') return state?.currentPeriod?.id;
+    if (state?.dates.from === codexRange.dates.from && state.dates.to === codexRange.dates.to) return state.selectedPeriod?.id;
+  }
+
+  function updatePeriodNavigation() {
+    const id = browsingPeriod();
+    previousPeriod.disabled = id === undefined || Math.abs(id - 1) > biweeklyPeriodLimit;
+    nextPeriod.disabled = id === undefined || Math.abs(id + 1) > biweeklyPeriodLimit;
+    currentPeriod.setAttribute('aria-pressed', String(codexRange.kind === 'current'));
+  }
+
+  function selectCodexRange(range: CodexRange, message: string) {
+    codexRange = range;
+    updatePeriodNavigation();
+    updateAddress();
+    refresh(message);
+  }
+
+  function stepPeriod(offset: number) {
+    const period = browsingPeriod();
+    if (period === undefined || Math.abs(period + offset) > biweeklyPeriodLimit) return;
+    selectCodexRange({ kind: 'period', id: period + offset }, 'Loading biweekly period…');
   }
 
   function updateDirectionFields(directions: PersonalDirection[], palette: PersonalDirection[], assignments?: Record<string, string | null>) {
@@ -143,15 +205,25 @@ export function mountDispatch(board: HTMLElement) {
 
   async function syncWorkAnalysis(dates: Dates, force = false) {
     const ticket = ++workSequence;
+    if (!sameRange(workForRelay?.dates, dates)) workForRelay = undefined;
+    updateRelay();
     workAnalysis.pending(dates);
     const query = new URLSearchParams({ view: 'work-analysis', ...dates });
     if (force) query.set('refresh', '1');
     const current = () => !lifetime.signal.aborted && panel === 'activity' && ticket === workSequence && dates === codexDates;
     try {
       const result = await request<WorkReport>('?' + query.toString());
-      if (current()) workAnalysis.update(result);
+      if (current()) {
+        workForRelay = { dates, report: result };
+        workAnalysis.update(result);
+        updateRelay();
+      }
     } catch (error) {
-      if (current()) workAnalysis.fail(error instanceof Error ? error.message : 'Work-weighted activity is unavailable.');
+      if (current()) {
+        workForRelay = undefined;
+        workAnalysis.fail(error instanceof Error ? error.message : 'Work-weighted activity is unavailable.');
+        updateRelay();
+      }
     }
   }
 
@@ -177,38 +249,39 @@ export function mountDispatch(board: HTMLElement) {
 
   async function load({ background = false } = {}) {
     const ticket = ++sequence;
+    loading = true;
     const directionsAtStart = directionRevision;
-    const dates = panel === 'training' ? calendarGrid(trainingMonth) : panel === 'activity' && customDates ? codexDates : undefined;
-    const query = new URLSearchParams({ view: panel, ...dates });
-    const current = await request<DispatchState>('?' + query.toString());
-    if (lifetime.signal.aborted || ticket !== sequence
-      || (background && (personal.saving || directionsAtStart !== directionRevision))) return false;
-    trainingConfigured = current.training.configured;
-    if (panel === 'activity' && !customDates) {
-      const next = current.dates;
-      if (!state || !background || codexDates.from !== next.from || codexDates.to !== next.to) {
-        codexDates = next;
+    const params = panel === 'training' ? calendarGrid(trainingMonth) : panel === 'activity' ? rangeParameters() : {};
+    const query = new URLSearchParams({ view: panel, ...params });
+    try {
+      const current = await request<DispatchState>('?' + query.toString());
+      if (lifetime.signal.aborted || ticket !== sequence
+        || (background && (personal.saving || directionsAtStart !== directionRevision))) return false;
+      trainingConfigured = current.training.configured;
+      if (panel === 'activity' && (!state || !background || codexDates.from !== current.dates.from || codexDates.to !== current.dates.to)) {
+        codexDates = current.dates;
         updateDateInputs();
       }
-    }
-    const changed = !state || (panel === 'activity' ? JSON.stringify(state.tasks) !== JSON.stringify(current.tasks)
-      || JSON.stringify(state.directions) !== JSON.stringify(current.directions) || JSON.stringify(state.palette) !== JSON.stringify(current.palette)
-      || state.currentPeriod?.id !== current.currentPeriod?.id || state.currentPeriod?.from !== current.currentPeriod?.from
-      || state.currentPeriod?.to !== current.currentPeriod?.to || state.dates.from !== current.dates.from || state.dates.to !== current.dates.to
-      : JSON.stringify(state.training) !== JSON.stringify(current.training));
-    if (panel === 'activity' && (!background || changed || state?.reviewed?.at !== current.reviewed?.at)) {
-      void syncWorkAnalysis(codexDates);
-      void personal.load();
-    }
-    if (background && state && (content.querySelector('select:focus') || !changed)) {
-      state.reviewed = current.reviewed;
-      updateCodexScan(state.reviewed);
-      updateRecency();
+      const changed = !state || (panel === 'activity' ? JSON.stringify(state.tasks) !== JSON.stringify(current.tasks)
+        || JSON.stringify(state.directions) !== JSON.stringify(current.directions) || JSON.stringify(state.palette) !== JSON.stringify(current.palette)
+        || state.currentPeriod?.id !== current.currentPeriod?.id || state.currentPeriod?.from !== current.currentPeriod?.from
+        || state.currentPeriod?.to !== current.currentPeriod?.to || state.selectedPeriod?.id !== current.selectedPeriod?.id
+        || state.dates.from !== current.dates.from || state.dates.to !== current.dates.to
+        : JSON.stringify(state.training) !== JSON.stringify(current.training));
+      if (panel === 'activity' && (!background || changed || state?.reviewed?.at !== current.reviewed?.at)) {
+        void syncWorkAnalysis(codexDates);
+        void personal.load();
+      }
+      if (background && state && (content.querySelector('select:focus') || !changed)) {
+        state.reviewed = current.reviewed;
+        updateCodexScan(state.reviewed);
+        updateRecency();
+        return true;
+      }
+      state = current;
+      render();
       return true;
-    }
-    state = current;
-    render();
-    return true;
+    } finally { if (ticket === sequence) loading = false; }
   }
 
   async function act<T>(body: Record<string, unknown>, waiting: string, done: (result: T) => string, after?: () => void) {
@@ -237,15 +310,13 @@ export function mountDispatch(board: HTMLElement) {
   }
 
   async function readSavedBoard() {
-    if (panel === 'agenda' || pending || personal.saving || readingSaved || document.visibilityState !== 'visible' || lifetime.signal.aborted) return;
-    readingSaved = true;
+    if (panel === 'agenda' || pending || personal.saving || loading || document.visibilityState !== 'visible' || lifetime.signal.aborted) return;
     try { await load({ background: true }); }
     catch { /* Keep the last displayed result until the next read. */ }
-    finally { readingSaved = false; }
   }
 
   function syncCodex() {
-    void act<{ files: number; turns: number; partial: boolean }>({ action: 'sync-codex', ...(customDates ? codexDates : {}) },
+    void act<{ files: number; turns: number; partial: boolean }>({ action: 'sync-codex', ...rangeParameters() },
       'Checking saved Codex sessions…',
       (result) => result.files + ' files checked · ' + result.turns + ' turns read'
         + (result.partial ? ' · Partial scan' : ''));
@@ -282,6 +353,7 @@ export function mountDispatch(board: HTMLElement) {
     updateCodexScan(data.reviewed);
     content.append(workAnalysis.details);
     const details = element('details', 'dispatch-details');
+    details.dataset.dispatchTaskList = '';
     details.open = tasksOpen;
     details.addEventListener('toggle', () => { if (details.isConnected) tasksOpen = details.open; });
     details.append(element('summary', '', 'Tasks and categories'));
@@ -409,12 +481,14 @@ export function mountDispatch(board: HTMLElement) {
     toolbar.hidden = panel === 'agenda';
     codexHeading.hidden = !activity;
     datesForm.hidden = !activity;
+    if (activity) updatePeriodNavigation();
     monthTools.hidden = panel !== 'training';
     for (const button of frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]')) {
       button.setAttribute('aria-pressed', String(button.dataset.panel === panel));
     }
     actions.replaceChildren();
-    if (activity) actions.append(makeButton('Sync Codex', syncCodex, true));
+    updateRelay();
+    if (activity) actions.append(makeButton('Sync Codex', syncCodex, true), sendCodex);
     if (panel === 'training') trainingToolbar();
     tickAgenda = undefined;
     content.replaceChildren();
@@ -423,12 +497,25 @@ export function mountDispatch(board: HTMLElement) {
     else if (panel === 'training' && state) {
       showTraining(content, state, trainingMonth, (day) => request<TrainingDayDetail>('', { action: 'training-detail', day }));
     }
+    const destination = activity && pendingFocus ? frame.querySelector<HTMLElement>(pendingFocus) : null;
+    if (destination) {
+      pendingFocus = null;
+      if (destination instanceof HTMLDetailsElement) destination.open = true;
+      requestAnimationFrame(() => {
+        if (!destination.isConnected) return;
+        destination.tabIndex = -1;
+        destination.focus({ preventScroll: true });
+        destination.scrollIntoView({ block: 'start' });
+      });
+    }
   }
 
   frame.querySelectorAll<HTMLElement>('.dispatch-tabs [data-panel]').forEach((button) => button.addEventListener('click', () => {
     const selected = button.dataset.panel as Panel;
     if (selected === panel) return;
     panel = selected;
+    pendingFocus = null;
+    setPageQuery({ focus: null });
     state = null;
     updateAddress();
     render();
@@ -440,16 +527,11 @@ export function mountDispatch(board: HTMLElement) {
       say('Choose a date range of up to 366 days.', true);
       return;
     }
-    codexDates = { from: fromInput.value, to: toInput.value };
-    customDates = true;
-    updateAddress();
-    refresh('Loading date range…');
+    selectCodexRange({ kind: 'dates', dates: { from: fromInput.value, to: toInput.value } }, 'Loading date range…');
   });
-  frame.querySelector('[data-range-preset]')?.addEventListener('click', () => {
-    customDates = false;
-    updateAddress();
-    refresh('Loading current biweekly period…');
-  });
+  previousPeriod.addEventListener('click', () => stepPeriod(-1));
+  nextPeriod.addEventListener('click', () => stepPeriod(1));
+  currentPeriod.addEventListener('click', () => selectCodexRange({ kind: 'current' }, 'Loading current biweekly period…'));
   const refreshVisiblePanel = () => {
     if (document.visibilityState !== 'visible') return;
     if (panel === 'agenda') tickAgenda?.();
@@ -462,7 +544,7 @@ export function mountDispatch(board: HTMLElement) {
   onRefreshSettingsChange(() => void loadRefreshPolicy(), lifetime.signal);
   void loadRefreshPolicy();
   const savedTimer = setInterval(refreshVisiblePanel, 20_000);
-  if (customDates) updateDateInputs();
+  if (codexRange.kind === 'dates') updateDateInputs();
   render();
   if (panel === 'activity' && view.get('directions') === '1') personal.open();
   refresh('Connecting to local Dispatch data…');

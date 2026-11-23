@@ -2,8 +2,7 @@ import { constructionLabels, sceneHash, type CityRecord, type ConstructionStage,
 import { element, renderRecord } from './render-record';
 
 const dateFormat = new Intl.DateTimeFormat('en', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const floorNumber = (floor: Floor) => 'B' + String(floor.level).padStart(2, '0');
-const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', biweekly: 'Period calendar', companion: 'Habitat', record: 'Record room', reserved: 'Reserved' } as const;
+const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', biweekly: 'Period calendar', 'module-catalog': 'Report exports', companion: 'Habitat', 'experiment-console': 'Server operations', roadmaps: 'Diagram editor', 'report-builder': 'Report assembly', record: 'Record room', reserved: 'Reserved' } as const;
 const stairs = '<svg viewBox="0 0 84 164" aria-hidden="true" preserveAspectRatio="none"><path d="M5 155h12v-16h12v-16h12v-16h12V91h12V75h12m-72 63 67-83M7 115l63-78M8 146v-35m25 4V82m25 2V52m20 18V35M2 157h81"/><path d="M8 18h66m-52 0v13m39-13v13"/></svg>';
 
 function stageSign(status: ConstructionStage) {
@@ -53,23 +52,23 @@ export class Interior {
     this.building = building;
     this.stage.dataset.interiorView = building.layout === 'board' ? 'board' : room?.kind ?? 'basement';
     this.stage.style.setProperty('--room-accent', building.accent);
-    this.floors.replaceChildren(...building.floors.map((item) => {
-      const link = sceneLink('', { building: building.id, floor: item.slug }, 'floor-link');
-      link.append(element('span', 'floor-number', floorNumber(item)), element('span', '', item.title));
-      link.title = constructionLabels[item.stage];
-      return link;
-    }));
+    this.floors.replaceChildren(...building.floors.map((item) =>
+      sceneLink(item.title, { building: building.id, floor: item.slug }, 'floor-link')));
     const location = this.setLocation(building, floor, room);
 
     this.content.replaceChildren();
     if (building.layout === 'board') {
       this.showBoard(building);
     } else if (room && floor) {
-      if (room.kind === 'timeline') this.showWall(room, floor);
+      if (room.kind === 'timeline') this.showWall(room);
       else if (room.kind === 'skills') this.showSkills(room);
       else if (room.kind === 'agency') this.showAgency(room);
       else if (room.kind === 'biweekly') this.showBiweekly(room);
+      else if (room.kind === 'module-catalog') this.showModuleCatalog(room);
       else if (room.kind === 'companion') this.showCompanion();
+      else if (room.kind === 'experiment-console') this.showExperimentConsole(room);
+      else if (room.kind === 'roadmaps') this.showRoadmaps(room);
+      else if (room.kind === 'report-builder') this.showReportBuilder(room);
       else if (room.kind === 'reserved') this.showReserved(room);
       else {
         renderRecord(building, this.content);
@@ -101,7 +100,7 @@ export class Interior {
     const path = { building: building.id, floor: floor?.slug, room: room?.slug };
     this.path = path;
     const trail: { title: string; path: ScenePath }[] = [{ title: building.name, path: { building: building.id } }];
-    if (floor) trail.push({ title: floorNumber(floor) + ' ' + floor.title, path: { building: building.id, floor: floor.slug } });
+    if (floor) trail.push({ title: floor.title, path: { building: building.id, floor: floor.slug } });
     if (room) trail.push({ title: room.title, path });
     this.breadcrumb.replaceChildren(...trail.map((part, index) => {
       const current = index === trail.length - 1;
@@ -141,6 +140,58 @@ export class Interior {
         if (view.isConnected) this.closeRoom = mountBiweekly(view);
       }).catch(() => { if (view.isConnected) view.append(element('p', '', 'The calendar could not be loaded.')); });
     }
+  }
+
+  private showModuleCatalog(room: Room) {
+    const view = element('section', 'module-catalog-room');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('h2', '', room.title), element('p', '', room.description));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/module-catalog-ui').then(({ mountModuleCatalog }) => {
+        if (view.isConnected) this.closeRoom = mountModuleCatalog(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', 'section-lead', 'The route catalogue could not load.')); });
+    } else view.append(element('p', 'section-lead', 'Reports are available in the local preview.'));
+  }
+
+  private showExperimentConsole(room: Room) {
+    const view = element('section', 'experiment-console-room');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('h2', '', room.title), element('p', '', room.description));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/experiment-console-ui').then(({ mountExperimentConsole }) => {
+        if (view.isConnected) this.closeRoom = mountExperimentConsole(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', 'The experiment console could not be loaded.')); });
+    } else view.append(element('p', 'section-lead', 'The local preview provides the live console.'));
+  }
+
+  private showRoadmaps(room: Room) {
+    const view = element('section', 'roadmap-room');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('h2', '', room.title), element('p', '', room.description));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/roadmap-ui').then(({ mountRoadmaps }) => {
+        if (view.isConnected) this.closeRoom = mountRoadmaps(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', 'The roadmap editor could not be loaded.')); });
+    } else view.append(element('p', 'section-lead', 'The roadmap editor and your drafts are available in the local preview.'));
+  }
+
+  private showReportBuilder(room: Room) {
+    const view = element('section', 'report-builder-room');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('h2', '', room.title), element('p', '', room.description));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/report-builder-ui').then(({ mountReportBuilder }) => {
+        if (view.isConnected) this.closeRoom = mountReportBuilder(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', 'The report builder could not load.')); });
+    } else view.append(element('p', 'section-lead', 'The report builder is available in the local preview.'));
   }
 
   private showCompanion() {
@@ -196,13 +247,11 @@ export class Interior {
       level.dataset.floor = floor.slug;
       level.dataset.selected = String(floor === selected);
       level.dataset.reserved = String(!!floor.reserved);
-      level.dataset.stage = floor.stage;
       const path = { building: building.id, floor: floor.slug };
       const sign = sceneLink('', path, 'basement-sign');
-      sign.setAttribute('aria-label', 'Select floor ' + floorNumber(floor) + ' ' + floor.title);
+      sign.setAttribute('aria-label', 'Select floor ' + floor.title);
       if (floor === selected) sign.setAttribute('aria-current', 'location');
-      sign.append(element('span', '', floorNumber(floor)), element('strong', '', floor.title));
-      sign.append(stageSign(floor.stage));
+      sign.append(element('strong', '', floor.title));
       const fixtures = element('div', 'basement-doors');
       for (const room of floor.rooms) {
         const doorway = sceneLink('', { ...path, room: room.slug }, 'basement-door');
@@ -371,10 +420,10 @@ export class Interior {
     }
   }
 
-  private showWall(room: Room, floor: Floor) {
+  private showWall(room: Room) {
     const header = element('header', 'wall-header');
     const title = element('div', '');
-    title.append(element('p', 'eyebrow', 'FLOOR ' + floorNumber(floor) + ' / PHOTO WALL'), element('h2', '', room.title), element('p', 'wall-description', room.description));
+    title.append(element('p', 'eyebrow', 'PHOTO WALL'), element('h2', '', room.title), element('p', 'wall-description', room.description));
     header.append(title);
     this.content.append(header);
     if (!room.entries.length) {

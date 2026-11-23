@@ -1,18 +1,29 @@
-import { commitTime, updateAge, validRepository } from '../data/repository-activity';
+import { commitTime, updateAge, validRepository, type RepositoryCheckoutChanges, type RepositoryWorkSummary } from '../data/repository-activity';
 import { experimentPanelPath, experimentPanels, externalExperimentSites } from '../data/experiment-panels';
+import { sceneHash } from '../data/interiors';
 import {
-  fetchGithubRepositories, repositoryKey, repositoryRefreshMs, repositorySections, repositorySectionsFor, sectionEditLabels, sectionLabels, withPanelRepositories,
-  type RepositorySummary, type RepositoryCatalog, type RepositorySection,
+  editableRepositorySections, fetchGithubRepositories, rankRepositoryActivity, repositoryKey, repositoryRefreshMs, repositorySections,
+  repositorySectionsFor, sectionEditLabels, sectionLabels, withRegisteredRepositories,
+  type RepositorySummary, type RepositoryCatalog, type RepositoryRemoteBranch, type RepositorySection,
 } from '../data/repository-catalog';
 import type { ContentCard } from '../data/world';
 import { element as node } from './render-record';
 import { repositoryColorLegend } from './repository-timeline';
+import { createRepositoryWeek } from './repository-week';
+import { createRepositoryBranches, createRepositoryBranchOverview } from './repository-branches';
 import { watchSavedRefresh } from '../studio/refresh-client';
 import { copyLinkButton, setPageQuery } from './copy-link';
 
 const editable = import.meta.env.DEV;
 const editorURL = '/studio/repositories.json';
+const number = new Intl.NumberFormat('en');
 const emptyCatalog: RepositoryCatalog = { checkedAt: '', repositories: [], sections: {}, stale: true };
+const splitWidths = [0, 30, 50, 70, 100];
+const stackedWidths = [0, 50, 100];
+type PushState = { busy: boolean; text: string; error?: boolean };
+type PushReply = { catalog?: RepositoryCatalog; error?: string; target?: string; updated?: boolean; verified?: boolean;
+  remoteBranch?: RepositoryRemoteBranch; refreshed?: boolean; historyFresh?: boolean };
+type RepositoryCardView = { activityOpen: boolean; editorOpen: boolean; unsaved: string[] | null; branches: HTMLDetailsElement | null };
 let directoryCount = 0;
 
 function button(text: string, className = '') {
@@ -32,7 +43,7 @@ function externalLink(href: string, label: string, className = '') {
 function sectionOptions(selected: readonly string[]) {
   const field = node('fieldset');
   field.setAttribute('aria-label', 'Sections');
-  for (const section of repositorySections) {
+  for (const section of editableRepositorySections) {
     const input = node('input');
     input.type = 'checkbox';
     input.value = section;
@@ -47,25 +58,127 @@ function sectionOptions(selected: readonly string[]) {
 const checkedSections = (field: HTMLElement) =>
   [...field.querySelectorAll<HTMLInputElement>('input:checked')].map(({ value }) => value);
 
+function repositoryWork(work: RepositoryWorkSummary, scales: { commits: number; files: number }, review?: () => void) {
+  const section = node('section', 'repo-work-summary');
+  const { committed, pending, checkout } = work;
+  const heading = node('div', 'repo-overview-heading');
+  heading.append(node('h5', '', 'Commit & push'));
+  if (checkout) {
+    const branch = node('span', 'repo-overview-context', checkout.branch);
+    branch.title = 'Current checkout · ' + checkout.branch;
+    heading.append(branch);
+  }
+  section.append(heading);
+
+  function metric(label: string, name: string, count: number | undefined, scale: number, value: string, explanation: string,
+    activate?: () => void) {
+    const row = activate ? button('', 'repo-work-metric') : node('div', 'repo-work-metric');
+    row.dataset.metric = name;
+    row.dataset.available = String(count !== undefined);
+    row.toggleAttribute('data-empty', count === 0);
+    row.title = explanation;
+    const track = node('span', 'repo-work-track');
+    track.setAttribute('aria-hidden', 'true');
+    const fill = node('span');
+    fill.style.inlineSize = (count === undefined ? 0 : count / scale * 100) + '%';
+    track.append(fill);
+    row.append(node('span', 'repo-work-label', label), node('strong', 'repo-work-count', value), track);
+    if (activate) {
+      row.addEventListener('click', activate);
+      row.append(node('span', 'repo-work-review', 'Review files'));
+    }
+    section.append(row);
+  }
+
+  const commits = committed ? (committed.partial ? '≥' : '') + number.format(committed.count)
+    + (committed.count === 1 ? ' commit' : ' commits') : 'Unavailable';
+  metric('Committed · 7 days', 'committed', committed?.count, scales.commits, commits,
+    committed?.source === 'local' ? 'Commits on local branches in the last seven days, counted once per commit.'
+      : committed ? 'Saved GitHub activity' + (committed.partial ? ' · partial count' : '') : 'Commit history is unavailable.');
+  metric('Awaiting commit', 'pending', pending?.files, scales.files, pending
+    ? number.format(pending.files) + (pending.files === 1 ? ' file' : ' files') : 'Unavailable',
+    pending ? 'Files with changes in the working tree or Git index, counted once per path.'
+      : 'Working-tree status requires a verified local checkout.', review);
+  if (pending) {
+    const counts = [[pending.staged, 'staged'], [pending.unstaged, 'unstaged'], [pending.untracked, 'untracked'],
+      [pending.conflicts, 'conflicted']] as const;
+    if (pending.files) {
+      const hint = node('p', 'repo-work-details', counts.filter(([count]) => count)
+        .map(([count, label]) => number.format(count) + ' ' + label).join(' · '));
+      hint.title = 'A file can have both staged and unstaged changes.';
+      section.append(hint);
+    }
+    const ahead = pending.ahead;
+    const push = node('span', 'repo-work-push', ahead === null ? 'Push status unknown'
+      : number.format(ahead) + (ahead === 1 ? ' commit to push' : ' commits to push'));
+    push.title = 'Commits ahead of the last known upstream branch.';
+    push.toggleAttribute('data-pending', !!ahead);
+    section.append(push);
+  }
+  return section;
+}
+
+function attachWorkingFiles(activity: HTMLDetailsElement, checkout: RepositoryCheckoutChanges) {
+  const section = node('section', 'repo-working-files');
+  section.tabIndex = -1;
+  section.setAttribute('aria-label', 'Files awaiting commit');
+  const title = node('h5', '', 'Working tree · ' + checkout.branch);
+  const list = node('ul', 'repo-working-file-list');
+  list.tabIndex = 0;
+  list.setAttribute('aria-label', 'Working-tree file changes');
+  section.append(title, list);
+  activity.append(section);
+
+  function showFiles() {
+    if (list.childElementCount) return;
+    const contents = document.createDocumentFragment();
+    for (const { path, staged, unstaged, untracked, conflict } of checkout.files) {
+      const row = node('li');
+      const status = [[conflict, 'Conflict'], [staged, 'Staged'], [unstaged, 'Unstaged'], [untracked, 'Untracked']] as const;
+      row.append(node('span', 'repo-working-file-path', path),
+        node('span', 'repo-working-file-status', status.filter(([applies]) => applies).map(([, label]) => label).join(' · ')));
+      contents.append(row);
+    }
+    list.append(contents);
+  }
+
+  if (activity.open) showFiles();
+  activity.addEventListener('toggle', (event) => { if (event.target === activity && activity.open) showFiles(); });
+  return () => {
+    activity.open = true;
+    showFiles();
+    section.focus();
+  };
+}
+
 class RepositoryDirectory extends HTMLElement {
   private catalog = emptyCatalog;
   private projects = new Map<string, ContentCard>();
   private filters = new Set<RepositorySection>(['active']);
   private directory = node('div', 'repo-workspace-directory');
-  private splitter = button('', 'repo-workspace-divider');
+  private splitter = node('div', 'repo-workspace-divider');
+  private resizeHandle = node('div', 'repo-divider-grip', '⋮');
+  private expandPanel = button('‹', 'repo-divider-button');
+  private expandDirectory = button('›', 'repo-divider-button');
+  private stacked = window.matchMedia('(max-width: 600px)');
+  private directoryWidth = 50;
+  private drag?: { pointer: number; x: number; width: number; available: number };
   private panel = node('section', 'repo-workspace-panel');
   private selectedProject = '';
   private filterBar = node('div', 'repo-filters');
   private list = node('ol', 'repo-projects');
   private status = node('p', 'repo-sync-status');
+  private week = createRepositoryWeek();
   private empty = node('p', 'repo-sync-status', 'No repositories in these sections.');
   private refreshButton = button('Refresh', 'repo-refresh');
   private timer?: number;
   private refreshLifetime?: AbortController;
   private lastAttempt = 0;
   private refreshing = false;
-  private assignmentRevision = 0;
+  private refreshAgain = false;
+  private catalogRevision = 0;
   private savingSections = false;
+  private pushes = new Map<string, PushState>();
   private bulkActive = false;
   private selectedRepositories = new Set<string>();
   private bulkToggle = button('Bulk edit', 'repo-refresh');
@@ -103,6 +216,8 @@ class RepositoryDirectory extends HTMLElement {
   disconnectedCallback() {
     window.clearInterval(this.timer);
     this.refreshLifetime?.abort();
+    this.drag = undefined;
+    this.removeAttribute('data-resizing');
   }
 
   private createDirectory() {
@@ -121,34 +236,112 @@ class RepositoryDirectory extends HTMLElement {
     this.list.setAttribute('aria-label', 'Repositories by most recent push');
     this.directory.id = 'repo-directory-' + ++directoryCount;
     this.directory.append(header, this.filterBar, this.status,
-      ...(editable ? [this.bulkForm] : []), repositoryColorLegend(), this.list, this.empty);
+      ...(editable ? [this.bulkForm] : []), repositoryColorLegend(), this.week.view, this.list, this.empty);
     this.panel.setAttribute('aria-label', 'Experiment panel');
-    this.splitter.setAttribute('aria-controls', this.directory.id);
-    this.splitter.addEventListener('click', () => this.setLayout(this.dataset.layout === 'panel' ? 'wide' : 'panel'));
+    this.panel.id = 'repo-panel-' + directoryCount;
+    this.createSplitter();
     this.replaceChildren(this.directory, this.splitter, this.panel);
-    this.setLayout('split');
+    this.setDirectoryWidth(50);
     this.renderDirectory();
   }
 
-  private setLayout(layout: 'split' | 'wide' | 'panel') {
-    this.dataset.layout = layout;
-    const hidden = layout === 'panel';
-    this.directory.inert = hidden;
-    this.splitter.disabled = layout === 'split';
-    const action = hidden ? 'Show GitHub repositories' : 'Hide GitHub repositories';
-    this.splitter.setAttribute('aria-expanded', String(!hidden));
-    this.splitter.setAttribute('aria-label', action);
-    this.splitter.title = action;
-    this.splitter.replaceChildren(node('span', '', hidden ? '›' : '‹'));
-    this.splitter.firstElementChild!.setAttribute('aria-hidden', 'true');
+  private createSplitter() {
+    const controls = node('div', 'repo-divider-controls');
+    const directions = [
+      [this.expandPanel, '‹', 'Expand experiment panel', this.panel.id, -1],
+      [this.expandDirectory, '›', 'Expand repository list', this.directory.id, 1],
+    ] as const;
+    for (const [control, arrow, label, pane, direction] of directions) {
+      const icon = node('span', '', arrow);
+      icon.setAttribute('aria-hidden', 'true');
+      control.replaceChildren(icon);
+      control.setAttribute('aria-controls', pane);
+      control.setAttribute('aria-label', label);
+      control.title = label;
+      control.addEventListener('click', () => {
+        const focused = document.activeElement === control;
+        this.stepDivider(direction);
+        if (focused && control.disabled) {
+          const other = direction < 0 ? this.expandDirectory : this.expandPanel;
+          other.focus({ preventScroll: true });
+        }
+      });
+    }
+    this.resizeHandle.tabIndex = 0;
+    this.resizeHandle.setAttribute('role', 'separator');
+    this.resizeHandle.setAttribute('aria-label', 'Resize repository list and experiment panel');
+    this.resizeHandle.setAttribute('aria-orientation', 'vertical');
+    this.resizeHandle.setAttribute('aria-controls', this.directory.id);
+    this.resizeHandle.setAttribute('aria-valuemin', '0');
+    this.resizeHandle.setAttribute('aria-valuemax', '100');
+    this.resizeHandle.title = 'Drag to resize. Double-click to reset the split.';
+    controls.append(this.expandPanel, this.resizeHandle, this.expandDirectory);
+    this.splitter.append(controls);
+    this.resizeHandle.addEventListener('keydown', (event) => {
+      const positions: Record<string, number> = {
+        ArrowLeft: this.directoryWidth - 5, ArrowRight: this.directoryWidth + 5,
+        Home: 0, End: 100, Enter: 50, ' ': 50,
+      };
+      const width = positions[event.key];
+      if (width === undefined) return;
+      event.preventDefault();
+      this.setDirectoryWidth(width);
+    });
+    this.splitter.addEventListener('dblclick', (event) => {
+      if (!(event.target as Element).closest('button')) this.setDirectoryWidth(50);
+    });
+    this.splitter.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || this.stacked.matches || this.drag || (event.target as Element).closest('button')) return;
+      const available = this.getBoundingClientRect().width - this.splitter.getBoundingClientRect().width;
+      if (available <= 0) return;
+      const width = this.directory.getBoundingClientRect().width / available * 100;
+      this.drag = { pointer: event.pointerId, x: event.clientX, width, available };
+      this.setAttribute('data-resizing', '');
+      this.setDirectoryWidth(width);
+      this.splitter.setPointerCapture(event.pointerId);
+      this.resizeHandle.focus({ preventScroll: true });
+      event.preventDefault();
+    });
+    this.splitter.addEventListener('pointermove', (event) => {
+      if (this.drag?.pointer !== event.pointerId) return;
+      const { x, width, available } = this.drag;
+      this.setDirectoryWidth(width + (event.clientX - x) / available * 100);
+    });
+    for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) this.splitter.addEventListener(eventName, (event) => {
+      if (this.drag?.pointer !== (event as PointerEvent).pointerId) return;
+      this.drag = undefined;
+      this.removeAttribute('data-resizing');
+    });
+  }
+
+  private stepDivider(direction: -1 | 1) {
+    const stacked = this.stacked.matches;
+    const widths = stacked ? stackedWidths : splitWidths;
+    const width = stacked && this.directoryWidth > 0 && this.directoryWidth < 100 ? 50 : this.directoryWidth;
+    const next = direction < 0 ? widths.findLast((stop) => stop < width) : widths.find((stop) => stop > width);
+    if (next !== undefined) this.setDirectoryWidth(next);
+  }
+
+  private setDirectoryWidth(value: number) {
+    const width = Math.max(0, Math.min(100, Math.round(value)));
+    this.directoryWidth = width;
+    this.style.setProperty('--repo-directory-share', width + 'fr');
+    this.style.setProperty('--repo-panel-share', (100 - width) + 'fr');
+    this.dataset.layout = width === 0 ? 'panel' : width === 100 ? 'directory' : 'split';
+    this.directory.inert = width === 0;
+    this.panel.inert = width === 100;
+    this.expandPanel.disabled = width === 0;
+    this.expandDirectory.disabled = width === 100;
+    this.resizeHandle.setAttribute('aria-valuenow', String(width));
+    this.resizeHandle.setAttribute('aria-valuetext', width + '% for GitHub repositories');
   }
 
   private openPanel(repo: RepositorySummary, title: string) {
     const key = repositoryKey(repo.repository);
-    this.setLayout('wide');
+    this.setDirectoryWidth(30);
     if (key === this.selectedProject) return;
     this.selectedProject = key;
-    if (document.body.dataset.page === 'reading' && !location.hash) history.replaceState(history.state, '', location.pathname + location.search + '#projects');
+    if (document.body.dataset.page === 'reading' && !location.hash) history.replaceState(history.state, '', sceneHash({ building: 'projects' }));
     setPageQuery({ repository: repo.repository });
     for (const control of this.list.querySelectorAll('.repo-project-select')) {
       control.setAttribute('aria-pressed', String(control.closest<HTMLElement>('.repo-project')?.dataset.repository === key));
@@ -270,8 +463,10 @@ class RepositoryDirectory extends HTMLElement {
   }
 
   private visibleRepositories() {
-    return this.catalog.repositories.filter((repo) => !this.filters.size ||
+    const visible = this.catalog.repositories.filter((repo) => !this.filters.size ||
       repositorySectionsFor(repo, this.catalog.sections).some((section) => this.filters.has(section)));
+    return this.filters.size === 1 && this.filters.has('active')
+      ? visible.sort((first, second) => first.activeRank! - second.activeRank!) : visible;
   }
 
   private updateBulkControls() {
@@ -300,17 +495,17 @@ class RepositoryDirectory extends HTMLElement {
     const repositories = [...this.selectedRepositories];
     this.bulkMessage.textContent = 'Saving sections…';
     try {
-      const changes = await this.saveSections<RepositoryCatalog['sections']>({
+      const catalog = await this.saveSections({
         action: 'bulk-sections', repositories, sections: checkedSections(this.bulkSections), mode: this.bulkMode.value,
       });
-      this.mergeSections(changes);
+      this.applyCatalog(catalog);
       this.bulkMessage.textContent = `Sections saved for ${repositories.length} ${repositories.length === 1 ? 'repository' : 'repositories'}.`;
     } catch (error) {
       this.bulkMessage.textContent = error instanceof Error ? error.message : 'Could not save sections.';
     }
   }
 
-  private async saveSections<T>(data: object): Promise<T> {
+  private async saveSections(data: object): Promise<RepositoryCatalog> {
     if (this.savingSections) throw new Error('A section change is already being saved.');
     this.savingSections = true;
     this.updateBulkControls();
@@ -318,19 +513,55 @@ class RepositoryDirectory extends HTMLElement {
       const response = await fetch(editorURL, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
       });
-      const result = await response.json() as { sections?: T; error?: string };
-      if (!response.ok || result.sections === undefined) throw new Error(result.error ?? 'Could not save sections.');
-      return result.sections;
+      const result = await response.json() as { catalog?: RepositoryCatalog; error?: string };
+      if (!response.ok || !result.catalog) throw new Error(result.error ?? 'Could not save sections.');
+      return result.catalog;
     } finally {
       this.savingSections = false;
       this.updateBulkControls();
     }
   }
 
-  private mergeSections(changes: RepositoryCatalog['sections']) {
-    this.assignmentRevision++;
-    this.catalog = { ...this.catalog, sections: { ...this.catalog.sections, ...changes } };
+  private applyCatalog(catalog: RepositoryCatalog) {
+    this.catalogRevision++;
+    this.catalog = catalog;
     this.renderDirectory();
+  }
+
+  private async pushRepository(repo: RepositorySummary, control: HTMLButtonElement, feedback: HTMLElement) {
+    const key = repositoryKey(repo.repository), branch = repo.localHead?.branch;
+    if (!branch || this.pushes.get(key)?.busy) return;
+    const revision = this.catalogRevision;
+    const working = 'Pushing ' + branch + '…';
+    this.pushes.set(key, { busy: true, text: working });
+    control.disabled = true;
+    control.textContent = 'Pushing…';
+    feedback.textContent = working;
+    feedback.dataset.error = 'false';
+    let catalog: RepositoryCatalog | undefined;
+    try {
+      const response = await fetch(editorURL, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'push', repository: repo.repository, branch }),
+      });
+      const result = await response.json() as PushReply;
+      catalog = result.catalog;
+      if (!response.ok || !result.target) throw new Error(result.error ?? 'Git did not confirm the push.');
+      const sha = result.remoteBranch?.head?.slice(0, 7);
+      const pending = catalog?.repositories.find((item) => repositoryKey(item.repository) === key)?.work?.pending?.files;
+      const status = !result.verified || !sha ? 'GitHub verification is pending for ' + result.target + '.'
+        : result.updated ? 'Pushed to ' + result.target + ' · GitHub verified ' + sha + '.'
+        : result.target + ' already has ' + sha + '.' + (pending ? ' ' + number.format(pending) + ' files are awaiting commit.' : '');
+      const detail = !result.verified || !result.refreshed ? ' Use Refresh to check the branch.'
+        : !result.historyFresh ? ' GitHub commit history could not be refreshed.' : '';
+      this.pushes.set(key, { busy: false, text: status + detail, error: !result.verified });
+    } catch (error) {
+      this.pushes.set(key, { busy: false, text: error instanceof Error ? error.message : 'Git did not confirm the push.', error: true });
+    }
+    if (!this.isConnected) return;
+    if (catalog && revision === this.catalogRevision && !this.savingSections) this.applyCatalog(catalog);
+    else this.renderDirectory();
+    void this.refresh(false, true);
   }
 
   private renderFilters() {
@@ -341,6 +572,7 @@ class RepositoryDirectory extends HTMLElement {
       const count = this.catalog.repositories.filter((repo) => repositorySectionsFor(repo, this.catalog.sections).includes(section)).length;
       const control = button(`${sectionLabels[section]} ${count}`, 'repo-filter');
       control.dataset.section = section;
+      if (section === 'active') control.title = 'Top 3 by recent repository activity';
       control.setAttribute('aria-pressed', String(this.filters.has(section)));
       control.addEventListener('click', () => {
         if (this.filters.has(section)) this.filters.delete(section);
@@ -362,18 +594,27 @@ class RepositoryDirectory extends HTMLElement {
         activityOpen: Boolean(item.querySelector('.repo-activity-fold[open]')),
         editorOpen: Boolean(item.querySelector('.repo-section-editor[open]')),
         unsaved: form?.dataset.changed ? [...form.querySelectorAll<HTMLInputElement>('input:checked')].map(({ value }) => value) : null,
+        branches: item.querySelector<HTMLDetailsElement>('.repo-branches-fold'),
       }];
     }));
     const visible = this.visibleRepositories();
+    this.week.update(this.catalog.workPeriod, this.catalog.biweeklyWorkPeriod, visible.map((repo) => ({
+      repository: repo.repository, name: this.projects.get(repositoryKey(repo.repository))?.title ?? repo.name, work: repo.work, biweeklyWork: repo.biweeklyWork,
+    })));
+    const scales = { commits: Math.max(1, ...visible.map(({ work }) => work?.committed?.count ?? 0)),
+      files: Math.max(1, ...visible.map(({ work }) => work?.pending?.files ?? 0)) };
+    this.list.setAttribute('aria-label', this.filters.size === 1 && this.filters.has('active')
+      ? 'Repositories ranked by activity' : 'Repositories by most recent push');
     const available = new Set(this.catalog.repositories.map(({ repository }) => repositoryKey(repository)));
     for (const key of this.selectedRepositories) if (!available.has(key)) this.selectedRepositories.delete(key);
-    this.list.replaceChildren(...visible.map((repo) => this.project(repo, previous.get(repositoryKey(repo.repository)))));
+    this.list.replaceChildren(...visible.map((repo) => this.project(repo, previous.get(repositoryKey(repo.repository)), scales)));
     this.empty.hidden = visible.length > 0 || !this.catalog.checkedAt;
     this.recolor();
     this.updateBulkControls();
   }
 
-  private project(repo: RepositorySummary, previous?: { activityOpen: boolean; editorOpen: boolean; unsaved: string[] | null }) {
+  private project(repo: RepositorySummary, previous: RepositoryCardView | undefined,
+    scales: { commits: number; files: number }) {
     const key = repositoryKey(repo.repository);
     const project = this.projects.get(key);
     const sections = repositorySectionsFor(repo, this.catalog.sections);
@@ -382,7 +623,9 @@ class RepositoryDirectory extends HTMLElement {
     row.dataset.repository = key;
     const marker = node('span', 'repo-node repo-project-node');
     marker.setAttribute('aria-hidden', 'true');
-    if (repo.pushedAt) marker.dataset.pushedAt = repo.pushedAt;
+    const latest = [repo.pushedAt, repo.localHead?.committedAt].filter((date): date is string => !!date)
+      .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+    if (latest) marker.dataset.updatedAt = latest;
     const details = node('article', 'repo-project-record');
     const heading = node('div', 'repo-project-heading');
     const title = node('h4');
@@ -404,6 +647,17 @@ class RepositoryDirectory extends HTMLElement {
       local.append('Local commit · ', time, ' · UTC+8', node('span', '', (branch ? branch + ' · ' : '') + sha.slice(0, 7)));
       date.append(local);
     }
+    const remoteBranch = repo.remoteBranch;
+    if (remoteBranch) {
+      const tip = node('div', 'repo-remote-tip');
+      tip.title = 'Checked on GitHub · ' + commitTime(new Date(remoteBranch.checkedAt).toISOString()) + ' · UTC+8';
+      const target = remoteBranch.remote + '/' + remoteBranch.name;
+      if (remoteBranch.head) tip.append('GitHub branch · ',
+        externalLink(github + '/tree/' + encodeURIComponent(remoteBranch.name), target + ' ↗', 'text-link'),
+        ' · ' + remoteBranch.head.slice(0, 7));
+      else tip.textContent = target + ' · Branch awaiting first push';
+      date.append(tip);
+    }
     const titleGroup = node('div', 'repo-project-title');
     if (this.bulkActive) {
       const input = node('input', 'repo-bulk-check');
@@ -419,27 +673,54 @@ class RepositoryDirectory extends HTMLElement {
     }
     titleGroup.append(title);
     heading.append(titleGroup, date);
-    details.append(heading);
+    const overview = node('div', 'repo-project-overview');
+    details.append(heading, overview);
     if (project?.text || repo.description) details.append(node('p', 'repo-description', project?.text ?? repo.description));
     const actions = node('div', 'repo-project-actions');
     actions.append(externalLink(github, 'View repository ↗', 'text-link'));
     if (project?.href) actions.append(externalLink(project.href, (project.linkText ?? 'Open project site') + ' ↗', 'text-link'));
+    let pushFeedback: HTMLElement | undefined;
+    if (editable && repo.localHead) {
+      const state = this.pushes.get(key);
+      const branch = repo.localHead.branch;
+      const push = button(state?.busy ? 'Pushing…' : 'Push', 'repo-refresh repo-push');
+      push.setAttribute('aria-label', 'Push ' + repo.name);
+      push.disabled = !!state?.busy || !branch || repo.archived;
+      push.title = state?.busy ? 'Push in progress' : repo.archived ? 'Archived on GitHub'
+        : branch ? 'Push committed changes on ' + branch : 'Check out a branch to push';
+      const feedback = node('p', 'repo-push-feedback', state?.text ?? '');
+      feedback.setAttribute('role', 'status');
+      feedback.dataset.error = String(!!state?.error);
+      push.addEventListener('click', () => void this.pushRepository(repo, push, feedback));
+      actions.append(push);
+      pushFeedback = feedback;
+    }
     const memberships = node('div', 'repo-memberships');
     for (const section of sections) memberships.append(node('span', '', sectionLabels[section]));
     actions.append(memberships);
     details.append(actions);
+    if (pushFeedback) details.append(pushFeedback);
     const activity = node('details', 'repo-activity-fold');
     activity.setAttribute('name', 'research-repository-activity');
     activity.open = previous?.activityOpen ?? false;
     const timeline = document.createElement('repository-timeline');
     timeline.dataset.repository = repo.repository;
     timeline.dataset.revision = repo.pushedAt ?? '';
-    timeline.dataset.commits = JSON.stringify(project?.activity?.commits ?? []);
+    if (remoteBranch) timeline.dataset.branch = remoteBranch.name;
+    timeline.dataset.commits = JSON.stringify(remoteBranch ? [] : project?.activity?.commits ?? []);
     if (repo.visibility === 'private') timeline.dataset.privateRepository = '';
-    activity.append(node('summary', '', 'Repository activity'), timeline);
+    activity.append(node('summary', '', 'Repository activity'));
+    const checkout = repo.work?.checkout;
+    const review = checkout?.files.length ? attachWorkingFiles(activity, checkout) : undefined;
+    activity.append(timeline);
+    if (repo.work) overview.append(repositoryWork(repo.work, scales, review));
     const folds = node('div', 'repo-project-folds');
     folds.append(activity);
-    if (editable) folds.append(this.sectionEditor(repo, sections, previous));
+    if (editable) {
+      const branches = previous?.branches ?? createRepositoryBranches(repo.repository);
+      overview.append(createRepositoryBranchOverview(branches, repo.localMerge, this.catalog.workPeriod));
+      folds.append(branches, this.sectionEditor(repo, sections, previous));
+    }
     details.append(folds);
     row.append(marker, details);
     return row;
@@ -462,9 +743,9 @@ class RepositoryDirectory extends HTMLElement {
       const sections = checkedSections(field);
       field.disabled = save.disabled = true;
       try {
-        const selected = await this.saveSections<RepositorySection[]>({ action: 'sections', repository: repo.repository, sections });
+        const catalog = await this.saveSections({ action: 'sections', repository: repo.repository, sections });
         delete form.dataset.changed;
-        this.mergeSections({ [repositoryKey(repo.repository)]: selected });
+        this.applyCatalog(catalog);
         this.status.textContent = `Sections saved for ${this.projects.get(repositoryKey(repo.repository))?.title ?? repo.name}.`;
       } catch (error) {
         message.textContent = error instanceof Error ? error.message : 'Could not save sections.';
@@ -477,19 +758,22 @@ class RepositoryDirectory extends HTMLElement {
 
   private recolor() {
     const now = Date.now();
-    for (const dot of this.list.querySelectorAll<HTMLElement>('[data-pushed-at]')) {
-      const { color, label } = updateAge(dot.dataset.pushedAt!, now);
+    for (const dot of this.list.querySelectorAll<HTMLElement>('[data-updated-at]')) {
+      const { color, label } = updateAge(dot.dataset.updatedAt!, now);
       dot.style.setProperty('--update-color', color);
       dot.title = label;
     }
   }
 
-  private async refresh(force = false) {
-    if (this.refreshing) return;
+  private async refresh(force = false, queue = false) {
+    if (this.refreshing) {
+      if (queue) this.refreshAgain = true;
+      return;
+    }
     this.refreshing = this.refreshButton.disabled = true;
     this.lastAttempt = Date.now();
     if (force || !this.catalog.checkedAt) this.status.textContent = 'Checking GitHub…';
-    const revision = this.assignmentRevision;
+    const revision = this.catalogRevision;
     try {
       const response = await fetch(editable ? editorURL : '/repositories.json',
         editable && force ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'refresh' }) }
@@ -499,14 +783,13 @@ class RepositoryDirectory extends HTMLElement {
       if (!editable) {
         try {
           const live = await fetchGithubRepositories();
-          next = { ...next, ...live, repositories: withPanelRepositories(live.repositories), stale: false };
+          const repositories = rankRepositoryActivity(withRegisteredRepositories(live.repositories), next.sections);
+          next = { ...next, ...live, repositories, stale: false };
         } catch { next = { ...next, stale: true }; }
       }
-      if (!this.isConnected) return;
-      const sections = revision === this.assignmentRevision ? next.sections : this.catalog.sections;
-      const snapshot = { ...next, sections };
-      const changed = JSON.stringify(this.catalog) !== JSON.stringify(snapshot);
-      this.catalog = snapshot;
+      if (!this.isConnected || revision !== this.catalogRevision || this.savingSections) return;
+      const changed = JSON.stringify(this.catalog) !== JSON.stringify(next);
+      this.catalog = next;
       if (changed) this.renderDirectory();
       const requested = new URLSearchParams(location.search).get('repository');
       const selected = requested && next.repositories.find(({ repository }) => repositoryKey(repository) === repositoryKey(requested));
@@ -519,6 +802,10 @@ class RepositoryDirectory extends HTMLElement {
         ? `Saved list · ${commitTime(this.catalog.checkedAt)} · UTC+8` : 'Could not load repositories. Try Refresh.';
     } finally {
       this.refreshing = this.refreshButton.disabled = false;
+      if (this.refreshAgain) {
+        this.refreshAgain = false;
+        if (this.isConnected) void this.refresh();
+      }
     }
   }
 }

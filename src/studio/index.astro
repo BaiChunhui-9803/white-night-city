@@ -1,10 +1,16 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { readCity } from '../db/content';
+import { sceneHash } from '../data/interiors';
 const { records } = readCity();
 const walls = records.flatMap((building) => building.floors.flatMap((floor) => floor.rooms
   .filter((room) => room.kind === 'timeline')
-  .map((room) => ({ path: [building.id, floor.slug, room.slug].join('/'), label: [building.category, floor.title, room.title].join(' / '), count: room.entries.length }))));
+  .map((room) => ({
+    path: [building.id, floor.slug, room.slug].join('/'),
+    href: '/' + sceneHash({ building: building.id, floor: floor.slug, room: room.slug }),
+    label: [building.category, floor.title, room.title].join(' / '),
+    count: room.entries.length,
+  }))));
 const saved = walls.find((wall) => wall.path === Astro.url.searchParams.get('saved'));
 const error = Astro.url.searchParams.get('error');
 ---
@@ -16,7 +22,7 @@ const error = Astro.url.searchParams.get('error');
       <h1>Photo studio</h1>
       <p>Add a dated entry to a room’s photo wall.</p>
     </header>
-    {saved && <p role="status" class="studio-status">Entry saved. <a href={'/#' + saved.path}>Open {saved.label}</a></p>}
+    {saved && <p role="status" class="studio-status">Entry saved. <a href={saved.href}>Open {saved.label}</a></p>}
     {error && <p role="alert" class="studio-status">{error === 'size' ? 'Choose up to three photos of 8 MB each.' : error === 'invalid' ? 'Check the wall, date, title, and photo format (JPEG, PNG, or WebP).' : 'The entry could not be saved. Try again.'}</p>}
     <form action="/studio/photos" method="post" enctype="multipart/form-data">
       <div class="studio-row">

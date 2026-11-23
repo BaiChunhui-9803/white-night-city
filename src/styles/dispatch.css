@@ -18,6 +18,8 @@
 .dispatch-toolbar, .dispatch-agenda-panel-header, .dispatch-form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .dispatch-toolbar { justify-content: space-between; margin: 0 clamp(16px, 2vw, 31px); padding-top: 17px; }
 .dispatch-range, .dispatch-actions, .dispatch-month { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dispatch-period-nav { display: flex; align-items: center; gap: 4px; }
+.dispatch-period-nav :is([data-period-previous], [data-period-next]) { min-width: 32px; }
 .dispatch-range label, .dispatch-auto { display: inline-flex; gap: 6px; align-items: center; font: 11px/1.4 var(--font-field); color: var(--muted); }
 .dispatch-console :is(input:not([type="checkbox"]), select, textarea) {
   min-height: 32px;
