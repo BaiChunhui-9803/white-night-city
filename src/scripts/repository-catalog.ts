@@ -530,7 +530,7 @@ class RepositoryDirectory extends HTMLElement {
     const key = repositoryKey(repo.repository), branch = repo.localHead?.branch;
     if (!branch || this.pushes.get(key)?.busy) return;
     const revision = this.catalogRevision;
-    const working = 'Committing changes and pushing ' + branch + '…';
+    const working = 'Fetching, committing and pushing ' + branch + '…';
     this.pushes.set(key, { busy: true, text: working });
     control.disabled = true;
     control.textContent = 'Working…';
@@ -553,12 +553,14 @@ class RepositoryDirectory extends HTMLElement {
         : !result.verified || !sha ? 'GitHub verification is pending for ' + result.target + '.'
         : result.updated ? 'Pushed to ' + result.target + ' · GitHub verified ' + sha + '.'
         : result.target + ' already has ' + sha + '.';
-      const { createdCommit } = result;
+      const { createdCommit, fastForwarded } = result;
+      const sync = fastForwarded ? 'Synced ' + number.format(fastForwarded) + ' upstream '
+        + (fastForwarded === 1 ? 'commit' : 'commits') + ' into ' + branch + '. ' : '';
       const commit = createdCommit ? 'Committed ' + number.format(createdCommit.files)
         + (createdCommit.files === 1 ? ' file' : ' files') + ' locally as ' + createdCommit.sha.slice(0, 7) + '. ' : '';
       const files = pending ? ' ' + number.format(pending) + (pending === 1 ? ' file is' : ' files are') + ' still awaiting commit.' : '';
       const detail = result.verified && !result.historyFresh ? ' GitHub commit history could not be refreshed.' : '';
-      this.pushes.set(key, { busy: false, text: commit + status + files + detail, error: failed || !result.verified });
+      this.pushes.set(key, { busy: false, text: sync + commit + status + files + detail, error: failed || !result.verified });
     } catch (error) {
       this.pushes.set(key, { busy: false, text: error instanceof Error ? error.message : 'Git did not confirm the push.', error: true });
     }
@@ -627,6 +629,7 @@ class RepositoryDirectory extends HTMLElement {
     const github = `https://github.com/${repo.repository}`;
     const row = node('li', 'repo-project');
     row.dataset.repository = key;
+    row.toggleAttribute('data-local-checkout', !!repo.localMerge);
     const marker = node('span', 'repo-node repo-project-node');
     marker.setAttribute('aria-hidden', 'true');
     const latest = [repo.pushedAt, repo.localHead?.committedAt].filter((date): date is string => !!date)
@@ -693,7 +696,7 @@ class RepositoryDirectory extends HTMLElement {
       push.setAttribute('aria-label', 'Commit and push ' + repo.name);
       push.disabled = !!state?.busy || !branch || repo.archived;
       push.title = state?.busy ? 'Push in progress' : repo.archived ? 'Archived on GitHub'
-        : branch ? 'Stage and commit Git-visible changes on ' + branch + ', push the branch and refresh its status' : 'Check out a branch to push';
+        : branch ? 'Fetch upstream, fast-forward ' + branch + ' when possible, then commit, push and verify' : 'Check out a branch to push';
       const feedback = node('p', 'repo-push-feedback', state?.text ?? '');
       feedback.setAttribute('role', 'status');
       feedback.dataset.error = String(!!state?.error);
@@ -723,7 +726,9 @@ class RepositoryDirectory extends HTMLElement {
     const folds = node('div', 'repo-project-folds');
     folds.append(activity);
     if (editable) {
-      const branches = previous?.branches ?? createRepositoryBranches(repo.repository);
+      const branches = previous?.branches ?? createRepositoryBranches(repo.repository, () => {
+        if (!this.stacked.matches && this.directoryWidth < 50) this.setDirectoryWidth(50);
+      });
       overview.append(createRepositoryBranchOverview(branches, repo.localMerge, this.catalog.workPeriod));
       folds.append(branches, this.sectionEditor(repo, sections, previous));
     }
@@ -797,6 +802,10 @@ class RepositoryDirectory extends HTMLElement {
       const changed = JSON.stringify(this.catalog) !== JSON.stringify(next);
       this.catalog = next;
       if (changed) this.renderDirectory();
+      if (editable && force) {
+        const folds = this.list.querySelectorAll<HTMLDetailsElement>('[data-local-checkout] .repo-branches-fold, .repo-branches-fold[open]');
+        await Promise.all([...folds].map(refreshRepositoryBranchesView));
+      }
       const requested = new URLSearchParams(location.search).get('repository');
       const selected = requested && next.repositories.find(({ repository }) => repositoryKey(repository) === repositoryKey(requested));
       if (!this.selectedProject && selected) {

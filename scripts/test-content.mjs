@@ -10,8 +10,10 @@ import { experimentPanelTimeline, fetchGithubRepositories, rankRepositoryActivit
 import { changeRepositorySections, readLocalRepositoryCatalog, readRepositoryCatalog, saveRepositoryBranch, saveRepositorySections } from '../src/db/repository-catalog.ts';
 import { cityRepository } from '../src/db/registered-repositories.ts';
 import { readLocalMergeSummary, readRepositoryStatus, runGit } from '../src/db/local-git.ts';
-import { commitAndPushCheckedOutBranch, pushCheckedOutBranch } from '../src/studio/repository-push.ts';
+import { commitAndPushCheckedOutBranch, fetchRepository, pushCheckedOutBranch } from '../src/studio/repository-push.ts';
 import { inspectRepositoryBranches } from '../src/studio/repository-branches.ts';
+import { readRepositoryGraph } from '../src/studio/repository-graph.ts';
+import { githubIncludedCommits } from '../src/data/repository-branches.ts';
 import { sceneHash } from '../src/data/interiors.ts';
 import { setAgenda } from '../src/studio/dispatch-db.ts';
 import { buildModuleReport, readModuleCatalog } from '../src/studio/module-catalog.ts';
@@ -176,15 +178,17 @@ const bareUrl = pathToFileURL(bare).href;
 git('push', '-q', bareUrl, 'refs/remotes/origin/main:refs/heads/main');
 let sent = 0;
 const pushThroughFixture = async (args, input, timeout) => {
-  if (args[2] === 'ls-remote') {
+  const command = args[2];
+  if (command === 'ls-remote') {
     assert.ok(args.includes(remoteUrl));
     return runGit(args.map((value) => value === remoteUrl ? bareUrl : value), input, timeout);
   }
-  if (args[2] !== 'push') return runGit(args, input, timeout);
+  if (command !== 'push' && command !== 'fetch') return runGit(args, input, timeout);
   const redirect = ['-c', `url.${bareUrl}.insteadOf=${remoteUrl}`];
-  const destination = await runGit([...redirect, '-C', checkout, 'remote', 'get-url', '--push', '--all', 'origin']);
-  assert.equal(destination.trim(), bareUrl, 'The test push uses the temporary bare repository.');
-  sent++;
+  const pushOption = command === 'push' ? ['--push'] : [];
+  const destination = await runGit([...redirect, '-C', checkout, 'remote', 'get-url', ...pushOption, '--all', 'origin']);
+  assert.equal(destination.trim(), bareUrl, 'The test ' + command + ' uses the temporary bare repository.');
+  if (command === 'push') sent++;
   return runGit([...redirect, ...args], input, timeout);
 };
 const localChanges = git('status', '--porcelain=v2', '-z');
@@ -302,11 +306,99 @@ assert.equal(retried.createdCommit, undefined);
 assert.equal(retried.verified, true);
 assert.equal(await remoteGit('rev-parse', 'refs/heads/next/work'), retryTip);
 assert.equal(git('rev-parse', 'HEAD'), retryTip);
+
+const localMain = git('rev-parse', 'refs/heads/main');
+const mergedOnGitHub = git('commit-tree', git('rev-parse', 'HEAD^{tree}'),
+  '-p', remoteCommit, '-p', localMain, '-p', retryTip, '-m', 'Merge published branch');
+git('push', '-q', bareUrl, mergedOnGitHub + ':refs/heads/main');
+const afterMerge = await inspectRepositoryBranches({ repository: cityRepository }, checkout, pushThroughFixture);
+const mergedBranch = afterMerge.branches.find(({ name }) => name === 'next/work');
+assert.equal(afterMerge.localBaseDifference.ahead, 0);
+assert.ok(afterMerge.localBaseDifference.behind > 0);
+assert.ok(mergedBranch.local.difference.ahead > 0);
+assert.equal(mergedBranch.github.difference.ahead, 0);
+assert.equal(mergedBranch.localIncludedOnGitHub, true);
+assert.ok(githubIncludedCommits(afterMerge).has(retryTip));
+const unchangedLocal = await readLocalMergeSummary(fixtureGit);
+assert.ok(unchangedLocal.unmerged.includes('next/work'));
+assert.equal(unchangedLocal.branches.find(({ name }) => name === 'next/work').sha, retryTip);
+assert.equal(git('rev-parse', 'refs/heads/main'), localMain);
+
+const unpublished = git('commit-tree', git('rev-parse', 'HEAD^{tree}'), '-p', retryTip, '-m', 'Follow-up work');
+git('update-ref', 'refs/heads/next/work', unpublished);
+const newerLocal = await inspectRepositoryBranches({ repository: cityRepository }, checkout, pushThroughFixture);
+assert.ok(githubIncludedCommits(newerLocal).has(retryTip));
+assert.ok(!githubIncludedCommits(newerLocal).has(unpublished));
+git('update-ref', 'refs/heads/next/work', retryTip);
+git('push', '-q', bareUrl, '--delete', 'next/work');
+const afterDelete = await inspectRepositoryBranches({ repository: cityRepository }, checkout, pushThroughFixture);
+assert.equal(afterDelete.branches.find(({ name }) => name === 'next/work').github, undefined);
+assert.ok(githubIncludedCommits(afterDelete).has(retryTip));
+
 const mergeMarker = git('rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD');
 writeFileSync(mergeMarker, joined + '\n');
 try {
   await assert.rejects(commitAndPushCheckedOutBranch(cityRepository, checkout, 'next/work', pushThroughFixture), /in-progress Git operation/);
 } finally { unlinkSync(mergeMarker); }
+
+await fetchRepository(cityRepository, pushThroughFixture);
+assert.equal(git('rev-parse', 'HEAD'), retryTip);
+assert.equal(git('rev-parse', 'refs/heads/main'), localMain);
+assert.equal(git('rev-parse', 'refs/remotes/origin/main'), mergedOnGitHub);
+await assert.rejects(commitAndPushCheckedOutBranch(cityRepository, checkout, 'next/work', pushThroughFixture), /tracked branch .* is gone/);
+assert.equal(await remoteGit('for-each-ref', 'refs/heads/next/work'), '');
+
+git('tag', '-am', 'Remote merge tag', 'remote-merge', mergedOnGitHub);
+const historyGraph = await readRepositoryGraph(cityRepository);
+assert.equal(historyGraph.base, mergedOnGitHub);
+assert.equal(historyGraph.shallow, false);
+const mergeIndex = historyGraph.commits.findIndex(({ sha }) => sha === mergedOnGitHub);
+assert.ok(mergeIndex >= 0);
+const mergeCommit = historyGraph.commits[mergeIndex];
+assert.deepEqual(mergeCommit.parents, [remoteCommit, localMain, retryTip]);
+assert.ok(mergeCommit.parents.every((id) => historyGraph.commits.findIndex(({ sha }) => sha === id) > mergeIndex));
+assert.ok(mergeCommit.refs.some(({ kind, name }) => kind === 'remote' && name === 'origin/main'));
+assert.ok(mergeCommit.refs.some(({ kind, name }) => kind === 'tag' && name === 'remote-merge'));
+assert.ok(historyGraph.commits.find(({ sha }) => sha === localMain).refs.some(({ kind, name }) => kind === 'local' && name === 'main'));
+const headRefs = historyGraph.commits.find(({ sha }) => sha === retryTip).refs;
+assert.ok(headRefs.some(({ kind, name }) => kind === 'head' && name === 'HEAD → next/work'));
+assert.ok(!headRefs.some(({ name }) => name === 'origin/next/work'));
+const shortGraph = await readRepositoryGraph(cityRepository, 1);
+assert.equal(shortGraph.hasMore, true);
+assert.deepEqual(shortGraph.commits, historyGraph.commits.slice(0, 1));
+
+git('switch', '-q', 'main');
+writeFileSync(join(checkout, 'local notes.txt'), 'keep this after syncing\n');
+const behind = Number(git('rev-list', '--count', localMain + '..' + mergedOnGitHub));
+const synced = await commitAndPushCheckedOutBranch(cityRepository, checkout, 'main', pushThroughFixture);
+assert.equal(synced.fastForwarded, behind);
+assert.equal(git('rev-parse', 'HEAD^'), mergedOnGitHub);
+assert.equal(synced.verified, true);
+assert.equal(await remoteGit('rev-parse', 'refs/heads/main'), synced.createdCommit.sha);
+assert.equal(await remoteGit('show', 'refs/heads/main:local notes.txt'), 'keep this after syncing');
+
+git('switch', '-qc', 'remote-fixture');
+writeFileSync(join(checkout, 'tracked file.txt'), 'edited on remote\n');
+git('add', 'tracked file.txt');
+git('commit', '-qm', 'Remote edit');
+const remoteEdit = git('rev-parse', 'HEAD');
+git('push', '-q', bareUrl, remoteEdit + ':refs/heads/main');
+git('switch', '-q', 'main');
+writeFileSync(join(checkout, 'tracked file.txt'), 'local edit to preserve\n');
+const beforeOverlap = git('diff', '--', 'tracked file.txt');
+await assert.rejects(commitAndPushCheckedOutBranch(cityRepository, checkout, 'main', pushThroughFixture), /overlap the remote update/);
+assert.equal(git('rev-parse', 'HEAD'), synced.createdCommit.sha);
+assert.equal(git('diff', '--', 'tracked file.txt'), beforeOverlap);
+assert.equal(git('diff', '--cached', '--name-only'), '');
+
+git('add', 'tracked file.txt');
+git('commit', '-qm', 'Divergent local edit');
+const diverged = git('rev-parse', 'HEAD');
+writeFileSync(join(checkout, 'uncommitted.txt'), 'still untracked\n');
+await assert.rejects(commitAndPushCheckedOutBranch(cityRepository, checkout, 'main', pushThroughFixture), /has diverged.*1 ahead, 1 behind/);
+assert.equal(git('rev-parse', 'HEAD'), diverged);
+assert.equal(git('status', '--short'), '?? uncommitted.txt');
+assert.equal(await remoteGit('rev-parse', 'refs/heads/main'), remoteEdit);
 
 const beginning = Date.parse('2026-11-16T00:00:00+08:00'), end = Date.parse('2026-11-23T23:59:59+08:00');
 const pushedAt = '2026-11-23T00:00:00Z';

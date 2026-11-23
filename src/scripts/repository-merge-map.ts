@@ -1,7 +1,7 @@
-import type { RepositoryBranchBase, RepositoryBranchReport, RepositoryBranchTip } from '../data/repository-branches';
+import { githubIncludedCommits, type RepositoryBranchBase, type RepositoryBranchReport, type RepositoryBranchTip } from '../data/repository-branches';
 import { element as node } from './render-record';
 
-type Lane = { name: string; source: string; tip: RepositoryBranchTip };
+type Lane = { name: string; source: string; tip: RepositoryBranchTip; includedRemotely?: string };
 type MergeGroup = { title: string; base: RepositoryBranchBase; lanes: Lane[] };
 
 function groups(report: RepositoryBranchReport): MergeGroup[] {
@@ -11,8 +11,12 @@ function groups(report: RepositoryBranchReport): MergeGroup[] {
   const github = { title: 'GitHub', base, lanes: [] } as MergeGroup;
   const local = { title: 'Local', base: report.localBase ?? base, lanes: [] } as MergeGroup;
   const common = { title: combined ? 'Local & GitHub' : base.source === 'github' ? 'GitHub' : 'Local', base, lanes: [] } as MergeGroup;
+  const included = githubIncludedCommits(report);
   const add = (group: MergeGroup, name: string, source: string, tip?: RepositoryBranchTip) => {
-    if (tip && (name !== group.base.name || tip.sha !== group.base.sha)) group.lanes.push({ name, source, tip });
+    if (tip && (name !== group.base.name || tip.sha !== group.base.sha)) {
+      const includedRemotely = group.base.source === 'local' && tip.difference?.ahead && included.has(tip.sha) ? base.name : undefined;
+      group.lanes.push({ name, source, tip, includedRemotely });
+    }
   };
   for (const branch of report.branches) {
     if (report.localBase) {
@@ -32,10 +36,11 @@ function mapGroup({ title, base, lanes }: MergeGroup) {
   const map = node('section', 'repo-merge-map');
   map.setAttribute('aria-label', title + ' branch graph');
   const header = node('div', 'repo-merge-map-header');
-  const unmerged = new Set(lanes.filter(({ tip }) => tip.difference?.ahead).map(({ name }) => name)).size;
+  const unmerged = new Set(lanes.filter(({ tip, includedRemotely }) => tip.difference?.ahead && !includedRemotely).map(({ name }) => name)).size;
+  const remoteMerged = lanes.filter(({ includedRemotely }) => includedRemotely).length;
   const incomplete = lanes.some(({ tip }) => !tip.difference);
   const summary = node('span', 'repo-merge-badge', unmerged ? `${unmerged} unmerged`
-    : incomplete ? 'Comparison incomplete' : 'All included');
+    : incomplete ? 'Comparison incomplete' : remoteMerged ? remoteMerged + ' merged on GitHub' : 'All included');
   summary.dataset.state = unmerged ? 'unmerged' : incomplete ? 'unknown' : 'included';
   header.append(node('strong', '', title + ' · ' + base.name), summary);
 
@@ -63,19 +68,20 @@ function mapGroup({ title, base, lanes }: MergeGroup) {
     plot.append(dot);
   }
 
-  lanes.forEach(({ name, source, tip }, index) => {
+  lanes.forEach(({ name, source, tip, includedRemotely }, index) => {
     const count = tip.difference?.ahead;
-    const state = count === undefined ? 'unknown' : count ? 'unmerged' : 'included';
+    const state = count === undefined ? 'unknown' : includedRemotely ? 'remote-included' : count ? 'unmerged' : 'included';
     const label = node('div', 'repo-merge-lane');
     label.dataset.state = state;
     const text = source ? name + ' · ' + source : name;
     const branch = node('span', 'repo-merge-name', text);
     branch.title = text;
-    const status = count === undefined ? 'Comparison unavailable' : count
+    const status = count === undefined ? 'Comparison unavailable' : includedRemotely
+      ? 'Included in GitHub ' + includedRemotely + ' · ' + count + ' ahead of local ' + base.name : count
       ? `${count} ${count === 1 ? 'commit' : 'commits'} outside ${base.name}` : 'Included in ' + base.name;
     label.setAttribute('role', 'group');
     label.setAttribute('aria-label', text + ' · ' + status);
-    const value = node('span', 'repo-merge-lane-value', count === undefined ? '—' : count ? '+' + count : 'Included');
+    const value = node('span', 'repo-merge-lane-value', count === undefined ? '—' : includedRemotely ? 'Merged' : count ? '+' + count : 'Included');
     value.setAttribute('aria-label', status);
     value.title = status;
     label.append(branch, value);

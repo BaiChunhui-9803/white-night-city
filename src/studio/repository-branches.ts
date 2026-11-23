@@ -57,7 +57,10 @@ export async function inspectRepositoryBranches(repository: Pick<RepositorySumma
       if (!available) localBase = { source: 'local', name: local.base.name, sha: local.base.sha };
     }
   }
-  const githubTips = new Set(github?.branches.values());
+  const githubBase = base?.source === 'github' ? base : undefined;
+  const possibleGitHubTips = new Set(github?.branches.values());
+  if (localBase) possibleGitHubTips.add(localBase.sha);
+  for (const branch of local?.branches ?? []) if (branch.upstream) possibleGitHubTips.add(branch.sha);
   const names = [...new Set([...localByName.keys(), ...(github?.branches.keys() ?? [])])];
   const tips = new Map<string, Promise<RepositoryBranchTip>>();
   let credential: Promise<string | undefined> | undefined;
@@ -75,7 +78,7 @@ export async function inspectRepositoryBranches(repository: Pick<RepositorySumma
         return { sha, difference, fork: commitId.test(common) ? common : undefined };
       }
     }
-    if (reference.source !== 'github' || !githubTips.has(sha)) return unknown;
+    if (reference.source !== 'github' || !possibleGitHubTips.has(sha)) return unknown;
     credential ??= githubCredential().catch(() => undefined);
     const token = await credential;
     if (repository.visibility && !token) return unknown;
@@ -109,15 +112,21 @@ export async function inspectRepositoryBranches(repository: Pick<RepositorySumma
     const batch = await Promise.all(names.slice(offset, offset + 6).map(async (name) => {
       const checkedOut = localByName.get(name);
       const [localTip, githubTip] = await Promise.all([tip(checkedOut?.sha, localBase ?? base), tip(github?.branches.get(name))]);
+      let localIncludedOnGitHub: boolean | undefined;
+      if (localBase && githubBase && localTip?.difference?.ahead) {
+        const remoteComparison = githubTip?.sha === localTip.sha ? githubTip : await tip(localTip.sha, githubBase);
+        if (remoteComparison?.difference) localIncludedOnGitHub = remoteComparison.difference.ahead === 0;
+      }
       return { name, current: !!checkedOut?.current, upstream: checkedOut?.upstream, subject: checkedOut?.subject,
-        committedAt: checkedOut?.committedAt, local: localTip, github: githubTip };
+        committedAt: checkedOut?.committedAt, local: localTip, github: githubTip, localIncludedOnGitHub };
     }));
     branches.push(...batch);
   }
   const rank = (branch: RepositoryBranch) => branch.current ? 0 : branch.name === base?.name ? 1
     : (branch.local?.difference?.ahead || branch.github?.difference?.ahead) ? 2 : 3;
   branches.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-  return { base, localBase, branches, localAvailable: !!local, githubAvailable: !!github, checkedAt: Date.now() };
+  const localBaseDifference = localBase && githubBase ? (await tip(localBase.sha, githubBase))?.difference ?? undefined : undefined;
+  return { base, localBase, localBaseDifference, branches, localAvailable: !!local, githubAvailable: !!github, checkedAt: Date.now() };
 }
 
 export async function readRepositoryBranches(repository: string) {

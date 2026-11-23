@@ -113,5 +113,5 @@ export async function readLocalMergeSummary(git: CheckoutGit): Promise<LocalMerg
     ? await git(['for-each-ref', '--no-merged=' + base.sha, '--format=%(refname:lstrip=2)', 'refs/heads/'])
       .then((refs) => refs.split(/\r?\n/).filter(Boolean), () => null)
     : null;
-  return { base: base?.name, unmerged, branches: branches.map(({ name, current, committedAt }) => ({ name, current, committedAt })) };
+  return { base: base?.name, unmerged, branches: branches.map(({ name, sha, current, committedAt }) => ({ name, sha, current, committedAt })) };
 }

@@ -1,9 +1,11 @@
 import type { APIContext, APIRoute } from 'astro';
+import { repositoryGraphLimit, repositoryGraphPageSize } from '../data/repository-branches';
 import { ownedRepository } from '../data/repository-catalog';
 import { changeRepositorySections, readLocalRepositoryCatalog, saveRepositorySections } from '../db/repository-catalog';
 import { readCommitHistory } from './github-commit-history';
 import { readRepositoryBranches } from './repository-branches';
-import { pushRepository, refreshRepositoryBranches, RepositoryPushError } from './repository-push';
+import { readRepositoryGraph } from './repository-graph';
+import { fetchRepository, pushRepository, refreshRepositoryBranches, RepositoryPushError } from './repository-push';
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -23,15 +25,20 @@ export const GET: APIRoute = async (context) => {
   if (!local(context)) return json({ error: 'Use the local repository editor.' }, 403);
   try {
     const query = context.url.searchParams;
-    if (query.get('view') === 'branches') {
+    const view = query.get('view');
+    if (view === 'branches' || view === 'commits' || view === 'graph') {
       const repository = query.get('repository');
       if (!ownedRepository(repository)) return json({ error: 'Choose a registered repository.' }, 400);
-      const branches = await readRepositoryBranches(repository);
-      return branches ? json(branches) : json({ error: 'Repository is outside the catalogue.' }, 404);
-    }
-    if (query.get('view') === 'commits') {
-      const repository = query.get('repository');
-      if (!ownedRepository(repository)) return json({ error: 'Choose a registered repository.' }, 400);
+      if (view === 'graph') {
+        const requested = Number(query.get('limit'));
+        const limit = Number.isInteger(requested) && requested > 0 ? Math.min(requested, repositoryGraphLimit) : repositoryGraphPageSize;
+        const graph = await readRepositoryGraph(repository, limit);
+        return graph ? json(graph) : json({ error: 'Git history needs a verified local checkout.' }, 404);
+      }
+      if (view === 'branches') {
+        const branches = await readRepositoryBranches(repository);
+        return branches ? json(branches) : json({ error: 'Repository is outside the catalogue.' }, 404);
+      }
       const history = await readCommitHistory(repository, query.get('refresh') === '1', query.get('branch') || undefined);
       return history ? json({ ...history, commits: history.commits.slice(0, 5) }) : json({ error: 'Waiting for the first history check.' }, 503);
     }
@@ -49,6 +56,10 @@ export const POST: APIRoute = async (context) => {
     const data = await request.json() as Record<string, unknown> | null;
     if (data?.action === 'refresh') return json(await refreshRepositoryBranches());
     if (data?.action === 'push') return json(await pushRepository(data.repository, data.branch));
+    if (data?.action === 'fetch') {
+      await fetchRepository(data.repository);
+      return json({ fetched: true });
+    }
     if (data?.action === 'sections') {
       const sections = saveRepositorySections(data.repository, data.sections);
       return sections ? json({ sections, catalog: await readLocalRepositoryCatalog() })

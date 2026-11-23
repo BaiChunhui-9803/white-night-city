@@ -31,6 +31,7 @@ export interface RepositoryPushReply {
   verified?: boolean;
   remoteBranch?: RepositoryRemoteBranch;
   createdCommit?: RepositoryCommitReceipt;
+  fastForwarded?: number;
   catalog?: RepositoryCatalog;
   refreshed?: boolean;
   historyFresh?: boolean;

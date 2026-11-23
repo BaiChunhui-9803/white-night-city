@@ -1,6 +1,8 @@
 import { commitTime } from '../data/repository-activity';
 import { midnight, type Dates } from '../data/dispatch';
-import type { BranchDifference, LocalMergeSummary, RepositoryBranch, RepositoryBranchReport, RepositoryBranchTip } from '../data/repository-branches';
+import { githubIncludedCommits, type BranchDifference, type LocalMergeSummary, type RepositoryBranch, type RepositoryBranchReport,
+  type RepositoryBranchTip } from '../data/repository-branches';
+import { createRepositoryGraph } from './repository-graph';
 import { renderRepositoryMergeMap } from './repository-merge-map';
 import { element as node } from './render-record';
 
@@ -9,6 +11,8 @@ type BranchView = {
   report?: RepositoryBranchReport;
   updateOverview?: (report?: RepositoryBranchReport) => void;
   refresh?: (replace?: boolean) => Promise<void>;
+  requested?: boolean;
+  failed?: boolean;
 };
 const branchViews = new WeakMap<HTMLDetailsElement, BranchView>();
 
@@ -24,25 +28,26 @@ function link(url: string, label: string) {
   return anchor;
 }
 
-function comparison(difference: BranchDifference | null, base = 'base') {
-  const text = !difference ? 'Comparison unavailable'
+function comparison(difference: BranchDifference | null, base = 'base', includedRemotely?: string) {
+  const text = includedRemotely && difference ? 'Included in GitHub ' + includedRemotely + ' · ' + difference.ahead + ' ahead of local ' + base
+    : !difference ? 'Comparison unavailable'
     : difference.ahead ? `${difference.ahead} ahead · ${difference.behind} behind`
     : difference.behind ? `Included in ${base} · ${difference.behind} behind` : 'Matches ' + base;
   const indicator = node('span', 'repo-branch-comparison', text);
-  indicator.dataset.state = !difference ? 'unknown' : difference.ahead ? 'ahead' : 'included';
+  indicator.dataset.state = !difference ? 'unknown' : difference.ahead && !includedRemotely ? 'ahead' : 'included';
   indicator.title = 'Commits unique to each tip, compared with the selected base';
   return indicator;
 }
 
-function source(tip: RepositoryBranchTip, title: string, githubUrl?: string, base?: string) {
+function source(tip: RepositoryBranchTip, title: string, githubUrl?: string, base?: string, includedRemotely?: string) {
   const row = node('div', 'repo-branch-source');
   const sha = tip.sha.slice(0, 7);
   row.append(node('span', '', title), githubUrl ? link(githubUrl, sha + ' ↗') : node('span', '', sha),
-    comparison(tip.difference, base));
+    comparison(tip.difference, base, includedRemotely));
   return row;
 }
 
-function branchRow(branch: RepositoryBranch, report: RepositoryBranchReport, repositoryUrl: string) {
+function branchRow(branch: RepositoryBranch, report: RepositoryBranchReport, repositoryUrl: string, included: Set<string>) {
   const item = node('li', 'repo-branch-row');
   item.dataset.branch = branch.name;
   const heading = node('div', 'repo-branch-heading');
@@ -57,8 +62,11 @@ function branchRow(branch: RepositoryBranch, report: RepositoryBranchReport, rep
   if (!report.localBase && branch.local && branch.github && branch.local.sha === branch.github.sha) {
     item.append(source(branch.local, 'Local & GitHub', branchUrl));
   } else {
-    if (branch.local) item.append(source(branch.local, 'Local', undefined, report.localBase ? 'local base' : undefined));
-    if (branch.github) item.append(source(branch.github, 'GitHub', branchUrl));
+    if (branch.local) {
+      const remote = report.localBase && branch.local.difference?.ahead && included.has(branch.local.sha) ? report.base?.name : undefined;
+      item.append(source(branch.local, 'Local', undefined, report.localBase?.name ?? report.base?.name, remote));
+    }
+    if (branch.github) item.append(source(branch.github, 'GitHub', branchUrl, report.base?.name));
   }
   const details = node('div', 'repo-branch-meta');
   if (branch.upstream) details.append(node('span', '', 'Tracks ' + branch.upstream));
@@ -76,7 +84,7 @@ function branchRow(branch: RepositoryBranch, report: RepositoryBranchReport, rep
   return item;
 }
 
-export function createRepositoryBranches(repository: string) {
+export function createRepositoryBranches(repository: string, onOpen: () => void) {
   const fold = node('details', 'repo-branches-fold');
   const view: BranchView = {};
   branchViews.set(fold, view);
@@ -99,7 +107,10 @@ export function createRepositoryBranches(repository: string) {
   const list = node('ol', 'repo-branch-list');
   list.setAttribute('aria-label', 'Local and GitHub branches');
   metadata.append(node('summary', '', 'Branch details'), list);
-  body.append(header, status, graph, metadata);
+  const history = createRepositoryGraph(repository, () => load(true));
+  const comparisonDetails = node('details', 'repo-branch-details repo-branch-comparison-fold');
+  comparisonDetails.append(node('summary', '', 'Merge comparison'), header, status, graph, metadata);
+  body.append(history.section, comparisonDetails);
   fold.append(body);
 
   let active: AbortController | undefined;
@@ -108,6 +119,8 @@ export function createRepositoryBranches(repository: string) {
     active?.abort();
     const request = new AbortController();
     active = request;
+    view.requested = true;
+    view.failed = false;
     refresh.disabled = true;
     status.textContent = 'Reading local and GitHub branches…';
     status.dataset.error = 'false';
@@ -126,24 +139,37 @@ export function createRepositoryBranches(repository: string) {
       const notices: string[] = [];
       if (!report.localAvailable) notices.push('Local checkout unavailable.');
       if (!report.githubAvailable) notices.push('GitHub branches unavailable.');
+      if (report.localBase && report.localBaseDifference) {
+        const { behind, ahead } = report.localBaseDifference;
+        if (behind && !ahead) notices.push('Local ' + report.localBase.name + ' is ' + behind + ' commits behind GitHub.');
+      }
       if (!report.branches.length) notices.push('No branches with commits.');
       status.textContent = notices.join(' ');
       renderRepositoryMergeMap(graph, report);
       const url = 'https://github.com/' + repository;
-      list.replaceChildren(...report.branches.map((branch) => branchRow(branch, report, url)));
+      const included = githubIncludedCommits(report);
+      list.replaceChildren(...report.branches.map((branch) => branchRow(branch, report, url, included)));
       view.report = report;
       view.updateOverview?.(report);
     } catch {
       if (request.signal.aborted) return;
+      view.failed = true;
       status.textContent = list.childElementCount ? 'Branch refresh failed. Showing the last check.' : 'Could not read branches. Try Refresh branches.';
       status.dataset.error = 'true';
+      view.updateOverview?.(view.report);
     } finally {
       if (active === request) { active = undefined; refresh.disabled = false; }
     }
   }
-  view.refresh = load;
-  fold.addEventListener('toggle', (event) => { if (event.target === fold && fold.open) void load(); });
-  refresh.addEventListener('click', () => void load());
+  view.refresh = async (replace = false) => {
+    await Promise.all([load(replace), fold.open ? history.refresh() : undefined]);
+  };
+  fold.addEventListener('toggle', (event) => {
+    if (event.target !== fold || !fold.open) return;
+    onOpen();
+    void view.refresh?.();
+  });
+  refresh.addEventListener('click', () => void view.refresh?.());
   return fold;
 }
 
@@ -163,10 +189,13 @@ export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?:
   const rows = node('ul', 'repo-recent-list');
   const more = node('p', 'repo-recent-more');
   section.append(heading, summary, rows, more);
+  const view = branchViews.get(fold);
 
   function render(report?: RepositoryBranchReport) {
     const localBranches = local?.branches ?? [];
     const localPending = new Set(local?.unmerged ?? []);
+    const included = githubIncludedCommits(report);
+    const includedRemotely = new Set(localBranches.filter(({ name, sha }) => localPending.has(name) && included.has(sha)).map(({ name }) => name));
     const hasLocal = localBranches.length > 0;
     const github = report?.branches.filter(({ github }) => !!github) ?? [];
     const githubPending = github.filter(({ github }) => !!github?.difference?.ahead);
@@ -181,13 +210,31 @@ export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?:
       return line;
     };
     summary.replaceChildren();
-    if (hasLocal && local) summary.append(status('Local', local.base, local.unmerged ? localPending.size : null));
     if (report) {
       const partial = github.some(({ github }) => !github?.difference);
       const line = status('GitHub', githubBase, githubBase ? githubPending.length : null, partial);
       line.title += ' Checked ' + commitTime(new Date(report.checkedAt).toISOString()) + ' · UTC+8';
       summary.append(line);
-    } else if (!hasLocal) summary.append(node('p', 'repo-recent-status', 'GitHub branches unchecked'));
+    } else if (!hasLocal || localPending.size) {
+      const message = view?.failed ? 'GitHub comparison unavailable' : localPending.size ? 'Checking GitHub branches…' : 'GitHub branches unchecked';
+      summary.append(node('p', 'repo-recent-status', message));
+    }
+    if (hasLocal && local) {
+      const remaining = localPending.size - includedRemotely.size;
+      if (includedRemotely.size) {
+        const matchedBase = localBranches.find(({ name }) => name === local.base);
+        const difference = matchedBase?.sha && report?.localBase?.sha === matchedBase.sha ? report.localBaseDifference : undefined;
+        const state = difference?.behind && !difference.ahead ? difference.behind + ' behind GitHub' : 'differs from GitHub';
+        const note = node('p', 'repo-recent-status', 'Local ' + local.base + ' · ' + state);
+        note.dataset.state = 'behind';
+        summary.append(note);
+      }
+      if (!includedRemotely.size || remaining) {
+        const line = status('Local', local.base, local.unmerged ? remaining : null);
+        if (remaining && !githubBase) line.dataset.state = 'unknown';
+        summary.append(line);
+      }
+    }
 
     const from = period ? midnight(period.from) : -Infinity;
     const until = Date.now();
@@ -195,24 +242,28 @@ export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?:
     const base = hasLocal ? local?.base : githubBase;
     const branches = hasLocal ? localBranches
       .filter(({ name, current, committedAt }) => name === base || current || localPending.has(name) || isRecent(committedAt))
-      .map((branch) => ({ ...branch, pending: local?.unmerged ? localPending.has(branch.name) : null }))
+      .map((branch) => ({ ...branch, pending: local?.unmerged ? localPending.has(branch.name) : null,
+        includedRemotely: includedRemotely.has(branch.name) }))
       : github.map(({ name, current, committedAt, local, github }) => ({
         name, current, committedAt: local?.sha === github?.sha ? committedAt : undefined,
         pending: github?.difference ? github.difference.ahead > 0 : null,
+        includedRemotely: false,
       }));
     const rank = ({ name, pending, current }: typeof branches[number]) => name === base ? 0 : pending ? 1 : current ? 2 : 3;
     branches.sort((a, b) => rank(a) - rank(b)
       || (Date.parse(b.committedAt ?? '') || 0) - (Date.parse(a.committedAt ?? '') || 0) || a.name.localeCompare(b.name));
     const limit = 5;
-    rows.replaceChildren(...branches.slice(0, limit).map(({ name, committedAt, pending, current }) => {
+    rows.replaceChildren(...branches.slice(0, limit).map(({ name, committedAt, pending, current, includedRemotely }) => {
       const item = node('li', 'repo-recent-tip');
-      const state = name === base ? 'base' : pending ? 'unmerged' : pending === null ? 'unknown' : 'included';
+      const state = name === base ? 'base' : includedRemotely ? 'remote-included' : pending && githubBase ? 'unmerged'
+        : pending || pending === null ? 'unknown' : 'included';
       item.dataset.state = state;
       const label = node('span', 'repo-recent-name', name);
       label.title = name + (current ? ' · Checked out' : '');
       item.append(label);
-      const badge = node('span', 'repo-recent-label',
-        state === 'base' ? 'Base' : state === 'unmerged' ? 'Unmerged' : state === 'included' ? 'Included' : 'Unknown');
+      const badge = node('span', 'repo-recent-label', name === base ? 'Base' : includedRemotely ? 'Merged'
+        : pending ? (hasLocal ? 'Local unmerged' : 'Unmerged') : state === 'included' ? 'Included' : 'Unknown');
+      if (includedRemotely) badge.title = 'This commit is included in GitHub ' + githubBase + '.';
       if (committedAt) {
         const time = node('time', '', branchDay.format(Date.parse(committedAt)));
         time.dateTime = committedAt;
@@ -225,8 +276,10 @@ export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?:
     more.textContent = branches.length > limit ? '+' + (branches.length - limit) + ' in branch graph' : '';
   }
 
-  const view = branchViews.get(fold);
   if (view) view.updateOverview = render;
   render(view?.report);
+  if (view && local?.unmerged?.length) {
+    queueMicrotask(() => { if (fold.isConnected && !view.requested) void view.refresh?.(); });
+  }
   return section;
 }
