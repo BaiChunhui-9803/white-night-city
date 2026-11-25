@@ -24,7 +24,7 @@ export interface Room {
   slug: string;
   title: string;
   description: string;
-  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'biweekly' | 'module-catalog' | 'companion' | 'experiment-console' | 'roadmaps' | 'report-builder' | 'reserved';
+  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'authorization' | 'biweekly' | 'module-catalog' | 'companion' | 'experiment-console' | 'roadmaps' | 'report-builder' | 'reserved';
   entries: TimelineEntry[];
   stage: ConstructionStage;
 }
@@ -49,6 +49,7 @@ export interface ScenePath {
 }
 
 export const agencyScene = { building: 'creations', floor: 'services', room: 'agency' } as const;
+export const authorizationScene = { building: 'creations', floor: 'services', room: 'authorization' } as const;
 export const biweeklyScene = { building: 'creations', floor: 'services', room: 'biweekly' } as const;
 export const moduleCatalogScene = { building: 'creations', floor: 'services', room: 'modules' } as const;
 export const panelScene = { building: 'projects', floor: 'records', room: 'archive' } as const;
@@ -64,6 +65,7 @@ export function parseSceneHash(hash: string): ScenePath | null {
   if (!building || extra !== undefined || (!floor && room)) return null;
   if (!floor) return entryScene(building);
   if (building === agencyScene.building && floor === 'skills' && room === agencyScene.room) return agencyScene;
+  if (building === agencyScene.building && floor === 'skills' && room === 'antigravity') return { building, floor, room: 'codex' };
   if (building === panelScene.building && floor === panelScene.floor && room === 'panel') return panelScene;
   return room ? { building, floor, room } : { building, floor };
 }

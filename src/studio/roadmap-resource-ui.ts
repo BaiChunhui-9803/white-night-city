@@ -1,14 +1,15 @@
+import { agentConversationHref, agentLabel, parseAgentConversationId, type AgentProvider } from '../data/agents';
 import type { ConversationQAPage } from '../data/dispatch-directions';
 import type { ExperimentConversation, ExperimentProjectOption } from '../data/experiment-console';
 import { experimentProjectHref } from '../data/experiment-project-links';
 import { repositorySections, sectionLabels } from '../data/repository-catalog';
-import { roadmapId, type RoadmapResource } from '../data/roadmaps';
+import { type RoadmapResource } from '../data/roadmaps';
 import { element } from '../scripts/render-record';
 
 type Options = { projects: ExperimentProjectOption[]; conversations: ExperimentConversation[] };
 type QA = ConversationQAPage['items'][number];
 const time = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
-const types = { repository: 'Experiment repository', panel: 'Panel or embedded project', conversation: 'Codex conversation', qa: 'Codex Q&A' } as const;
+const types = { repository: 'Experiment repository', panel: 'Panel or embedded project', conversation: 'Agent conversation', qa: 'Agent Q&A' } as const;
 const firstLine = (text: string | null) => text?.split('\n').find((line) => line.trim())?.trim().slice(0, 95) || 'Recorded question';
 
 export function roadmapResourceEditor(request: <T>(values: Record<string, string>) => Promise<T>,
@@ -23,7 +24,7 @@ export function roadmapResourceEditor(request: <T>(values: Record<string, string
         <details class="roadmap-repository-picker"><summary>Choose repository</summary><div class="roadmap-repository-groups"></div></details>
       </fieldset>
       <label data-panel hidden>Panel<select name="panel"></select></label>
-      <label data-chat hidden>Codex conversation<input name="chat" list="roadmap-chat-list" autocomplete="off" placeholder="Choose a chat or paste its Codex link" /></label>
+      <label data-chat hidden>Agent conversation<input name="chat" list="roadmap-chat-list" autocomplete="off" placeholder="Choose a chat or paste a Codex / Antigravity link" /></label>
       <datalist id="roadmap-chat-list"></datalist>
       <label data-turn hidden>Recorded Q&amp;A<select name="turn"></select></label>
       <button type="button" data-more hidden>Older Q&amp;A</button>
@@ -50,12 +51,15 @@ export function roadmapResourceEditor(request: <T>(values: Record<string, string
   const known = new Map<string, ExperimentConversation>();
   kind.append(...Object.entries(types).map(([id, label]) => new Option(label, id)));
 
-  function selectedChat() {
+  function selectedChat(): ExperimentConversation | null {
     const value = chat.value.trim();
     const matched = known.get(value);
     if (matched) return matched;
-    const id = value.replace(/^codex:\/\/threads\//, '').replace(/\/$/, '');
-    return roadmapId.test(id) ? { id, title: options?.conversations.find((item) => item.id === id)?.title ?? 'Codex · ' + id.slice(-8) } : null;
+    const id = parseAgentConversationId(value);
+    if (!id) return null;
+    const existing = options?.conversations.find((item) => item.id === id);
+    const inferred: AgentProvider = /^(?:antigravity|conversation):\/\//i.test(value) ? 'antigravity' : (existing?.provider ?? 'codex');
+    return { id, title: existing?.title ?? (agentLabel(inferred) + ' · ' + id.slice(-8)), provider: inferred };
   }
 
   function syncVisibility() {
@@ -120,7 +124,7 @@ export function roadmapResourceEditor(request: <T>(values: Record<string, string
       const previous = turn.value;
       turn.replaceChildren(...turns.map((item) => new Option(time.format(item.at) + ' · ' + firstLine(item.question), item.id)));
       if (turns.some(({ id }) => id === previous)) turn.value = previous;
-      message.textContent = turns.length ? '' : 'No Q&A from this chat is indexed in Codex Activity.';
+      message.textContent = turns.length ? '' : 'No Q&A from this chat is indexed in Agent Activity.';
     } catch (error) { if (requestId === ticket) message.textContent = (error as Error).message; }
     finally { syncVisibility(); }
   }
@@ -137,7 +141,7 @@ export function roadmapResourceEditor(request: <T>(values: Record<string, string
       const unfiled = projects.filter(({ sections }) => !sections.length);
       if (unfiled.length) groups.append(projectGroup('unfiled', 'Unfiled', unfiled));
       const names = options.conversations.map((item) => {
-        const value = item.title + ' · ' + item.id;
+        const value = '[' + agentLabel(item.provider ?? 'codex') + '] ' + item.title + ' · ' + item.id;
         known.set(value, item);
         return new Option(value);
       });
@@ -163,21 +167,25 @@ export function roadmapResourceEditor(request: <T>(values: Record<string, string
     else if (kind.value === 'panel' && item) {
       const choice = item.panels.find(({ id }) => id === panel.value);
       if (choice) add({ id, kind: 'panel', repository: item.repository, panel: choice.id, title: choice.title });
-    } else if (kind.value === 'conversation' && chat) add({ id, kind: 'conversation', conversation: chat.id, title: chat.title });
+    } else if (kind.value === 'conversation' && chat) add({ id, kind: 'conversation', conversation: chat.id, title: chat.title, ...(chat.provider ? { provider: chat.provider } : {}) });
     else if (kind.value === 'qa' && chat) {
       const entry = turns.find(({ id }) => id === turn.value);
-      if (entry) add({ id, kind: 'qa', conversation: chat.id, turn: entry.id, at: entry.at, title: chat.title + ' · ' + firstLine(entry.question) });
+      if (entry) add({ id, kind: 'qa', conversation: chat.id, turn: entry.id, at: entry.at, title: chat.title + ' · ' + firstLine(entry.question), ...(chat.provider ? { provider: chat.provider } : {}) });
     }
   });
 
   function attachedResource(resource: RoadmapResource, readOnly: boolean) {
     const li = element('li');
     const link = element('a', 'text-link', resource.title);
+    const provider = resource.kind === 'conversation' || resource.kind === 'qa'
+      ? resource.provider ?? options?.conversations.find((item) => item.id === resource.conversation)?.provider ?? 'codex'
+      : undefined;
     link.href = resource.kind === 'repository' || resource.kind === 'panel'
       ? experimentProjectHref({ repository: resource.repository, panel: resource.kind === 'panel' ? resource.panel : null }, resource.kind === 'panel')
-      : 'codex://threads/' + resource.conversation;
+      : agentConversationHref(resource.conversation, provider);
     const row = element('div', 'roadmap-resource-row');
-    row.append(link, element('small', 'roadmap-quiet', types[resource.kind]));
+    const kindLabel = provider ? agentLabel(provider) + ' · ' + types[resource.kind] : types[resource.kind];
+    row.append(link, element('small', 'roadmap-quiet', kindLabel));
     if (!readOnly) {
       const detach = element('button', '', 'Remove');
       detach.type = 'button';

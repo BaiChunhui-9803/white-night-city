@@ -144,9 +144,9 @@ function parentTask(id: string, parents: Map<string, string>) {
   return current;
 }
 
-export function taskMetadata(id: string, source?: { title: string; cwd: string }): { title: string; category: TaskCategory } {
+export function taskMetadata(id: string, source?: { title: string; cwd: string }, providerLabel = 'Codex'): { title: string; category: TaskCategory } {
   if (exampleGroups[id]) return exampleGroups[id];
-  const title = safeThreadTitle(source?.title ?? '') || ('Codex task ' + id.slice(-6));
+  const title = safeThreadTitle(source?.title ?? '') || (providerLabel + ' task ' + id.slice(-6));
   const clue = title + ' ' + (source?.cwd ?? '');
   const category = /副业|side[\s_-]*projects?|mini[\s_-]*game|mini\s*游戏|小游戏|问题集平台/i.test(clue) ? 'minigame'
     : /课题|科研|论文|消融|文献|manuscript|paper\b|ablation|research/i.test(clue) ? 'research' : 'misc';

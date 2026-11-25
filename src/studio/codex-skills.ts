@@ -3,7 +3,9 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSy
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
-import { CODEX_PROVIDER, readArchives, skillsDatabase, type ArchivedSkill } from './skills-db.ts';
+import type { AgentFilter, AgentProvider } from '../data/agents.ts';
+import { antigravityHome, geminiConfigHome } from './antigravity-index.ts';
+import { ANTIGRAVITY_PROVIDER, CODEX_PROVIDER, readArchives, skillsDatabase, type ArchivedSkill } from './skills-db.ts';
 import type { SkillDocument, SkillSummary } from './skill-types.ts';
 
 const MAX_FILE_BYTES = 512 * 1024;
@@ -24,6 +26,8 @@ export class WorkshopError extends Error {
 
 interface Root {
   id: string;
+  provider: AgentProvider;
+  agents: AgentProvider[];
   folder: string;
   scope: string;
   writable: boolean;
@@ -35,22 +39,54 @@ export interface LocalSkill {
   file: string;
 }
 
-function roots(): Root[] {
-  const codex = codexHome();
-  return [
-    { id: 'user', folder: resolve(process.env.WNC_USER_SKILLS || join(homedir(), '.agents', 'skills')), scope: 'User', writable: true },
-    { id: 'codex', folder: join(codex, 'skills'), scope: 'Codex home', writable: true },
-    { id: 'system', folder: join(codex, 'skills', '.system'), scope: 'Bundled', writable: false },
-    { id: 'project', folder: resolve('.agents', 'skills'), scope: 'This project', writable: false },
-  ];
-}
-
 function stat(path: string) {
   try { return lstatSync(path); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+}
+
+function pluginSkillRoots(configRoot: string): Root[] {
+  const pluginsDir = join(configRoot, 'plugins');
+  const info = stat(pluginsDir);
+  if (!info?.isDirectory() || info.isSymbolicLink()) return [];
+  const discovered: Root[] = [];
+  for (const entry of readdirSync(pluginsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith('.')) continue;
+    const skillsDir = join(pluginsDir, entry.name, 'skills');
+    const skillsInfo = stat(skillsDir);
+    if (!skillsInfo?.isDirectory() || skillsInfo.isSymbolicLink()) continue;
+    discovered.push({
+      id: 'antigravity-plugin:' + entry.name,
+      provider: ANTIGRAVITY_PROVIDER,
+      agents: ['antigravity'],
+      folder: skillsDir,
+      scope: 'Antigravity plugin · ' + entry.name,
+      writable: false,
+    });
+  }
+  return discovered;
+}
+
+function roots(): Root[] {
+  const codex = codexHome();
+  const antigravity = antigravityHome();
+  const geminiConfig = geminiConfigHome();
+  const list: Root[] = [
+    { id: 'user', provider: CODEX_PROVIDER, agents: ['codex'], folder: resolve(process.env.WNC_USER_SKILLS || join(homedir(), '.agents', 'skills')), scope: 'User', writable: true },
+    { id: 'codex', provider: CODEX_PROVIDER, agents: ['codex'], folder: join(codex, 'skills'), scope: 'Codex home', writable: true },
+    { id: 'system', provider: CODEX_PROVIDER, agents: ['codex'], folder: join(codex, 'skills', '.system'), scope: 'Codex bundled', writable: false },
+    { id: 'antigravity-global', provider: ANTIGRAVITY_PROVIDER, agents: ['antigravity'], folder: join(geminiConfig, 'skills'), scope: 'Antigravity global', writable: true },
+    { id: 'antigravity-builtin', provider: ANTIGRAVITY_PROVIDER, agents: ['antigravity'], folder: join(antigravity, 'builtin', 'skills'), scope: 'Antigravity built-in', writable: false },
+    ...pluginSkillRoots(geminiConfig),
+    { id: 'project', provider: CODEX_PROVIDER, agents: ['codex', 'antigravity'], folder: resolve('.agents', 'skills'), scope: 'This project', writable: false },
+  ];
+  const projectAgent = resolve('.agent', 'skills');
+  if (pathKey(projectAgent) !== pathKey(resolve('.agents', 'skills')) && stat(projectAgent)?.isDirectory()) {
+    list.push({ id: 'project-agent', provider: ANTIGRAVITY_PROVIDER, agents: ['antigravity'], folder: projectAgent, scope: 'This project (.agent)', writable: false });
+  }
+  return list;
 }
 
 function inside(parent: string, path: string) {
@@ -105,7 +141,7 @@ function validatedMarkdown(value: unknown) {
 }
 
 function idFor(root: Root, path: string) {
-  return digest(CODEX_PROVIDER + '\0' + root.id + '\0' + pathKey(path)).slice(0, 40);
+  return digest(root.provider + '\0' + root.id + '\0' + pathKey(path)).slice(0, 40);
 }
 
 export function installedSkills(): LocalSkill[] {
@@ -136,7 +172,7 @@ export function installedSkills(): LocalSkill[] {
           summary: {
             id: idFor(root, relativeDir), relativePath: slash(relativeDir + sep + 'SKILL.md'),
             name: fields?.name ?? entry.name, description: fields?.description ?? 'Invalid or unreadable front matter.',
-            scope: root.scope, editable: root.writable, archived: false, valid: !!fields,
+            scope: root.scope, editable: root.writable, archived: false, valid: !!fields, agents: root.agents,
           },
         });
       }
@@ -148,14 +184,17 @@ export function installedSkills(): LocalSkill[] {
 
 function archivedSummary(row: ArchivedSkill): SkillSummary {
   const root = roots().find((item) => item.id === row.root_id);
+  const agents: AgentProvider[] = root?.agents ?? [row.provider === ANTIGRAVITY_PROVIDER ? 'antigravity' : 'codex'];
   return {
     id: row.id, name: row.name, description: row.description, relativePath: slash(row.relative_dir + sep + 'SKILL.md'),
-    scope: root?.scope ?? 'Codex', editable: false, archived: true, valid: true,
+    scope: root?.scope ?? (row.provider === ANTIGRAVITY_PROVIDER ? 'Antigravity' : 'Codex'),
+    editable: false, archived: true, valid: true, agents,
   };
 }
 
-export function catalogue() {
-  return [...installedSkills().map(({ summary }) => summary), ...readArchives().map(archivedSummary)];
+export function catalogue(agent: AgentFilter = 'all') {
+  const all = [...installedSkills().map(({ summary }) => summary), ...readArchives().map(archivedSummary)];
+  return agent === 'all' ? all : all.filter((skill) => skill.agents?.includes(agent));
 }
 
 export function trackedSkillPaths() {
@@ -213,12 +252,13 @@ export function readSkill(value: unknown): SkillDocument {
   return { ...summary, markdown, revision: digest(markdown) };
 }
 
-export function createSkill(value: unknown) {
+export function createSkill(value: unknown, target: AgentProvider = CODEX_PROVIDER) {
   const { name, markdown } = validatedMarkdown(value);
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name.length > 64 || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) {
     throw new WorkshopError('For a new skill, choose a lowercase name with letters, numbers, and hyphens.');
   }
-  const root = roots()[0];
+  const wantedRootId = target === ANTIGRAVITY_PROVIDER ? 'antigravity-global' : 'user';
+  const root = roots().find((item) => item.id === wantedRootId) ?? roots()[0];
   const anchor = rootDirectory(root, true);
   if (!anchor) throw new WorkshopError('The personal skill directory is unavailable.', 409);
   const directory = join(anchor, name);
@@ -264,7 +304,7 @@ export function archiveSkill(value: unknown, revision: unknown) {
   try {
     db.exec('BEGIN IMMEDIATE');
     db.prepare('INSERT INTO skill_archive VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      CODEX_PROVIDER, item.summary.id, item.root.id, relative(item.anchor, item.directory), bucket, item.summary.name, item.summary.description,
+      item.root.provider, item.summary.id, item.root.id, relative(item.anchor, item.directory), bucket, item.summary.name, item.summary.description,
     );
     renameSync(item.directory, destination);
     moved = true;
@@ -291,7 +331,7 @@ export function restoreSkill(value: unknown) {
   let moved = false;
   try {
     db.exec('BEGIN IMMEDIATE');
-    db.prepare('DELETE FROM skill_archive WHERE provider = ? AND id = ?').run(CODEX_PROVIDER, id);
+    db.prepare('DELETE FROM skill_archive WHERE provider = ? AND id = ?').run(row.provider, id);
     renameSync(folder, target);
     moved = true;
     db.exec('COMMIT');

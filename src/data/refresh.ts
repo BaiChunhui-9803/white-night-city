@@ -5,6 +5,8 @@ export const refreshServices = {
   'github-commits': { title: 'GitHub commit histories', seconds: 300, shortest: 300, enabled: true, scope: 'Repository activity ranking · local service' },
   'codex-sessions': { title: 'Codex session activity', seconds: 3600, shortest: 3600, enabled: true, scope: 'Current biweekly period · local service' },
   'codex-skills': { title: 'Codex skill activity', seconds: 30, shortest: 30, enabled: true, scope: 'While the local preview or collector is running' },
+  'antigravity-sessions': { title: 'Antigravity session activity', seconds: 3600, shortest: 3600, enabled: true, scope: 'Current biweekly period · local service' },
+  'antigravity-skills': { title: 'Antigravity skill activity', seconds: 30, shortest: 30, enabled: true, scope: 'While the local preview or collector is running' },
   'experiment-servers': { title: 'Experiment server status', seconds: 3600, shortest: 3600, activeSeconds: 60, enabled: true,
     scope: 'Resources and queue · SSH snapshot' },
 } as const;

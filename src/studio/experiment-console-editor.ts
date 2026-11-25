@@ -1,3 +1,4 @@
+import { agentLabel } from '../data/agents';
 import {
   experimentMaps, experimentAlgorithms, experimentModes, generalTaskType, smacTaskType,
   type ExperimentConversation, type ExperimentGroup, type ExperimentProject, type ExperimentProjectOption,
@@ -51,8 +52,8 @@ export function experimentGroupEditor(readConversations: () => Promise<Experimen
       <fieldset class="experiment-group-fields">
         <label>Group name<input name="title" maxlength="100" required /></label>
         <label>Purpose or hypothesis<textarea name="purpose" maxlength="1500" rows="3"></textarea></label>
-        <label>Codex Activity conversation<input name="conversation" list="experiment-conversations" autocomplete="off"
-          placeholder="Search titles or paste a Codex chat link" maxlength="200" /></label>
+        <label>Agent Activity conversation<input name="conversation" list="experiment-conversations" autocomplete="off"
+          placeholder="Search titles or paste a Codex / Antigravity link" maxlength="200" /></label>
         <datalist id="experiment-conversations"></datalist>
       </fieldset>
       <p class="experiment-note" role="status"></p>
@@ -72,7 +73,7 @@ export function experimentGroupEditor(readConversations: () => Promise<Experimen
   const submit = view.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   const list = view.querySelector('datalist')!;
   const names = new Map<string, string>();
-  const label = ({ id, title }: ExperimentConversation) => title + ' · ' + id;
+  const label = ({ id, title, provider }: ExperimentConversation) => '[' + agentLabel(provider ?? 'codex') + '] ' + title + ' · ' + id;
   let source: GroupSource | undefined;
   let editing: ExperimentGroup | undefined;
   let loaded = false, pending = false;
@@ -109,7 +110,7 @@ export function experimentGroupEditor(readConversations: () => Promise<Experimen
     title.value = editing?.title ?? options.suggested ?? '';
     purpose.value = editing?.purpose ?? '';
     const id = editing?.conversationId ?? options.conversationId;
-    conversation.value = id && editing?.conversationTitle ? label({ id, title: editing.conversationTitle }) : id ?? '';
+    conversation.value = id && editing?.conversationTitle ? label({ id, title: editing.conversationTitle, provider: editing.conversationProvider }) : id ?? '';
     if (id && editing?.conversationTitle) names.set(conversation.value, id);
     status.textContent = '';
     mode();

@@ -1,11 +1,12 @@
 import '../styles/skills-workshop.css';
+import { agentLabel, parseAgentFilter, type AgentFilter, type AgentProvider } from '../data/agents';
 import { element } from '../scripts/render-record';
 import { setPageQuery } from '../scripts/copy-link';
 import type { ActivityReport, SkillDocument, WorkshopState } from './skill-types';
 import { drawActivity } from './skills-activity-ui';
 
 const endpoint = '/studio/skills.json';
-const template = '---\nname: my-skill\ndescription: Describe when Codex should use this skill.\n---\n\n# My skill\n\n';
+const template = '---\nname: my-skill\ndescription: Describe when the agent should use this skill.\n---\n\n# My skill\n\n';
 
 async function request<T>(query: string, body: Record<string, unknown> | undefined, signal: AbortSignal) {
   const response = await fetch(endpoint + query, {
@@ -24,7 +25,14 @@ export function mountSkillsWorkshop(view: HTMLElement) {
         <button type="button" data-panel="library" aria-pressed="true">Library</button>
         <button type="button" data-panel="activity" aria-pressed="false">Activity</button>
       </div>
-      <span class="workshop-source">Codex · This computer</span>
+      <div class="workshop-agent-bar">
+        <div class="workshop-agents" role="group" aria-label="Filter by agent">
+          <button type="button" data-agent="all" aria-pressed="true">All agents</button>
+          <button type="button" data-agent="codex" aria-pressed="false">Codex</button>
+          <button type="button" data-agent="antigravity" aria-pressed="false">Antigravity</button>
+        </div>
+        <span class="workshop-source">Codex &amp; Antigravity · This computer</span>
+      </div>
     </div>
     <p class="workshop-status" role="status">Loading local skills…</p>
     <section class="workshop-library">
@@ -51,14 +59,15 @@ export function mountSkillsWorkshop(view: HTMLElement) {
         <button type="button" class="workshop-action" data-sync>Sync local activity</button>
       </div>
       <div class="workshop-report"></div>
-      <p class="activity-explainer">The treemap groups evidence by skill and turn. The log shows each source separately. A read or attachment records how the skill was observed. Verified executions require an instrumented action.
-        <a href="https://help.openai.com/en/articles/20001478-reviewing-work-and-codex-usage-and-using-personal-analytics-in-chatgpt-desktop" target="_blank" rel="noopener noreferrer">Official skill activity ↗</a></p>
+      <p class="activity-explainer">The treemap groups evidence by skill and turn across Codex rollouts and Antigravity transcripts. The log shows each source separately. A read or attachment records how the skill was observed. Verified executions require an instrumented action.
+        <a href="https://help.openai.com/en/articles/20001478-reviewing-work-and-codex-usage-and-using-personal-analytics-in-chatgpt-desktop" target="_blank" rel="noopener noreferrer">Codex activity ↗</a></p>
     </section>`;
   view.append(panel);
   const library = panel.querySelector<HTMLElement>('.workshop-library')!;
   const activity = panel.querySelector<HTMLElement>('.workshop-activity')!;
   const report = panel.querySelector<HTMLElement>('.workshop-report')!;
   const status = panel.querySelector<HTMLElement>('.workshop-status')!;
+  const sourceLabel = panel.querySelector<HTMLElement>('.workshop-source')!;
   const search = panel.querySelector<HTMLInputElement>('#skill-search')!;
   const archiveFilter = panel.querySelector<HTMLInputElement>('[data-show-archive]')!;
   const list = panel.querySelector<HTMLElement>('.workshop-skill-list')!;
@@ -67,6 +76,8 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   const source = panel.querySelector<HTMLSelectElement>('#skill-evidence-source')!;
   const newButton = panel.querySelector<HTMLButtonElement>('[data-new-skill]')!;
   const syncButton = panel.querySelector<HTMLButtonElement>('[data-sync]')!;
+  const initialParams = new URLSearchParams(location.search);
+  let agentFilter: AgentFilter = parseAgentFilter(initialParams.get('agent'));
   let state: WorkshopState | null = null;
   let selected: SkillDocument | null = null;
   let selection = 0;
@@ -83,16 +94,29 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     status.dataset.error = String(error);
   }
 
+  function updateAgentButtons() {
+    for (const button of panel.querySelectorAll<HTMLButtonElement>('.workshop-agents [data-agent]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.agent === agentFilter));
+    }
+    sourceLabel.textContent = (agentFilter === 'all' ? 'Codex & Antigravity' : agentLabel(agentFilter)) + ' · This computer';
+  }
+
+  function visibleSkills() {
+    if (!state) return [];
+    const query = search.value.trim().toLowerCase();
+    return state.skills.filter((skill) => skill.archived === archiveFilter.checked
+      && (agentFilter === 'all' || !skill.agents?.length || skill.agents.includes(agentFilter))
+      && (skill.name + ' ' + skill.description + ' ' + skill.scope).toLowerCase().includes(query));
+  }
+
   function renderList() {
     if (!state) return;
-    const query = search.value.trim().toLowerCase();
-    const matching = state.skills.filter((skill) => skill.archived === archiveFilter.checked
-      && (skill.name + ' ' + skill.description + ' ' + skill.scope).toLowerCase().includes(query));
+    const matching = visibleSkills();
     list.replaceChildren(...matching.map((skill) => {
       const button = element('button', 'workshop-skill-row');
       button.type = 'button';
       button.setAttribute('aria-pressed', String(skill.id === selected?.id));
-      button.append(element('strong', '', skill.name), element('small', '', skill.archived ? 'Archived' : skill.scope));
+      button.append(element('strong', '', skill.name), element('small', '', skill.archived ? 'Archived · ' + skill.scope : skill.scope));
       button.addEventListener('click', () => { void selectSkill(skill.id); });
       return button;
     }));
@@ -105,11 +129,20 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     for (const button of panel.querySelectorAll<HTMLButtonElement>('.workshop-tabs [data-panel]')) {
       button.setAttribute('aria-pressed', String(button.dataset.panel === which));
     }
-    setPageQuery({ skills: which === 'activity' ? 'activity' : null, skill: null, skillId: which === 'library' ? selected?.id ?? null : null });
+    setPageQuery({
+      skills: which === 'activity' ? 'activity' : null,
+      skill: null,
+      skillId: which === 'library' ? selected?.id ?? null : null,
+      agent: agentFilter === 'all' ? null : agentFilter,
+    });
     if (which === 'activity') refreshActivity();
   }
 
-  function activityQuery() { return new URLSearchParams({ range: range.value, source: source.value, skill: skillFilter, page: String(page) }); }
+  function activityQuery() {
+    const query = new URLSearchParams({ range: range.value, source: source.value, skill: skillFilter, page: String(page) });
+    if (agentFilter !== 'all') query.set('agent', agentFilter);
+    return query;
+  }
 
   function renderActivity(data: ActivityReport) {
     page = data.log.page;
@@ -120,6 +153,10 @@ export function mountSkillsWorkshop(view: HTMLElement) {
       viewSkill(id) {
         const skill = state?.skills.find((item) => item.id === id);
         if (!skill) { say('This skill file is no longer in the local library.'); return; }
+        if (agentFilter !== 'all' && skill.agents?.length && !skill.agents.includes(agentFilter)) {
+          agentFilter = 'all';
+          updateAgentButtons();
+        }
         archiveFilter.checked = skill.archived;
         search.value = '';
         tab('library');
@@ -158,7 +195,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     if (saving) return;
     saving = true;
     button.disabled = true;
-    say(action === 'sync' ? 'Reading the saved session events…' : 'Updating the local skill library…');
+    say(action === 'sync' ? 'Reading saved agent session events…' : 'Updating the local skill library…');
     void (async () => {
       try {
         const result = await send<{ id?: string; added?: number; files?: number; limited?: boolean }>('', { action, ...data });
@@ -171,7 +208,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
         archiveFilter.checked = action === 'archive';
         if (result.id) await selectSkill(result.id);
         say(action === 'archive' ? 'Skill archived. You can restore it from the archive.'
-          : action === 'restore' ? 'Skill restored to its original folder.' : 'SKILL.md saved to the local Codex library.');
+          : action === 'restore' ? 'Skill restored to its original folder.' : 'SKILL.md saved to the local skill library.');
       } catch (error) {
         say(error instanceof Error ? error.message : 'The workshop request failed.', true);
       } finally {
@@ -188,7 +225,19 @@ export function mountSkillsWorkshop(view: HTMLElement) {
       return;
     }
     const heading = element('h3', '', skill?.name ?? 'New skill');
-    const detail = element('p', 'skill-location', skill ? skill.scope + ' / ' + skill.relativePath : 'Saved to the personal Codex skill folder');
+    let targetSelect: HTMLSelectElement | null = null;
+    const detail = element('p', 'skill-location', skill ? skill.scope + ' / ' + skill.relativePath : 'Saved to the chosen local skill folder');
+    let targetRow: HTMLLabelElement | null = null;
+    if (creating) {
+      targetRow = element('label', 'skill-target', 'Save location ');
+      targetSelect = element('select');
+      targetSelect.append(
+        new Option('User / Codex (~/.agents/skills)', 'codex'),
+        new Option('Antigravity global (~/.gemini/config/skills)', 'antigravity'),
+      );
+      targetSelect.value = agentFilter === 'antigravity' ? 'antigravity' : 'codex';
+      targetRow.append(targetSelect);
+    }
     const label = element('label', 'sr-only', 'SKILL.md');
     label.htmlFor = 'skill-markdown';
     const input = element('textarea', 'skill-markdown');
@@ -200,7 +249,10 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     if (creating || skill?.editable) {
       const save = element('button', 'workshop-action', creating ? 'Create skill' : 'Save SKILL.md');
       save.type = 'button';
-      save.addEventListener('click', () => task(creating ? 'create' : 'save', { id: skill?.id, revision: skill?.revision, markdown: input.value }, save));
+      save.addEventListener('click', () => task(creating ? 'create' : 'save', {
+        id: skill?.id, revision: skill?.revision, markdown: input.value,
+        ...(creating && targetSelect ? { target: targetSelect.value as AgentProvider } : {}),
+      }, save));
       actions.append(save);
     }
     if (skill?.editable || skill?.archived) {
@@ -210,7 +262,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
       actions.append(move);
     }
     if (skill && !skill.editable && !skill.archived) actions.append(element('p', 'skills-muted', 'Read-only skill source.'));
-    editor.append(heading, detail, label, input, actions);
+    editor.append(heading, detail, ...(targetRow ? [targetRow] : []), label, input, actions);
   }
 
   async function selectSkill(id: string) {
@@ -219,7 +271,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
       const { skill } = await send<{ skill: SkillDocument }>('?id=' + encodeURIComponent(id));
       if (!view.isConnected || lifetime.signal.aborted || ticket !== selection) return;
       selected = skill;
-      setPageQuery({ skills: null, skill: null, skillId: skill.id });
+      setPageQuery({ skills: null, skill: null, skillId: skill.id, agent: agentFilter === 'all' ? null : agentFilter });
       renderEditor(skill);
       renderList();
       say(skill.valid ? skill.scope + ' skill loaded.' : 'This SKILL.md needs valid front matter.');
@@ -230,7 +282,21 @@ export function mountSkillsWorkshop(view: HTMLElement) {
 
   panel.querySelector('[data-panel="library"]')?.addEventListener('click', () => tab('library'));
   panel.querySelector('[data-panel="activity"]')?.addEventListener('click', () => tab('activity'));
-  syncButton.addEventListener('click', () => task('sync', {}, syncButton));
+  for (const button of panel.querySelectorAll<HTMLButtonElement>('.workshop-agents [data-agent]')) {
+    button.addEventListener('click', () => {
+      const next = parseAgentFilter(button.dataset.agent);
+      if (next === agentFilter) return;
+      agentFilter = next;
+      skillFilter = '';
+      page = 1;
+      updateAgentButtons();
+      setPageQuery({ agent: agentFilter === 'all' ? null : agentFilter });
+      renderList();
+      if (!activity.hidden) refreshActivity();
+      else if (state) say(visibleSkills().length + ' matching local skill files');
+    });
+  }
+  syncButton.addEventListener('click', () => task('sync', { agent: agentFilter }, syncButton));
   search.addEventListener('input', renderList);
   archiveFilter.addEventListener('change', renderList);
   for (const field of [range, source]) field.addEventListener('change', () => { page = 1; refreshActivity(); });
@@ -244,6 +310,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     say('Set the name and description in the Markdown front matter.');
     editor.querySelector('textarea')?.focus();
   });
+  updateAgentButtons();
   renderEditor(null);
   void loadState().then(() => {
     if (!state) return;
@@ -255,7 +322,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
       search.value = match.name;
       void selectSkill(match.id);
     } else {
-      say(state.skills.filter((skill) => !skill.archived).length + ' local skill files');
+      say(visibleSkills().length + ' local skill files');
       if (params.get('skills') === 'activity') tab('activity');
     }
   }).catch((error: unknown) => say(error instanceof Error ? error.message : 'Unable to load the local library.', true));

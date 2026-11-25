@@ -1,21 +1,28 @@
-import { readFileSync } from 'node:fs';
-import { parseEnv } from 'node:util';
 import { attendanceSlots, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance.ts';
 import { addCalendarDays, mondayOf, monthDates, portalDay, validDay, type Dates } from '../data/dispatch.ts';
+import {
+  attendanceApiBase, inspectAttendanceToken, noteAttendanceError, noteAttendanceVerified,
+  resolveAttendanceCredentials, updateAttendanceSessionFromHeaders,
+} from './attendance-auth.ts';
 
-const baseUrl = 'https://backend.maisblog.cn/api/attendance/';
 const pageSize = 100;
 const cacheMs = 5 * 60_000;
 type Cached<T> = { expiresAt: number; result: Promise<T> };
 const reports = new Map<string, Cached<AttendanceReport>>();
 const pages = new Map<string, Cached<{ total: number; days: AttendanceDay[] }>>();
 const sourceSlots = ['上午上班卡', '上午下班卡', '下午上班卡', '下午下班卡', '晚上上班卡', '晚上下班卡'];
+const EXPIRED_CODES = new Set([50008, 50012, 50014]);
 
 const states = new Map<string, AttendancePunch['state']>([
   ['normal', 'normal'], ['late', 'late'], ['seriouslate', 'late'], ['early', 'early'],
   ['earlyleave', 'early'], ['notsigned', 'unsigned'], ['not signed', 'unsigned'],
   ['business trip', 'trip'], ['leave', 'leave'], ['rest', 'rest'], ['rest day', 'rest'],
 ]);
+
+export function clearAttendanceCache() {
+  reports.clear();
+  pages.clear();
+}
 
 export class AttendanceError extends Error {
   readonly status: number;
@@ -27,30 +34,14 @@ export class AttendanceError extends Error {
 }
 
 function credentials() {
-  let token = process.env.WNC_ATTENDANCE_TOKEN?.trim();
-  let secret = process.env.WNC_ATTENDANCE_SECRET?.trim();
-  if (!token || !secret) {
-    try {
-      const env = parseEnv(readFileSync(new URL('../../.env.development.local', import.meta.url), 'utf8'));
-      token ||= env.WNC_ATTENDANCE_TOKEN?.trim();
-      secret ||= env.WNC_ATTENDANCE_SECRET?.trim();
-    } catch { /* Process variables can supply the credentials without a file. */ }
-  }
-  if (!token || !secret) throw new AttendanceError('Attendance credentials are missing from the local environment.', 503);
-  let dingtalkId: number;
-  let expires: number;
-  try {
-    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
-    dingtalkId = Number(JSON.parse(payload.user).dingtalkId);
-    expires = Number(payload.exp);
-    if (!Number.isSafeInteger(dingtalkId) || dingtalkId <= 0) throw new Error();
-  } catch {
-    throw new AttendanceError('The local attendance token is invalid.', 503);
-  }
-  if (Number.isFinite(expires) && expires * 1000 <= Date.now()) {
+  const resolved = resolveAttendanceCredentials();
+  if (!resolved) throw new AttendanceError('Attendance credentials are missing from the local environment.', 503);
+  const parsed = inspectAttendanceToken(resolved.token);
+  if (!parsed) throw new AttendanceError('The local attendance token is invalid.', 503);
+  if (parsed.expiresAt !== null && parsed.expiresAt <= Date.now()) {
     throw new AttendanceError('Attendance authorization has expired. Update the local token and refresh.', 401);
   }
-  return { dingtalkId, token, secret };
+  return { dingtalkId: parsed.dingtalkId, token: resolved.token, secret: resolved.secret };
 }
 
 type Credentials = ReturnType<typeof credentials>;
@@ -62,15 +53,25 @@ async function request(path: string, auth: Credentials, fields: Row) {
     headers: { 'Content-Type': 'application/json', 'X-Token': auth.token, 'X-Secret': auth.secret },
     body: JSON.stringify({ ...fields, dingtalkId: auth.dingtalkId }),
   };
-  const send = () => fetch(baseUrl + path, { ...init, signal: AbortSignal.timeout(6_000) });
+  const url = `${attendanceApiBase()}/attendance/${path}`;
+  const send = () => fetch(url, { ...init, signal: AbortSignal.timeout(6_000) });
   const response = await send().catch(send).catch(() => {
     throw new AttendanceError('The attendance service could not be reached.', 502);
   });
   if (response.status === 401 || response.status === 403) {
-    throw new AttendanceError('The attendance service rejected the local credentials.', 401);
+    const message = 'The attendance service rejected the local credentials.';
+    noteAttendanceError(message);
+    throw new AttendanceError(message, 401);
   }
   const body = await response.json().catch(() => null);
+  if (typeof body?.code === 'number' && EXPIRED_CODES.has(body.code)) {
+    const message = 'Attendance authorization has expired. Update the local token and refresh.';
+    noteAttendanceError(message);
+    throw new AttendanceError(message, 401);
+  }
   if (!response.ok || body?.code !== 20041) throw new AttendanceError('The attendance service could not return these records.', 502);
+  const renewed = updateAttendanceSessionFromHeaders(response.headers.get('x-token'), response.headers.get('x-secret'));
+  if (!renewed) noteAttendanceVerified();
   return body.data as unknown;
 }
 

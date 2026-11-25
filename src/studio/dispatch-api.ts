@@ -1,10 +1,12 @@
 import type { APIContext, APIRoute } from 'astro';
+import { parseAgentFilter, type AgentFilter } from '../data/agents';
 import { attendancePeriods, type AttendancePeriod } from '../data/attendance';
 import { addCalendarDays, portalDay, validDay, type Dates } from '../data/dispatch';
 import type { BiweeklyPeriod } from '../data/biweekly';
 import { directionWeights, type DirectionReport } from '../data/dispatch-directions';
 import { AttendanceError, readAttendance, readAttendanceRange } from './dispatch-attendance';
 import { assignDirection, removePeriodDirection, readAgenda, categorizeTask, changeAgenda, codexStats, codexWorkTurns, currentMonth, dateRange, DispatchInputError, saveDirection, setAgenda, trainingStats } from './dispatch-db';
+import { syncDispatchAntigravity } from './dispatch-antigravity';
 import { syncDispatchCodex } from './dispatch-codex';
 import { readGitActivity } from './dispatch-git';
 import { readGitHubCalendar, savedGitHubCalendar } from './github-contributions';
@@ -35,20 +37,20 @@ function errorResponse(error: unknown) {
   return json({ error: 'Dispatch could not complete this request.' }, 500);
 }
 
-async function workReport(dates: Dates, refresh = false) {
+async function workReport(dates: Dates, refresh = false, agent: AgentFilter = 'all') {
   const today = portalDay();
   if (dates.from > today) return buildWorkReport(dates, [], []);
   const attendance = await readAttendanceRange({ from: addCalendarDays(dates.from, -1), to: dates.to < today ? dates.to : today }, refresh);
-  return buildWorkReport(dates, attendance, codexWorkTurns(dates));
+  return buildWorkReport(dates, attendance, codexWorkTurns(dates, agent));
 }
 
-async function directionReport(period: BiweeklyPeriod): Promise<DirectionReport> {
+async function directionReport(period: BiweeklyPeriod, agent: AgentFilter = 'all'): Promise<DirectionReport> {
   const dates = { from: period.from, to: period.to };
-  const { tasks, directions, palette } = codexStats(dates, period.id);
+  const { tasks, directions, palette } = codexStats(dates, period.id, agent);
   const report = { dates, period, tasks, directions, palette };
   if (!tasks.length) return { ...report, ...directionWeights(tasks) };
   try {
-    const work = await workReport(dates);
+    const work = await workReport(dates, false, agent);
     return { ...report, ...directionWeights(tasks, work.conversationShares) };
   } catch (error) { if (!(error instanceof AttendanceError)) throw error; }
   return { ...report, ...directionWeights(tasks) };
@@ -90,6 +92,7 @@ export const GET: APIRoute = async (context) => {
   try {
     const query = context.url.searchParams;
     const view = query.get('view');
+    const agent = parseAgentFilter(query.get('agent'));
     if (view === 'agency') return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });
     if (view === 'biweekly') return json(readBiweeklySchedule(query.get('period')));
     if (view === 'direction-history') return json(readDirectionHistory(query.get('period')));
@@ -97,25 +100,25 @@ export const GET: APIRoute = async (context) => {
     const requestedPeriod = isActivity ? query.get('period') : null;
     const from = query.get('from');
     const { currentPeriod, selectedPeriod } = readDispatchPeriods(requestedPeriod, isActivity && from && validDay(from) ? from : undefined);
-    if (view === 'directions') return json(await directionReport(currentPeriod));
+    if (view === 'directions') return json(await directionReport(currentPeriod, agent));
     if (view === 'task-qa') {
       return json(await readConversationQA(query.get('task'), currentPeriod, query.get('offset')));
     }
     const dates = requestedPeriod === null ? dateRange(from ?? currentPeriod.from, query.get('to') ?? currentPeriod.to)
       : { from: selectedPeriod.from, to: selectedPeriod.to };
     if (view === 'work-analysis') {
-      return json(await workReport(dates, query.get('refresh') === '1'));
+      return json(await workReport(dates, query.get('refresh') === '1', agent));
     }
     const month = context.url.searchParams.get('month') ?? currentMonth();
     if (!validDay(month + '-01')) throw new DispatchInputError('Choose a valid calendar month.');
     const agenda = readAgenda(context.url.searchParams.get('view') === 'agenda' ? undefined : month);
-    const activity = codexStats(dates, currentPeriod.id);
+    const activity = codexStats(dates, currentPeriod.id, agent);
     let periodActivity;
     if (isActivity && (dates.from !== selectedPeriod.from || dates.to !== selectedPeriod.to || selectedPeriod.id !== currentPeriod.id)) {
-      const { tasks, palette } = codexStats(selectedPeriod, selectedPeriod.id);
+      const { tasks, palette } = codexStats(selectedPeriod, selectedPeriod.id, agent);
       periodActivity = { tasks, palette };
     }
-    return json({ dates, currentPeriod, selectedPeriod, today: portalDay(), ...activity, periodActivity,
+    return json({ agent, dates, currentPeriod, selectedPeriod, today: portalDay(), ...activity, periodActivity,
       ...agenda, training: trainingStats(dates, trainingConnected()) });
   } catch (error) { return error instanceof AttendanceError ? json({ error: error.message }, error.status) : errorResponse(error); }
 };
@@ -131,10 +134,23 @@ export const POST: APIRoute = async (context) => {
   try {
     const data = await request.json() as Record<string, unknown> | null;
     switch (data?.action) {
-      case 'sync-codex': {
+      case 'sync-codex':
+      case 'sync-agents': {
         const dates = data.from === undefined && data.to === undefined
           ? readDispatchPeriods(data.period).selectedPeriod : dateRange(data.from, data.to);
-        return json(await syncDispatchCodex(dates, data.automatic === true));
+        const automatic = data.automatic === true;
+        const agent = parseAgentFilter(data.agent);
+        if (agent === 'codex') return json(await syncDispatchCodex(dates, automatic));
+        if (agent === 'antigravity') return json(await syncDispatchAntigravity(dates, automatic));
+        const [codex, antigravity] = await Promise.all([
+          syncDispatchCodex(dates, automatic),
+          syncDispatchAntigravity(dates, automatic),
+        ]);
+        return json({
+          files: codex.files + antigravity.files,
+          turns: codex.turns + antigravity.turns,
+          partial: codex.partial || antigravity.partial,
+        });
       }
       case 'sync-training': return json(await syncXunji(dateRange(data.from, data.to), data.today === true, undefined, data.today === true));
       case 'refresh-setting':

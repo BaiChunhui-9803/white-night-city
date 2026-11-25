@@ -1,3 +1,4 @@
+import { agentConversationHref, agentConversationLinkLabel, agentLabel, type AgentFilter, type AgentProvider } from '../data/agents';
 import { categories, type TaskStats } from '../data/dispatch';
 import { directionColors, summarizeDirections, unassignedColor, type ConversationQA, type ConversationQAPage, type DirectionHistory, type DirectionReport,
   type DirectionSummary, type PersonalDirection } from '../data/dispatch-directions';
@@ -36,7 +37,8 @@ function button(text: string, action: () => void) {
 
 export function createDirections(host: HTMLElement, request: <T>(query: string, body?: Record<string, unknown>) => Promise<T>,
   changed: (directions: PersonalDirection[], palette: PersonalDirection[], assignments?: Record<string, string | null>) => void,
-  notice: (message: string, error?: boolean) => void) {
+  notice: (message: string, error?: boolean) => void,
+  getAgent: () => AgentFilter = () => 'all') {
   const progress = node('button', 'direction-progress');
   progress.type = 'button';
   progress.setAttribute('aria-haspopup', 'dialog');
@@ -331,7 +333,11 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
       dragged = '';
       groups.querySelectorAll('[data-drop]').forEach((item) => item.removeAttribute('data-drop'));
     });
-    const title = node('strong', '', task.title);
+    const provider: AgentProvider = task.provider ?? 'codex';
+    const title = node('strong', '');
+    const badge = node('span', 'dispatch-agent-badge', agentLabel(provider));
+    badge.dataset.agent = provider;
+    title.append(badge, ' ', task.title);
     const last = node('span', 'dispatch-activity-age', '—');
     if (task.lastActive) {
       const recency = codexRecency(task.lastActive, Date.now());
@@ -344,8 +350,8 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
     summary.append(title, node('span', '', activityTotals(task)), last, node('span', '', categories[task.category].title), assigned);
     const content = node('div', 'direction-qa-content');
     const tools = node('div', 'direction-qa-tools');
-    const link = node('a', 'text-link', 'Open conversation in Codex ↗');
-    link.href = 'codex://threads/' + task.id;
+    const link = node('a', 'text-link', agentConversationLinkLabel(provider));
+    link.href = agentConversationHref(task.id, provider);
     const direction = node('select');
     direction.dataset.directionTask = task.id;
     direction.setAttribute('aria-label', 'Personal direction for ' + task.title);
@@ -415,7 +421,9 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
   function load() {
     if (loading || writes) return loading;
     const ticket = revision;
-    loading = request<DirectionReport>('?view=directions').then((result) => {
+    const agent = getAgent();
+    const query = '?view=directions' + (agent === 'all' ? '' : '&agent=' + encodeURIComponent(agent));
+    loading = request<DirectionReport>(query).then((result) => {
       if (ticket !== revision) return;
       const rangeChanged = !data || data.dates.from !== result.dates.from || data.dates.to !== result.dates.to;
       const periodChanged = data?.period.id !== result.period.id;

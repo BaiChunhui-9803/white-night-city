@@ -118,6 +118,7 @@ export async function inspectRepositoryBranches(repository: Pick<RepositorySumma
         if (remoteComparison?.difference) localIncludedOnGitHub = remoteComparison.difference.ahead === 0;
       }
       return { name, current: !!checkedOut?.current, upstream: checkedOut?.upstream, subject: checkedOut?.subject,
+        upstreamFastForward: checkedOut?.upstreamFastForward,
         committedAt: checkedOut?.committedAt, local: localTip, github: githubTip, localIncludedOnGitHub };
     }));
     branches.push(...batch);
@@ -126,6 +127,10 @@ export async function inspectRepositoryBranches(repository: Pick<RepositorySumma
     : (branch.local?.difference?.ahead || branch.github?.difference?.ahead) ? 2 : 3;
   branches.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   const localBaseDifference = localBase && githubBase ? (await tip(localBase.sha, githubBase))?.difference ?? undefined : undefined;
+  const defaultBranch = branches.find(({ name }) => name === githubBase?.name);
+  if (localBase?.name === githubBase?.name && defaultBranch?.upstream === 'origin/' + githubBase?.name && localBaseDifference) {
+    defaultBranch.upstreamFastForward = localBaseDifference.ahead === 0 && localBaseDifference.behind > 0;
+  }
   return { base, localBase, localBaseDifference, branches, localAvailable: !!local, githubAvailable: !!github, checkedAt: Date.now() };
 }
 

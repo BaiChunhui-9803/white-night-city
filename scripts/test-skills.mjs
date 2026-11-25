@@ -4,6 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempDisposableSync, statSync,
 import { join, resolve } from 'node:path';
 import { archiveSkill, catalogue, createSkill, readSkill, restoreSkill, saveSkill } from '../src/studio/codex-skills.ts';
 import { skillTurnGroup, syncActivity } from '../src/studio/codex-activity.ts';
+import { syncAntigravitySkillActivity } from '../src/studio/antigravity-activity.ts';
+import { antigravityTurnId } from '../src/studio/antigravity-index.ts';
 import { activityDay, activityReport, skillsDatabase } from '../src/studio/skills-db.ts';
 import { saveEmailToSelfExecution, saveXunjiExecution } from '../src/studio/skill-execution.ts';
 
@@ -12,8 +14,12 @@ mkdirSync(work, { recursive: true });
 using fixture = mkdtempDisposableSync(join(work, 'test-skills-'));
 const userRoot = join(fixture.path, 'personal-skills');
 const codexRoot = join(fixture.path, 'codex');
+const antigravityRoot = join(fixture.path, 'antigravity');
+const geminiConfigRoot = join(fixture.path, 'gemini-config');
 process.env.WNC_USER_SKILLS = userRoot;
 process.env.WNC_CODEX_HOME = codexRoot;
+process.env.WNC_ANTIGRAVITY_HOME = antigravityRoot;
+process.env.WNC_GEMINI_CONFIG = geminiConfigRoot;
 process.env.WNC_CONTENT_DIR = join(fixture.path, 'content');
 
 const markdown = '---\nname: fixture-reading\ndescription: Read this example.\n---\n\n# Fixture\n';
@@ -147,4 +153,57 @@ assert.equal(receipt.outcome, 'success');
 assert.equal(receipt.at, now.getTime());
 assert.equal(receipt.threadId, threadId);
 assert.equal(receipt.turnId, 'mail-check');
-console.log('Skills tests passed: CRUD, archive, restart-safe capture, historical enrichment, PowerShell corroboration, and linked execution receipts.');
+
+// Antigravity skills library CRUD, built-in & plugin discovery, and transcript activity scanning.
+const agSkillId = createSkill(markdown.replace('fixture-reading', 'ag-personal'), 'antigravity');
+const agSkillDoc = readSkill(agSkillId);
+assert.equal(agSkillDoc.scope, 'Antigravity global');
+assert.equal(agSkillDoc.editable, true);
+archiveSkill(agSkillId, agSkillDoc.revision);
+assert.equal(catalogue('antigravity').find((skill) => skill.id === agSkillId).archived, true);
+restoreSkill(agSkillId);
+assert.equal(readSkill(agSkillId).archived, false);
+
+const agBuiltinDir = join(antigravityRoot, 'builtin', 'skills', 'ag-builtin');
+mkdirSync(agBuiltinDir, { recursive: true });
+const agBuiltinFile = join(agBuiltinDir, 'SKILL.md');
+writeFileSync(agBuiltinFile, markdown.replace('fixture-reading', 'ag-builtin'));
+const agPluginDir = join(geminiConfigRoot, 'plugins', 'demo-plugin', 'skills', 'ag-plug-skill');
+mkdirSync(agPluginDir, { recursive: true });
+writeFileSync(join(agPluginDir, 'SKILL.md'), markdown.replace('fixture-reading', 'ag-plug-skill'));
+assert.ok(catalogue('antigravity').some((skill) => skill.name === 'ag-builtin' && !skill.editable));
+assert.ok(catalogue('antigravity').some((skill) => skill.name === 'ag-plug-skill' && !skill.editable));
+assert.ok(!catalogue('codex').some((skill) => skill.name === 'ag-builtin'));
+
+const agConv = 'be34d542-2db1-4a64-b70b-291b773698cc';
+const agLogsDir = join(antigravityRoot, 'brain', agConv, '.system_generated', 'logs');
+mkdirSync(agLogsDir, { recursive: true });
+const agTranscript = join(agLogsDir, 'transcript.jsonl');
+const agStep = (obj) => JSON.stringify(obj) + '\n';
+const agTime = now.toISOString();
+const agPersonalFile = join(geminiConfigRoot, 'skills', 'ag-personal', 'SKILL.md');
+const agTurn0 = antigravityTurnId(agConv, 0);
+// First write a PLANNER_RESPONSE before its GENERIC result arrives to verify cursor hold-back.
+writeFileSync(agTranscript,
+  agStep({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: agTime, content: '<USER_REQUEST>\nTest skill\n</USER_REQUEST>' })
+  + agStep({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: agTime, tool_calls: [
+    { name: 'read_file', args: { Path: JSON.stringify(agBuiltinFile) } },
+    { name: 'read_file', args: { Path: JSON.stringify(agPersonalFile) } },
+    { name: 'run_command', args: { CommandLine: JSON.stringify(`Get-Content -LiteralPath '${file}'`) } },
+  ] }));
+assert.equal((await syncAntigravitySkillActivity(now)).added, 0, 'Pending Antigravity tool calls wait for GENERIC results.');
+appendFileSync(agTranscript,
+  agStep({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: agTime, content: `Created At: ${agTime}\nCompleted At: ${agTime}\nShowing lines 1-5 of 5\n1: ---` })
+  + agStep({ step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: agTime, content: `Created At: ${agTime}\nCompleted At: ${agTime}\nError: permission denied` })
+  + agStep({ step_index: 4, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: agTime, content: `Created At: ${agTime}\nCompleted At: ${agTime}\nCommand exited with code 0.\n\nCommand output:\n${edited}` }));
+assert.equal((await syncAntigravitySkillActivity(now)).added, 2, 'Successful Antigravity read_file and corroborated PowerShell read count, while failed read_file does not.');
+assert.equal((await syncAntigravitySkillActivity(now)).added, 0, 'Antigravity skill sync is idempotent.');
+const agReport = activityReport(7, now, 'all', '', 1, 'antigravity');
+assert.equal(agReport.total, 2);
+assert.ok(agReport.log.rows.some((row) => row.skillName === 'ag-builtin' && row.provider === 'antigravity' && row.method === 'antigravity-read-file' && row.turnId === agTurn0));
+assert.ok(agReport.log.rows.some((row) => row.skillName === 'fixture-reading' && row.provider === 'antigravity' && row.method === 'antigravity-powershell-read'));
+assert.equal(saveXunjiExecution('success', { provider: 'antigravity', threadId: agConv, turnId: agTurn0 }, now), true);
+const combined = activityReport(7, now, 'all', '', 1, 'all');
+assert.equal(combined.byProvider.antigravity, 3);
+assert.ok(combined.byProvider.codex >= 5);
+console.log('Skills tests passed: Codex & Antigravity CRUD, archive, restart-safe capture, historical enrichment, PowerShell corroboration, and linked execution receipts.');

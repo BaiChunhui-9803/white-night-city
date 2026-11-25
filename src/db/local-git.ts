@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { RepositoryCheckoutChanges, RepositoryFileChange, RepositoryWorkingTree } from '../data/repository-activity.ts';
 import type { LocalMergeSummary, RepositoryBranch } from '../data/repository-branches.ts';
 
@@ -81,7 +83,21 @@ export function parseRepositoryStatus(text: string) {
 
 export async function readRepositoryStatus(checkout?: string) {
   const prefix = checkout ? ['-C', checkout] : [];
-  return parseRepositoryStatus(await runGit([...prefix, ...repositoryStatusArgs]));
+  const parsed = parseRepositoryStatus(await runGit([...prefix, ...repositoryStatusArgs]));
+  let pendingUpdatedAt: string | undefined;
+  if (parsed.checkout.files.length) {
+    const base = checkout ? resolve(checkout) : process.cwd();
+    const now = Date.now();
+    let newest = 0;
+    for (const file of parsed.checkout.files.slice(0, 128)) {
+      try {
+        const mtime = statSync(resolve(base, file.path)).mtimeMs;
+        if (Number.isFinite(mtime) && mtime > newest) newest = Math.min(mtime, now);
+      } catch {}
+    }
+    if (newest > 0) pendingUpdatedAt = new Date(newest).toISOString();
+  }
+  return { ...parsed, pendingUpdatedAt };
 }
 
 export type CheckoutGit = (args: string[]) => Promise<string>;
@@ -91,20 +107,22 @@ export async function readLocalBranches(git: CheckoutGit) {
   const heads = 'refs/heads/';
   const originHead = 'refs/remotes/origin/HEAD';
   const [refs, shallow] = await Promise.all([
-    git(['for-each-ref', '--format=%(refname)%00%(objectname)%00%(HEAD)%00%(upstream:short)%00%(committerdate:iso-strict)%00%(subject)%00%(symref)', heads, originHead]),
+    git(['for-each-ref', '--format=%(refname)%00%(objectname)%00%(HEAD)%00%(upstream:short)%00%(committerdate:iso-strict)%00%(subject)%00%(symref)%00%(upstream:trackshort)', heads, originHead]),
     git(['rev-parse', '--is-shallow-repository']).catch(() => ''),
   ]);
   const originRefs = 'refs/remotes/origin/';
+  const complete = shallow.trim() === 'false';
   let preferred = '';
   const branches: LocalBranch[] = refs.split(/\r?\n/).flatMap((line) => {
-    const [ref, sha, current, upstream, date, subject, target] = line.split('\0');
+    const [ref, sha, current, upstream, date, subject, target, tracking] = line.split('\0');
     if (ref === originHead && target?.startsWith(originRefs)) preferred = target.slice(originRefs.length);
     if (!ref.startsWith(heads) || !/^[a-f0-9]{40}$/.test(sha)) return [];
     return [{ name: ref.slice(heads.length), sha, current: current === '*', upstream: upstream || undefined,
+      upstreamFastForward: complete && tracking === '<',
       committedAt: Number.isFinite(Date.parse(date)) ? date : undefined, subject: subject?.slice(0, 160) }];
   });
   const base = [preferred, 'main', 'master'].map((name) => branches.find((branch) => branch.name === name)).find(Boolean);
-  return { branches, complete: shallow.trim() === 'false', base };
+  return { branches, complete, base };
 }
 
 export async function readLocalMergeSummary(git: CheckoutGit): Promise<LocalMergeSummary> {
@@ -113,5 +131,6 @@ export async function readLocalMergeSummary(git: CheckoutGit): Promise<LocalMerg
     ? await git(['for-each-ref', '--no-merged=' + base.sha, '--format=%(refname:lstrip=2)', 'refs/heads/'])
       .then((refs) => refs.split(/\r?\n/).filter(Boolean), () => null)
     : null;
-  return { base: base?.name, unmerged, branches: branches.map(({ name, sha, current, committedAt }) => ({ name, sha, current, committedAt })) };
+  return { base: base?.name, unmerged, branches: branches.map(({ name, sha, current, committedAt, upstream, upstreamFastForward }) =>
+    ({ name, sha, current, committedAt, upstream, upstreamFastForward })) };
 }

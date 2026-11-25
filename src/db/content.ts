@@ -4,13 +4,13 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dispatch, laboratoryPlaceholder, manuscript, places, type CityPlace } from '../data/world.ts';
 import { researchProjects } from '../data/research-projects.ts';
-import { companionScene, constructionLabels, MAX_BASEMENT_FLOORS, moduleCatalogScene, parseSceneHash, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
+import { authorizationScene, companionScene, constructionLabels, MAX_BASEMENT_FLOORS, moduleCatalogScene, parseSceneHash, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
 export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
 const mediaDirectory = () => join(contentDirectory(), 'photos');
 const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
-const citySchemaVersion = 16;
+const citySchemaVersion = 18;
 
 type RoomSeed = Omit<Room, 'entries' | 'stage'>;
 type FloorSeed = Omit<Floor, 'rooms' | 'stage'> & { rooms: RoomSeed[] };
@@ -351,6 +351,41 @@ function addReportRooms(db: DatabaseSync) {
     reportBuilderScene.building, reportBuilderScene.floor);
 }
 
+function updateAgentLabels(db: DatabaseSync) {
+  db.prepare("UPDATE floors SET title = 'Agent skills' WHERE building_id = 'creations' AND slug = 'skills' AND title = 'Codex skills'").run();
+  db.prepare("UPDATE rooms SET description = 'A local library and activity ledger for Codex and Antigravity skills.' WHERE workspace = 'skills' AND description = 'A local library and activity ledger for Codex skills.'").run();
+  db.prepare("UPDATE buildings SET summary = 'A workshop for agent skills and personal projects.' WHERE id = 'creations' AND summary = 'A workshop for Codex skills and personal projects.'").run();
+  db.prepare("UPDATE rooms SET description = 'Set the shared dates for each period and review agent activity and companion growth.' WHERE workspace = 'biweekly' AND description = 'Set the shared dates for each period and review Codex activity and companion growth.'").run();
+}
+
+function addAuthorizationRoom(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v18 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'authorization', 'panels', 'companion', 'biweekly', 'experiment-console', 'roadmaps', 'module-catalog', 'report-builder')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v18 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v18 RENAME TO rooms;
+  `);
+  db.prepare(`INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT f.id, ?, COALESCE(MAX(r.position), -1) + 1, ?, ?, 'record', ?, 'complete'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id WHERE f.building_id = ? AND f.slug = ? GROUP BY f.id`)
+    .run(
+      authorizationScene.room,
+      'Authorization',
+      'Manage encrypted local service credentials, inspect token status, and sign in to refresh access.',
+      'authorization',
+      authorizationScene.building,
+      authorizationScene.floor,
+    );
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
@@ -383,6 +418,8 @@ function database() {
       if (version < 13) db.exec("UPDATE buildings SET stage = 'construction' WHERE id = 'projects' AND stage = 'planned'");
       if (version < 14) addManuscript(db);
       if (version < 16) addReportRooms(db);
+      if (version < 17) updateAgentLabels(db);
+      if (version < 18) addAuthorizationRoom(db);
       if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
       db.exec(`PRAGMA user_version = ${citySchemaVersion}`);
       db.exec('COMMIT; PRAGMA foreign_keys = ON');

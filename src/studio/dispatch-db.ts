@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { AgentFilter, AgentProvider } from '../data/agents.ts';
 import { contentDirectory } from '../db/content.ts';
 import type { WorkTurn } from '../data/dispatch-work.ts';
 import type { PersonalDirection } from '../data/dispatch-directions.ts';
@@ -14,7 +15,7 @@ import {
 } from '../data/dispatch.ts';
 
 export class DispatchInputError extends Error {}
-const schemaVersion = 5;
+const schemaVersion = 6;
 
 export interface TurnMetric {
   taskId: string;
@@ -39,7 +40,8 @@ export function dispatchDatabase() {
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS codex_tasks (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL,
-        category_override TEXT CHECK (category_override IN ('research','minigame','misc'))
+        category_override TEXT CHECK (category_override IN ('research','minigame','misc')),
+        provider TEXT NOT NULL DEFAULT 'codex'
       ) STRICT;
       CREATE TABLE IF NOT EXISTS codex_turns (
         task_id TEXT NOT NULL REFERENCES codex_tasks(id), thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
@@ -78,7 +80,7 @@ export function dispatchDatabase() {
     `);
     if (db.prepare('PRAGMA user_version').get()?.user_version !== schemaVersion) {
       db.exec('BEGIN IMMEDIATE');
-      const version = db.prepare('PRAGMA user_version').get()?.user_version;
+      const version = Number(db.prepare('PRAGMA user_version').get()?.user_version);
       if (version === 0) {
         db.exec(`
           ALTER TABLE training_items ADD COLUMN started_ms INTEGER;
@@ -91,17 +93,20 @@ export function dispatchDatabase() {
           UPDATE codex_turns SET observed_ms = MAX(started_ms, ended_ms, usage_ms);
           CREATE INDEX IF NOT EXISTS codex_task_activity ON codex_turns(task_id, observed_ms);
         `);
-      } else if (version !== 2 && version !== 3 && version !== 4 && version !== schemaVersion) {
+      } else if (!Number.isInteger(version) || version < 0 || version > schemaVersion) {
         throw new Error('Unsupported Dispatch database schema version.');
       }
-      if (version === 0 || version === 1 || version === 2) installCompanion(db);
-      if (version !== schemaVersion) {
-        if (version === 4) {
-          const update = db.prepare('UPDATE biweekly_boundaries SET start_day = ? WHERE period_id = ?');
-          for (const [id, day] of readBiweeklyBoundaries(db)) update.run(addCalendarDays(day, -7), id);
-        } else installBiweekly(db);
-        db.exec(`PRAGMA user_version = ${schemaVersion}`);
+      if (version <= 2) installCompanion(db);
+      if (version <= 3) installBiweekly(db);
+      if (version === 4) {
+        const update = db.prepare('UPDATE biweekly_boundaries SET start_day = ? WHERE period_id = ?');
+        for (const [id, day] of readBiweeklyBoundaries(db)) update.run(addCalendarDays(day, -7), id);
       }
+      const taskColumns = db.prepare('PRAGMA table_info(codex_tasks)').all().map((row) => String(row.name));
+      if (!taskColumns.includes('provider')) {
+        db.exec("ALTER TABLE codex_tasks ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex'");
+      }
+      db.exec(`PRAGMA user_version = ${schemaVersion}`);
       db.exec('COMMIT');
     }
     return db;
@@ -163,16 +168,20 @@ export function dateRange(from: unknown, to: unknown): Dates {
 }
 
 export function storeCodex(
-  rows: TurnMetric[], metadata: Map<string, { title: string; category: TaskCategory }>, files: number, limited: boolean,
+  rows: TurnMetric[],
+  metadata: Map<string, { title: string; category: TaskCategory }>,
+  files: number,
+  limited: boolean,
+  provider: AgentProvider = 'codex',
 ) {
   const db = dispatchDatabase();
   try {
     db.exec('BEGIN IMMEDIATE');
     const task = db.prepare(`
-      INSERT INTO codex_tasks (id, title, category) VALUES (?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET title = excluded.title, category = excluded.category
+      INSERT INTO codex_tasks (id, title, category, provider) VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET title = excluded.title, category = excluded.category, provider = excluded.provider
     `);
-    for (const [id, data] of metadata) task.run(id, data.title, data.category);
+    for (const [id, data] of metadata) task.run(id, data.title, data.category, provider);
     const store = db.prepare(`
       INSERT INTO codex_turns (task_id, thread_id, turn_id, started_ms, ended_ms, usage_ms, exchange, tokens, main, observed_ms)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -190,19 +199,21 @@ export function storeCodex(
       store.run(row.taskId, row.threadId, row.turnId, row.started, row.ended, row.usageAt, Number(row.exchange), row.tokens, Number(row.main), row.lastActive);
     }
     db.prepare(`
-      INSERT INTO dispatch_sync VALUES ('codex', ?, ?, ?)
+      INSERT INTO dispatch_sync VALUES (?, ?, ?, ?)
       ON CONFLICT(source) DO UPDATE SET synced_at = excluded.synced_at, files = excluded.files, limited = excluded.limited
-    `).run(new Date().toISOString(), files, Number(limited));
+    `).run(provider, new Date().toISOString(), files, Number(limited));
     db.exec('COMMIT');
   } finally {
     db.close();
   }
 }
 
-export function codexTasksIn(db: DatabaseSync, dates: Dates) {
+export function codexTasksIn(db: DatabaseSync, dates: Dates, agent: AgentFilter = 'all') {
   const from = midnight(dates.from), until = midnight(dates.to) + dayMilliseconds;
+  const filter = agent === 'all' ? '' : ' AND m.provider = ?';
+  const params = agent === 'all' ? [from, until] : [from, until, agent];
   return db.prepare(`
-      SELECT t.task_id AS id, m.title, COALESCE(m.category_override, m.category) AS category, d.direction_id AS directionId,
+      SELECT t.task_id AS id, m.provider, m.title, COALESCE(m.category_override, m.category) AS category, d.direction_id AS directionId,
         SUM(CASE WHEN t.main = 1 AND t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms
             THEN MAX(0, MIN(t.ended_ms, until_ms) - MAX(t.started_ms, from_ms)) ELSE 0 END) AS milliseconds,
         SUM(CASE WHEN t.main = 1 AND t.ended_ms >= from_ms AND t.ended_ms < until_ms THEN t.exchange ELSE 0 END) AS exchanges,
@@ -211,33 +222,56 @@ export function codexTasksIn(db: DatabaseSync, dates: Dates) {
       FROM codex_turns t JOIN codex_tasks m ON m.id = t.task_id
       LEFT JOIN codex_direction_assignments d ON d.task_id = t.task_id
       CROSS JOIN (SELECT ? AS from_ms, ? AS until_ms)
-      WHERE (t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms)
+      WHERE ((t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms)
         OR (t.ended_ms >= from_ms AND t.ended_ms < until_ms) OR (t.usage_ms >= from_ms AND t.usage_ms < until_ms)
-        OR (t.observed_ms >= from_ms AND t.observed_ms < until_ms) OR (t.started_ms >= from_ms AND t.started_ms < until_ms)
+        OR (t.observed_ms >= from_ms AND t.observed_ms < until_ms) OR (t.started_ms >= from_ms AND t.started_ms < until_ms))${filter}
       GROUP BY t.task_id ORDER BY tokens DESC, m.title
-  `).all(from, until) as unknown as TaskStats[];
+  `).all(...params) as unknown as TaskStats[];
+}
+
+export function taskProvider(id: string): AgentProvider | null {
+  const db = dispatchDatabase();
+  try {
+    const row = db.prepare('SELECT provider FROM codex_tasks WHERE id = ?').get(id);
+    return row?.provider === 'antigravity' ? 'antigravity' : row?.provider === 'codex' ? 'codex' : null;
+  } finally { db.close(); }
 }
 
 export function codexExperimentConversations(ids?: string[]): ExperimentConversation[] {
   if (ids && !ids.length) return [];
   const db = dispatchDatabase();
   try {
-    if (!ids) return db.prepare(`SELECT id, title FROM codex_tasks AS task
+    if (!ids) return db.prepare(`SELECT id, title, provider FROM codex_tasks AS task
       ORDER BY (SELECT MAX(observed_ms) FROM codex_turns WHERE task_id = task.id) DESC, title
       LIMIT 200`).all() as unknown as ExperimentConversation[];
-    const find = db.prepare('SELECT id, title FROM codex_tasks WHERE id=?');
+    const find = db.prepare('SELECT id, title, provider FROM codex_tasks WHERE id=?');
     return [...new Set(ids)].flatMap((id) => (find.get(id) as unknown as ExperimentConversation | undefined) ?? []);
   } finally { db.close(); }
 }
 
-export function codexStats(dates: Dates, periodId?: number) {
+function readSyncSummary(db: DatabaseSync, agent: AgentFilter) {
+  if (agent !== 'all') {
+    const sync = db.prepare('SELECT synced_at, files, limited FROM dispatch_sync WHERE source = ?').get(agent);
+    return sync ? { at: String(sync.synced_at), files: Number(sync.files), limited: !!sync.limited } : null;
+  }
+  const rows = db.prepare("SELECT synced_at, files, limited FROM dispatch_sync WHERE source IN ('codex', 'antigravity')").all();
+  if (!rows.length) return null;
+  const latest = rows.reduce((best, item) => String(item.synced_at) > String(best.synced_at) ? item : best);
+  return {
+    at: String(latest.synced_at),
+    files: rows.reduce((sum, item) => sum + Number(item.files), 0),
+    limited: rows.some((item) => !!item.limited),
+  };
+}
+
+export function codexStats(dates: Dates, periodId?: number, agent: AgentFilter = 'all') {
   const db = dispatchDatabase();
   try {
-    const tasks = codexTasksIn(db, dates);
-    const sync = db.prepare("SELECT synced_at, files, limited FROM dispatch_sync WHERE source = 'codex'").get();
+    const tasks = codexTasksIn(db, dates, agent);
+    const reviewed = readSyncSummary(db, agent);
     const directions = db.prepare('SELECT id, name, color FROM codex_directions ORDER BY rowid').all() as unknown as PersonalDirection[];
     const palette = codexPeriodDirections(db, periodId ?? activeBiweeklyPeriod(readBiweeklyBoundaries(db)).id);
-    return { tasks, directions, palette, reviewed: sync ? { at: String(sync.synced_at), files: Number(sync.files), limited: !!sync.limited } : null };
+    return { tasks, directions, palette, reviewed };
   } finally { db.close(); }
 }
 
@@ -312,10 +346,12 @@ export function categorizeTask(id: string, category: string) {
   } finally { db.close(); }
 }
 
-export function codexWorkTurns(dates: Dates) {
+export function codexWorkTurns(dates: Dates, agent: AgentFilter = 'all') {
   const db = dispatchDatabase();
   try {
     const from = midnight(dates.from), until = midnight(dates.to) + dayMilliseconds;
+    const filter = agent === 'all' ? '' : ' AND m.provider = ?';
+    const params = agent === 'all' ? [from, until] : [from, until, agent];
     return db.prepare(`
       SELECT t.task_id AS conversationId, m.title, COALESCE(m.category_override, m.category) AS category,
         t.started_ms AS started, CASE WHEN t.main = 1 THEN t.ended_ms ELSE 0 END AS ended,
@@ -323,10 +359,10 @@ export function codexWorkTurns(dates: Dates) {
         t.tokens, t.usage_ms AS usageAt
       FROM codex_turns t JOIN codex_tasks m ON m.id = t.task_id
       CROSS JOIN (SELECT ? AS from_ms, ? AS until_ms)
-      WHERE (t.main = 1 AND t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms)
+      WHERE ((t.main = 1 AND t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms)
         OR (t.main = 1 AND t.exchange > 0 AND t.ended_ms >= from_ms AND t.ended_ms < until_ms)
-        OR (t.tokens > 0 AND t.usage_ms >= from_ms AND t.usage_ms < until_ms)
-    `).all(from, until) as unknown as WorkTurn[];
+        OR (t.tokens > 0 AND t.usage_ms >= from_ms AND t.usage_ms < until_ms))${filter}
+    `).all(...params) as unknown as WorkTurn[];
   } finally { db.close(); }
 }
 

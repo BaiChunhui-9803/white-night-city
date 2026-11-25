@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isAgentProvider } from '../data/agents.ts';
 import { contentDirectory, imageType, MAX_PHOTO_SIZE } from '../db/content.ts';
 import { defaultRoadmapGrid, roadmapId, roadmapImageId, roadmapKinds, roadmapTitle, type RoadmapDiagram, type RoadmapDocument, type RoadmapEdge,
   type RoadmapNode, type RoadmapRecord, type RoadmapResource, type RoadmapRevision, type RoadmapSummary } from '../data/roadmaps.ts';
@@ -56,9 +57,10 @@ function resource(raw: unknown): RoadmapResource {
     return { id, title, kind: value.kind, repository, panel };
   }
   const conversation = validateRoadmapId(value.conversation);
-  if (value.kind === 'conversation') return { id, title, kind: value.kind, conversation };
+  const provider = isAgentProvider(value.provider) ? { provider: value.provider } : {};
+  if (value.kind === 'conversation') return { id, title, kind: value.kind, conversation, ...provider };
   if (value.kind === 'qa' && typeof value.at === 'number' && Number.isSafeInteger(value.at) && value.at > 0 && value.at < 4_102_444_800_000) {
-    return { id, title, kind: value.kind, conversation, turn: validateRoadmapId(value.turn), at: value.at };
+    return { id, title, kind: value.kind, conversation, turn: validateRoadmapId(value.turn), at: value.at, ...provider };
   }
   throw new RoadmapError('Choose a recording or Q&A turn to attach.');
 }

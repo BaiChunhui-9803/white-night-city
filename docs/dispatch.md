@@ -2,25 +2,25 @@
 
 从光暗交界处进入 [Dispatch](http://127.0.0.1:4321/#dispatch)。本地开发预览打开完整大屏。公开静态构建展示楼栋与大屏简介。
 
-默认日期按 Asia/Shanghai 计算。Codex 日期栏用 `‹` 和 `›` 切换共享日历的相邻双周，中间的 **Current biweekly period** 返回当前期。手填范围以开始日所属的周期为切换基准。训练和日程各自按自然月浏览。
+默认日期按 Asia/Shanghai 计算。Agent 日期栏用 `‹` 和 `›` 切换共享日历的相邻双周，中间的 **Current biweekly period** 返回当前期，右侧可按 **All agents / Codex / Antigravity** 筛选。手填范围以开始日所属的周期为切换基准。训练和日程各自按自然月浏览。
 
-## Codex 指标
+## Agent 指标（Codex & Antigravity）
 
-**Activity** 第一行左侧是考勤，右侧是 GitHub 贡献日历和本地 Git 状态，下方是 Codex 使用统计。首行会为加载中的数据保留空间。Codex 日期筛选和考勤日期各自独立。 [打开 Activity](http://127.0.0.1:4321/?view=activity#dispatch)
+**Activity** 第一行左侧是考勤，右侧是 GitHub 贡献日历和本地 Git 状态，下方是 Agent 使用统计（默认汇总 Codex 与 Antigravity，可单选查看）。首行会为加载中的数据保留空间。Agent 日期筛选和考勤日期各自独立。 [打开 Activity](http://127.0.0.1:4321/?view=activity#dispatch)
 
-本地预览服务按 Agency 所设间隔检查已保存的 Codex 会话，自动覆盖日历中的当前双周，默认一小时。Activity 可见时读取已保存的结果。**Sync Codex** 会立即检查所选日期内新增和变化的文件，区间扩大时也会补扫。会话和回合 ID 用于去重。标题取本机索引的任务名并清理链接与凭据。数据库保存汇总字段，原始会话文本留在本地日志中。
+本地预览服务按 Agency 所设间隔分别检查已保存的 Codex 会话（`~/.codex/sessions` 与 `archived_sessions`）和 Antigravity 会话（`~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl` 与 `conversation_summaries.db`），自动覆盖日历中的当前双周，默认一小时。Activity 可见时读取已保存的结果。**Sync agents**（或单选后的 **Sync Codex / Sync Antigravity**）会立即检查所选日期内新增和变化的文件，区间扩大时也会补扫。会话和回合 ID 用于去重。标题取本机索引的任务名并清理链接与凭据。数据库保存汇总字段，原始会话文本留在本地日志中。
 
 - 时间累计已完成或中断的主回合，跨日期边界按选定区间截取。同一时间并行的不同任务可能重叠。
 - 问答量按同时具有用户输入和最终回复的已完成主回合计数。
-- Token 使用已保存的回合用量，优先取回合累计值，旧格式用消费增量补充。已索引的关联子任务用量可合并到主任务。数值是日志中的逻辑 token 总量，计费另看账户用量。
+- Token 使用已保存的回合用量：Codex 优先取回合累计值，旧格式用消费增量补充；Antigravity 按每步 `PLANNER_RESPONSE` 的 `input_tokens + cache_read_tokens + output_tokens` 累计。已索引的关联子任务用量可合并到主任务。数值是日志中的逻辑 token 总量，计费另看账户用量。
 
-太阳图内圈以红、黄、蓝显示个人课题、Side projects（副业）和杂项，外圈是具体任务。点击图例可放大一个类别的构成。在 **Tasks and categories** 可以更正 Category 1。两个指定示例分别归为副业和杂项，其余任务以本机任务名和工作目录提示初分。改过的分类优先于后续自动初分。
+太阳图内圈以红、黄、蓝显示个人课题、Side projects（副业）和杂项，外圈是具体任务。点击图例可放大一个类别的构成。在 **Tasks and categories** 可以更正 Category 1，并区分每个会话的 Codex / Antigravity 来源。两个指定示例分别归为副业和杂项，其余任务以本机任务名和工作目录提示初分。改过的分类优先于后续自动初分。
 
 **Work-weighted focus** 与太阳图使用同一日期范围。用时按回合与上下班区间的实际重叠拆分，问答按完成时刻归类，Token 按本地日志保存的用量时刻归类。每项分别以该指标在所选日期内的总量为分母，上班乘 0.8，下班乘 0.2，按有数据的指标等权平均，最后归一化为百分比。
 
-**Personal directions** 显示共享日历的当前双周。灰色为未分配活动，方向占比与 Work-weighted focus 使用同一加权口径。考勤暂时不可用时，采用未加权的活动占比并标明口径。点进度条可管理本期可用的方向，右侧可按期查阅并复用往期方向。会话按会话 ID 保存标签，跨期继续生效。移出本期方向只影响新分配时的选项。从下方拖动会话到上方的方向，即时保存。**Tasks and categories** 同样可以为会话选一个个人方向。点会话名展开该期间最近 5 条完整 Q&A，**Show 5 more** 继续读取。文字按需从本机日志读取，常见凭据会做遮盖。
+**Personal directions** 显示共享日历的当前双周。灰色为未分配活动，方向占比与 Work-weighted focus 使用同一加权口径。考勤暂时不可用时，采用未加权的活动占比并标明口径。点进度条可管理本期可用的方向，右侧可按期查阅并复用往期方向。会话按会话 ID 保存标签，跨期继续生效。移出本期方向只影响新分配时的选项。从下方拖动会话到上方的方向，即时保存。**Tasks and categories** 同样可以为会话选一个个人方向。点会话名展开该期间最近 5 条完整 Q&A，**Show 5 more** 继续读取（Codex 读取 rollout 日志，Antigravity 优先读取 `transcript_full.jsonl` 并回退到 `transcript.jsonl`）。文字按需从本机日志读取，常见凭据会做遮盖。
 
-**Work hours and Codex timeline** 按北京时间对齐考勤和 Codex 用时。工作日以成对打卡的实际起止作为上班区间，午间、傍晚、夜间间隔及缺少完整打卡对的时段计为下班。周六、周日和日历中的中国大陆法定节假日、连休日期整天计为下班，周末调休也按下班处理。悬停或用键盘聚焦 Codex 色段可查看对应会话名和起止时间。同一时段内有多条会话时会一起显示。用时合计仍按原太阳图的回合口径累计。
+**Work hours and Agent timeline** 按北京时间对齐考勤和 Agent 用时。工作日以成对打卡的实际起止作为上班区间，午间、傍晚、夜间间隔及缺少完整打卡对的时段计为下班。周六、周日和日历中的中国大陆法定节假日、连休日期整天计为下班，周末调休也按下班处理。悬停或用键盘聚焦色段可查看对应会话名和起止时间。同一时段内有多条会话时会一起显示。用时合计仍按原太阳图的回合口径累计。
 
 **Last active** 取当前数据库为该会话保存的最近事件。用时、问答和 Token 仍按选定区间汇总。色带以约 1 小时、1 天、7 天、30 天和 365 天作锚点，较新偏暖，较旧偏冷，鼠标悬停可查看北京时间。
 
@@ -36,7 +36,7 @@
 
 **Day** 显示指定日期的六个打卡时段。**Week** 以周一至周日为列，以早、中、晚和单日合计为行。上午最多计 5 小时，下午最多计 3 小时 30 分钟，晚上无上限，缺少任一端打卡时无法计算该段时长。**Month** 按自然月汇总，并可从周表或月历打开单日详情。月统计接口未返回可用记录时，月视图根据个人逐日记录汇总并注明来源。**Refresh attendance** 会更新考勤和加权统计，切换视图时可复用五分钟内的结果。
 
-本地服务从环境变量或 Git 忽略的项目文件 `.env.development.local` 读取 `WNC_ATTENDANCE_TOKEN` 和 `WNC_ATTENDANCE_SECRET`。考勤凭据由本地服务发送给考勤接口，浏览器只收到当前账号的日期、打卡时间和状态。公开静态站点不包含考勤接口。
+本地服务优先从加密本地库 `local-content/auth.sqlite` 读取考勤凭据（密钥存放在 Git 忽略的 `local-content/.auth-key`），未配置时回退到环境变量或 `.env.development.local` 中的 `WNC_ATTENDANCE_TOKEN` 和 `WNC_ATTENDANCE_SECRET`。在 [Studio → Site services → Authorization](http://127.0.0.1:4321/#studio/services/authorization) 可查看当前 Token 状态、到期时间与最近更新时间，加密保存 `https://iollab.maisblog.cn/` 账号密码，并通过**人工输入验证码登录**或手动粘贴 `X-Token` / `X-Secret` 更新凭据；若考勤接口在响应头返回新的 `x-token` / `x-secret`，本地服务也会自动刷新落库。考勤凭据仅由本地服务发送给考勤接口，浏览器只收到当前账号的日期、打卡时间和状态。公开静态站点不包含考勤与授权接口。
 
 ## 日程和训练
 

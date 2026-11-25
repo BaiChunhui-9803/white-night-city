@@ -49,6 +49,7 @@ interface RepositoryCheckout {
   localMerge: RepositorySummary['localMerge'];
   activity?: RepositoryCommitWindow;
   pending: RepositoryWorkingTree | null;
+  pendingUpdatedAt?: string;
   changes?: RepositoryCheckoutChanges;
 }
 
@@ -83,5 +84,10 @@ export async function readRepositoryCheckout(repository: string, checkout: strin
   ]);
   const head = status?.initial ? [] : ['HEAD'];
   const activity = await readCommitWindow(checkout, head, from, until).catch(() => undefined);
-  return { localHead, localMerge, activity, pending: status?.workingTree ?? null, changes: status?.checkout };
+  return {
+    localHead, localMerge, activity,
+    pending: status?.workingTree ?? null,
+    pendingUpdatedAt: status?.pendingUpdatedAt,
+    changes: status?.checkout,
+  };
 }

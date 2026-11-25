@@ -1,3 +1,4 @@
+import type { AgentFilter, AgentProvider } from './agents';
 import type { PersonalDirection } from './dispatch-directions';
 import type { BiweeklyPeriod } from './biweekly';
 
@@ -11,6 +12,7 @@ export type Metric = 'milliseconds' | 'exchanges' | 'tokens';
 export interface Dates { from: string; to: string; }
 export interface TaskStats {
   id: string;
+  provider?: AgentProvider;
   title: string;
   category: TaskCategory;
   directionId: string | null;
@@ -52,6 +54,7 @@ export interface WorkoutMovement { name: string; values: WorkoutValue[]; sets: W
 export interface TrainingSessionDetail extends TrainingItem { movements: WorkoutMovement[] }
 export interface TrainingDayDetail { day: string; sessions: TrainingSessionDetail[] }
 export interface DispatchState {
+  agent?: AgentFilter;
   dates: Dates;
   currentPeriod: BiweeklyPeriod;
   selectedPeriod: BiweeklyPeriod;

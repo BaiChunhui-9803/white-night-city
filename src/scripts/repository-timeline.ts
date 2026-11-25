@@ -161,7 +161,7 @@ class RepositoryTimeline extends HTMLElement {
       if (!commit) continue;
       const { age, color, label } = updateAge(commit.date);
       dot.style.setProperty('--update-color', color);
-      dot.title = label;
+      dot.title = commitTime(commit.date) + ' · UTC+8 · ' + label;
       if (index === 0) this.querySelector('[data-repo-age]')!.textContent = `Latest · ${age}`;
     }
   }

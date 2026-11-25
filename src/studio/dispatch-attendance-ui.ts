@@ -1,7 +1,9 @@
 import { attendanceDuration as duration, attendanceLabels, attendancePeriods, attendanceShifts, attendanceSlots, attendanceWeekDays,
   stepAttendanceDate, type AttendanceDay, type AttendancePeriod, type AttendancePunch, type AttendanceReport } from '../data/attendance';
+import { attendanceAuthChangeKey } from '../data/authorization';
 import { addCalendarDays, calendarGrid, dateCount, portalDay, validDay, weekdays } from '../data/dispatch';
 import { biweeklyChangeKey, biweeklyPeriodLimit } from '../data/biweekly';
+import { authorizationScene, sceneHash } from '../data/interiors';
 import { element } from '../scripts/render-record';
 import { relayButton } from './relay-control';
 import { createPeriodArrow, periodArrowKeys } from './dispatch-period-nav';
@@ -292,7 +294,14 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
     } catch (error) {
       if (request.signal.aborted) return;
       status.dataset.error = 'true';
-      status.textContent = error instanceof Error ? error.message : 'Attendance could not be loaded.';
+      const text = error instanceof Error ? error.message : 'Attendance could not be loaded.';
+      if (/authorization|token|credential/i.test(text)) {
+        const manage = element('a', 'text-link', 'Manage authorization ↗');
+        manage.href = '/' + sceneHash(authorizationScene);
+        status.replaceChildren(text + ' ', manage);
+      } else {
+        status.textContent = text;
+      }
     } finally {
       if (!request.signal.aborted) { refresh.disabled = false; updateControls(); }
     }
@@ -323,6 +332,7 @@ export function mountAttendance(target: HTMLElement, onRefresh: (source: Attenda
   refresh.addEventListener('click', () => void load(true));
   window.addEventListener('storage', (event) => {
     if (event.key === biweeklyChangeKey && period === 'biweekly') void load();
+    if (event.key === attendanceAuthChangeKey) void load(true);
   }, { signal: lifetime.signal });
   void load();
   return () => { pending?.abort(); lifetime.abort(); };

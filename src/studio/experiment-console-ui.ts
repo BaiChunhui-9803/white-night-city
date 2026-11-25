@@ -1,4 +1,5 @@
 import '../styles/experiment-console.css';
+import { agentConversationHref, agentLabel } from '../data/agents';
 import {
   experimentModes, smacTaskType, type ExperimentArchive, type ExperimentBoard, type ExperimentCodexReference, type ExperimentConversation, type ExperimentIdentity, type ExperimentJob,
   type ExperimentProject, type ExperimentRequest, type ExperimentServer, type ExperimentSnapshot, type ExperimentTimes, type ResourceTone, type TaskParameter,
@@ -531,8 +532,9 @@ export function mountExperimentConsole(room: HTMLElement) {
       const top = element('div', 'experiment-group-context');
       const links = element('div', 'experiment-actions');
       if (group.conversationId) {
-        const link = element('a', 'text-link', 'Codex chat ↗');
-        link.href = 'codex://threads/' + group.conversationId;
+        const provider = group.conversationProvider ?? 'codex';
+        const link = element('a', 'text-link', agentLabel(provider) + ' chat ↗');
+        link.href = agentConversationHref(group.conversationId, provider);
         links.append(link);
       }
       const projects = visible.map(experimentRecordProject).filter((project) => project != null);

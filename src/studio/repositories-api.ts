@@ -5,7 +5,7 @@ import { changeRepositorySections, readLocalRepositoryCatalog, saveRepositorySec
 import { readCommitHistory } from './github-commit-history';
 import { readRepositoryBranches } from './repository-branches';
 import { readRepositoryGraph } from './repository-graph';
-import { fetchRepository, pushRepository, refreshRepositoryBranches, RepositoryPushError } from './repository-push';
+import { fetchRepository, pushRepository, refreshRepositoryBranches, RepositoryPushError, syncRepositoryBranch } from './repository-push';
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -56,6 +56,7 @@ export const POST: APIRoute = async (context) => {
     const data = await request.json() as Record<string, unknown> | null;
     if (data?.action === 'refresh') return json(await refreshRepositoryBranches());
     if (data?.action === 'push') return json(await pushRepository(data.repository, data.branch));
+    if (data?.action === 'sync-branch') return json(await syncRepositoryBranch(data.repository, data.branch));
     if (data?.action === 'fetch') {
       await fetchRepository(data.repository);
       return json({ fetched: true });

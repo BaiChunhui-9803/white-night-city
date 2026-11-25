@@ -2,9 +2,9 @@ import { commitTime, updateAge, validRepository, type RepositoryCheckoutChanges,
 import { experimentPanelPath, experimentPanels, externalExperimentSites } from '../data/experiment-panels';
 import { sceneHash } from '../data/interiors';
 import {
-  editableRepositorySections, fetchGithubRepositories, rankRepositoryActivity, repositoryKey, repositoryRefreshMs, repositorySections,
-  repositorySectionsFor, sectionEditLabels, sectionLabels, withRegisteredRepositories,
-  type RepositorySummary, type RepositoryCatalog, type RepositoryPushReply, type RepositorySection,
+  activeRepositoryLimit, editableRepositorySections, fetchGithubRepositories, rankRepositoryActivity, repositoryKey, repositoryRefreshMs,
+  repositorySections, repositorySectionsFor, retainedActiveRepository, sectionEditLabels, sectionLabels, withRegisteredRepositories,
+  type RepositorySummary, type RepositoryCatalog, type RepositoryPushReply, type RepositorySection, type RepositorySyncReply,
 } from '../data/repository-catalog';
 import type { ContentCard } from '../data/world';
 import { element as node } from './render-record';
@@ -20,9 +20,30 @@ const number = new Intl.NumberFormat('en');
 const emptyCatalog: RepositoryCatalog = { checkedAt: '', repositories: [], sections: {}, stale: true };
 const splitWidths = [0, 30, 50, 70, 100];
 const stackedWidths = [0, 50, 100];
-type PushState = { busy: boolean; text: string; error?: boolean };
+const panelThemeStorageKey = 'wnc-experiment-panel-theme';
+type PanelTheme = 'dark' | 'light';
+type RepositoryUpdate = { busy: boolean; text: string; error?: boolean };
 type RepositoryCardView = { activityOpen: boolean; editorOpen: boolean; unsaved: string[] | null; branches: HTMLDetailsElement | null };
 let directoryCount = 0;
+
+function readSavedPanelTheme(): PanelTheme {
+  try {
+    return localStorage.getItem(panelThemeStorageKey) === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function savePanelTheme(theme: PanelTheme) {
+  try {
+    localStorage.setItem(panelThemeStorageKey, theme);
+  } catch {}
+}
+
+function prefersReducedMotion() {
+  return document.documentElement.dataset.motion === 'reduced'
+    || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 function button(text: string, className = '') {
   const element = node('button', className, text);
@@ -162,6 +183,16 @@ class RepositoryDirectory extends HTMLElement {
   private directoryWidth = 50;
   private drag?: { pointer: number; x: number; width: number; available: number };
   private panel = node('section', 'repo-workspace-panel');
+  private panelPlaceholder = node('div', 'repo-panel-placeholder');
+  private panelBackdrop = node('div', 'repo-panel-backdrop');
+  private panelFrame: HTMLIFrameElement | null = null;
+  private panelOpenLink: HTMLAnchorElement | null = null;
+  private panelActiveSource: { url: string; external: boolean } | null = null;
+  private panelTheme: PanelTheme = readSavedPanelTheme();
+  private panelFullscreen = false;
+  private panelFullscreenBusy = false;
+  private panelFullscreenButton: HTMLButtonElement | null = null;
+  private panelThemeButtons = new Map<PanelTheme, HTMLButtonElement>();
   private selectedProject = '';
   private filterBar = node('div', 'repo-filters');
   private list = node('ol', 'repo-projects');
@@ -176,7 +207,7 @@ class RepositoryDirectory extends HTMLElement {
   private refreshAgain?: 'saved' | 'remote';
   private catalogRevision = 0;
   private savingSections = false;
-  private pushes = new Map<string, PushState>();
+  private updates = new Map<string, RepositoryUpdate>();
   private bulkActive = false;
   private selectedRepositories = new Set<string>();
   private bulkToggle = button('Bulk edit', 'repo-refresh');
@@ -189,6 +220,27 @@ class RepositoryDirectory extends HTMLElement {
   private bulkApply = button('Apply', 'repo-refresh');
   private bulkMessage = node('p', 'repo-sync-status');
 
+  private onWindowKeydown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && this.panelFullscreen) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.setPanelFullscreen(false);
+    }
+  };
+
+  private onWindowMessage = (event: MessageEvent) => {
+    if (event.origin !== location.origin || !this.panelFrame || event.source !== this.panelFrame.contentWindow) return;
+    const data = event.data as { type?: string; theme?: unknown; fullscreen?: unknown } | null;
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'wnc-panel-theme' && (data.theme === 'dark' || data.theme === 'light')) {
+      this.setPanelTheme(data.theme, false);
+    } else if (data.type === 'wnc-panel-exit-fullscreen' && this.panelFullscreen) {
+      this.setPanelFullscreen(false);
+    } else if (data.type === 'wnc-panel-toggle-fullscreen') {
+      this.setPanelFullscreen(!this.panelFullscreen);
+    }
+  };
+
   connectedCallback() {
     if (!this.contains(this.list)) {
       const projects = JSON.parse(this.dataset.projects ?? '[]') as ContentCard[];
@@ -197,6 +249,8 @@ class RepositoryDirectory extends HTMLElement {
       if (this.dataset.catalog) this.catalog = JSON.parse(this.dataset.catalog) as RepositoryCatalog;
       this.createDirectory();
     }
+    window.addEventListener('keydown', this.onWindowKeydown, true);
+    window.addEventListener('message', this.onWindowMessage);
     void this.refresh();
     if (editable) {
       this.refreshLifetime = new AbortController();
@@ -213,9 +267,12 @@ class RepositoryDirectory extends HTMLElement {
 
   disconnectedCallback() {
     window.clearInterval(this.timer);
+    window.removeEventListener('keydown', this.onWindowKeydown, true);
+    window.removeEventListener('message', this.onWindowMessage);
     this.refreshLifetime?.abort();
     this.drag = undefined;
     this.removeAttribute('data-resizing');
+    if (this.panelFullscreen) this.resetPanelFullscreenImmediately();
   }
 
   private createDirectory() {
@@ -237,8 +294,16 @@ class RepositoryDirectory extends HTMLElement {
       ...(editable ? [this.bulkForm] : []), repositoryColorLegend(), this.week.view, this.list, this.empty);
     this.panel.setAttribute('aria-label', 'Experiment panel');
     this.panel.id = 'repo-panel-' + directoryCount;
+    this.panel.dataset.panelTheme = this.panelTheme;
+    this.panelPlaceholder.hidden = true;
+    this.panelPlaceholder.setAttribute('aria-hidden', 'true');
+    this.panelBackdrop.hidden = true;
+    this.panelBackdrop.setAttribute('aria-hidden', 'true');
+    this.panelBackdrop.addEventListener('click', () => {
+      if (this.panelFullscreen) this.setPanelFullscreen(false);
+    });
     this.createSplitter();
-    this.replaceChildren(this.directory, this.splitter, this.panel);
+    this.replaceChildren(this.directory, this.splitter, this.panelPlaceholder, this.panelBackdrop, this.panel);
     this.setDirectoryWidth(50);
     this.renderDirectory();
   }
@@ -334,9 +399,154 @@ class RepositoryDirectory extends HTMLElement {
     this.resizeHandle.setAttribute('aria-valuetext', width + '% for GitHub repositories');
   }
 
+  private setPanelTheme(theme: PanelTheme, notifyFrame = true) {
+    this.panelTheme = theme;
+    savePanelTheme(theme);
+    this.panel.dataset.panelTheme = theme;
+    for (const [mode, btn] of this.panelThemeButtons) {
+      btn.setAttribute('aria-pressed', String(mode === theme));
+    }
+    if (this.panelOpenLink && this.panelActiveSource && !this.panelActiveSource.external) {
+      this.panelOpenLink.href = `${this.panelActiveSource.url}?theme=${theme}`;
+    }
+    if (notifyFrame && this.panelFrame?.contentWindow) {
+      try {
+        this.panelFrame.contentWindow.postMessage({ type: 'wnc-panel-theme', theme }, location.origin);
+      } catch {}
+    }
+  }
+
+  private resetPanelFullscreenImmediately() {
+    this.panelFullscreen = false;
+    this.panelFullscreenBusy = false;
+    this.panel.classList.remove('is-fullscreen', 'is-fullscreen-animating');
+    this.panel.style.cssText = '';
+    this.panelPlaceholder.hidden = true;
+    this.panelPlaceholder.style.blockSize = '';
+    this.panelBackdrop.hidden = true;
+    delete this.panelBackdrop.dataset.visible;
+    document.body.removeAttribute('data-panel-fullscreen');
+    this.syncFullscreenButton();
+  }
+
+  private syncFullscreenButton() {
+    if (!this.panelFullscreenButton) return;
+    this.panelFullscreenButton.setAttribute('aria-pressed', String(this.panelFullscreen));
+    this.panelFullscreenButton.setAttribute('aria-label', this.panelFullscreen ? 'Exit fullscreen' : 'Enter fullscreen');
+    this.panelFullscreenButton.title = this.panelFullscreen ? 'Exit fullscreen (Esc)' : 'Expand panel to fullscreen';
+    this.panelFullscreenButton.textContent = this.panelFullscreen ? '⤡ 退出全屏' : '⤢ 全屏';
+  }
+
+  private notifyFrameFullscreen(fullscreen: boolean) {
+    if (!this.panelFrame?.contentWindow) return;
+    try {
+      this.panelFrame.contentWindow.postMessage({ type: 'wnc-panel-fullscreen', fullscreen }, location.origin);
+    } catch {}
+  }
+
+  private setPanelFullscreen(enter: boolean) {
+    if (enter === this.panelFullscreen || this.panelFullscreenBusy) return;
+    const reduced = prefersReducedMotion();
+    if (enter) {
+      if (this.directoryWidth === 100) this.setDirectoryWidth(30);
+      const start = this.panel.getBoundingClientRect();
+      this.panelFullscreen = true;
+      this.syncFullscreenButton();
+      this.panelPlaceholder.style.blockSize = `${Math.round(start.height)}px`;
+      this.panelPlaceholder.hidden = false;
+      this.panelBackdrop.hidden = false;
+      document.body.setAttribute('data-panel-fullscreen', 'true');
+      if (reduced) {
+        this.panelBackdrop.dataset.visible = 'true';
+        this.panel.classList.add('is-fullscreen');
+        this.notifyFrameFullscreen(true);
+        return;
+      }
+      this.panelFullscreenBusy = true;
+      this.panel.style.position = 'fixed';
+      this.panel.style.top = `${start.top}px`;
+      this.panel.style.left = `${start.left}px`;
+      this.panel.style.width = `${start.width}px`;
+      this.panel.style.height = `${start.height}px`;
+      this.panel.style.minBlockSize = '0';
+      this.panel.style.zIndex = '120';
+      this.panel.style.margin = '0';
+      void this.panel.offsetWidth;
+      this.panel.classList.add('is-fullscreen-animating', 'is-fullscreen');
+      requestAnimationFrame(() => {
+        this.panelBackdrop.dataset.visible = 'true';
+        this.panel.style.top = '0px';
+        this.panel.style.left = '0px';
+        this.panel.style.width = '100vw';
+        this.panel.style.height = '100dvh';
+      });
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        this.panel.removeEventListener('transitionend', onEnd);
+        this.panel.classList.remove('is-fullscreen-animating');
+        this.panel.style.cssText = '';
+        this.panelFullscreenBusy = false;
+        this.notifyFrameFullscreen(true);
+      };
+      const onEnd = (event: TransitionEvent) => {
+        if (event.target === this.panel && (event.propertyName === 'width' || event.propertyName === 'height' || event.propertyName === 'top')) done();
+      };
+      this.panel.addEventListener('transitionend', onEnd);
+      window.setTimeout(done, 460);
+    } else {
+      this.panelFullscreen = false;
+      this.syncFullscreenButton();
+      this.notifyFrameFullscreen(false);
+      if (reduced) {
+        this.resetPanelFullscreenImmediately();
+        return;
+      }
+      this.panelFullscreenBusy = true;
+      const target = this.panelPlaceholder.getBoundingClientRect();
+      this.panel.style.position = 'fixed';
+      this.panel.style.top = '0px';
+      this.panel.style.left = '0px';
+      this.panel.style.width = `${window.innerWidth}px`;
+      this.panel.style.height = `${window.innerHeight}px`;
+      this.panel.style.minBlockSize = '0';
+      this.panel.style.zIndex = '120';
+      this.panel.style.margin = '0';
+      void this.panel.offsetWidth;
+      this.panel.classList.add('is-fullscreen-animating');
+      this.panel.classList.remove('is-fullscreen');
+      delete this.panelBackdrop.dataset.visible;
+      requestAnimationFrame(() => {
+        this.panel.style.top = `${target.top}px`;
+        this.panel.style.left = `${target.left}px`;
+        this.panel.style.width = `${target.width}px`;
+        this.panel.style.height = `${target.height}px`;
+      });
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        this.panel.removeEventListener('transitionend', onEnd);
+        this.panel.classList.remove('is-fullscreen-animating');
+        this.panel.style.cssText = '';
+        this.panelPlaceholder.hidden = true;
+        this.panelPlaceholder.style.blockSize = '';
+        this.panelBackdrop.hidden = true;
+        document.body.removeAttribute('data-panel-fullscreen');
+        this.panelFullscreenBusy = false;
+      };
+      const onEnd = (event: TransitionEvent) => {
+        if (event.target === this.panel && (event.propertyName === 'width' || event.propertyName === 'height' || event.propertyName === 'top')) done();
+      };
+      this.panel.addEventListener('transitionend', onEnd);
+      window.setTimeout(done, 440);
+    }
+  }
+
   private openPanel(repo: RepositorySummary, title: string) {
     const key = repositoryKey(repo.repository);
-    this.setDirectoryWidth(30);
+    if (!this.panelFullscreen) this.setDirectoryWidth(30);
     if (key === this.selectedProject) return;
     this.selectedProject = key;
     if (document.body.dataset.page === 'reading' && !location.hash) history.replaceState(history.state, '', sceneHash({ building: 'projects' }));
@@ -349,11 +559,31 @@ class RepositoryDirectory extends HTMLElement {
         .sort((a, b) => b.publishedOn.localeCompare(a.publishedOn))
         .map((board) => {
           const url = experimentPanelPath(board.id);
-          return { id: board.id, title: board.title, url, embed: url + '?embed=1', external: false, date: board.publishedOn };
+          return {
+            id: board.id,
+            aliases: board.aliases ?? [],
+            title: board.title,
+            url,
+            embed: url + '?embed=1',
+            external: false,
+            date: board.publishedOn,
+          };
         }),
       ...externalExperimentSites.filter(({ repository }) => repositoryKey(repository) === key)
-        .map((site) => ({ id: 'project-site', title: site.title, url: site.url, embed: site.embed ? site.url : '', external: true, date: '' })),
+        .map((site) => ({
+          id: 'project-site',
+          aliases: [] as readonly string[],
+          title: site.title,
+          url: site.url,
+          embed: site.embed ? site.url : '',
+          external: true,
+          date: '',
+        })),
     ];
+    this.panelFrame = null;
+    this.panelThemeButtons.clear();
+    this.panelFullscreenButton = null;
+    this.panel.dataset.panelTheme = this.panelTheme;
     const header = node('header', 'repo-panel-heading');
     const heading = node('h3', 'copy-title', title);
     heading.append(copyLinkButton());
@@ -371,23 +601,47 @@ class RepositoryDirectory extends HTMLElement {
     const tools = node('div', 'repo-panel-tools');
     const selection = node('select', 'repo-panel-source');
     selection.setAttribute('aria-label', 'Experiment panel');
+    const themeSwitch = node('div', 'repo-panel-theme-switch');
+    themeSwitch.setAttribute('role', 'group');
+    themeSwitch.setAttribute('aria-label', 'Panel display theme');
+    for (const [mode, label, tip] of [
+      ['dark', '深色', '适配白夜城深色模式'],
+      ['light', '浅色展示', '高对比度浅色展示模式'],
+    ] as const) {
+      const btn = button(label, 'repo-panel-theme-btn');
+      btn.setAttribute('aria-pressed', String(this.panelTheme === mode));
+      btn.title = tip;
+      btn.addEventListener('click', () => this.setPanelTheme(mode));
+      this.panelThemeButtons.set(mode, btn);
+      themeSwitch.append(btn);
+    }
+    const fullscreenButton = button('⤢ 全屏', 'repo-panel-action-btn');
+    this.panelFullscreenButton = fullscreenButton;
+    this.syncFullscreenButton();
+    fullscreenButton.addEventListener('click', () => this.setPanelFullscreen(!this.panelFullscreen));
+
     const open = externalLink(sources[0].url, 'Open panel ↗', 'text-link');
+    this.panelOpenLink = open;
     const published = node('span', 'repo-panel-date');
     const content = node('div', 'repo-panel-content');
     if (sources.length > 1) {
       for (const [index, source] of sources.entries()) selection.append(new Option(source.title, String(index)));
       tools.append(selection);
     }
-    tools.append(published, open);
+    tools.append(published, themeSwitch, fullscreenButton, open);
     header.append(tools);
 
     const show = (index: number) => {
       const source = sources[index];
+      this.panelActiveSource = { url: source.url, external: source.external };
       setPageQuery({ experiment: source.id });
-      open.href = source.url;
+      const themedOpenUrl = source.external ? source.url : `${source.url}?theme=${this.panelTheme}`;
+      open.href = themedOpenUrl;
       open.textContent = source.external ? 'Open project site ↗' : 'Open panel ↗';
-      published.textContent = source.date ? 'Published ' + source.date : '';
+      published.textContent = source.date ? 'Updated ' + source.date : '';
+      themeSwitch.hidden = source.external;
       if (!source.embed) {
+        this.panelFrame = null;
         const prompt = node('div', 'repo-panel-empty');
         prompt.append(externalLink(source.url, `Open ${source.title} ↗`, 'text-link'));
         content.replaceChildren(prompt);
@@ -395,21 +649,28 @@ class RepositoryDirectory extends HTMLElement {
       }
       const frame = node('iframe', 'repo-panel-frame');
       frame.title = source.title;
-      frame.src = source.embed;
-      frame.loading = 'lazy';
+      frame.src = source.external ? source.embed : `${source.embed}&theme=${this.panelTheme}`;
+      frame.loading = 'eager';
       if (source.external) {
         frame.referrerPolicy = 'no-referrer';
         frame.sandbox.add('allow-scripts', 'allow-same-origin');
       }
+      this.panelFrame = frame;
       const loading = node('p', 'repo-panel-loading', 'Loading experiment…');
       loading.setAttribute('role', 'status');
-      frame.addEventListener('load', () => loading.remove(), { once: true });
+      frame.addEventListener('load', () => {
+        loading.remove();
+        if (!source.external) {
+          this.setPanelTheme(this.panelTheme, true);
+          this.notifyFrameFullscreen(this.panelFullscreen);
+        }
+      }, { once: true });
       content.replaceChildren(frame, loading);
     };
     selection.addEventListener('change', () => show(Number(selection.value)));
     this.panel.append(content);
     const requested = new URLSearchParams(location.search).get('experiment');
-    const index = Math.max(0, sources.findIndex(({ id }) => id === requested));
+    const index = Math.max(0, sources.findIndex(({ id, aliases }) => id === requested || (requested !== null && aliases.includes(requested))));
     selection.value = String(index);
     show(index);
   }
@@ -463,8 +724,8 @@ class RepositoryDirectory extends HTMLElement {
   private visibleRepositories() {
     const visible = this.catalog.repositories.filter((repo) => !this.filters.size ||
       repositorySectionsFor(repo, this.catalog.sections).some((section) => this.filters.has(section)));
-    return this.filters.size === 1 && this.filters.has('active')
-      ? visible.sort((first, second) => first.activeRank! - second.activeRank!) : visible;
+    return this.filters.has('active')
+      ? visible.sort((first, second) => (first.activeRank ?? Infinity) - (second.activeRank ?? Infinity)) : visible;
   }
 
   private updateBulkControls() {
@@ -526,43 +787,60 @@ class RepositoryDirectory extends HTMLElement {
     this.renderDirectory();
   }
 
-  private async pushRepository(repo: RepositorySummary, control: HTMLButtonElement, feedback: HTMLElement) {
-    const key = repositoryKey(repo.repository), branch = repo.localHead?.branch;
-    if (!branch || this.pushes.get(key)?.busy) return;
+  private async updateRepository(repo: RepositorySummary, action: 'push' | 'sync-branch', branch: string,
+    control: HTMLButtonElement, feedback: HTMLElement) {
+    const key = repositoryKey(repo.repository);
+    if (!branch || this.updates.get(key)?.busy) return;
     const revision = this.catalogRevision;
-    const working = 'Fetching, committing and pushing ' + branch + '…';
-    this.pushes.set(key, { busy: true, text: working });
-    control.disabled = true;
+    const syncing = action === 'sync-branch';
+    const working = syncing ? 'Syncing local ' + branch + '…' : 'Fetching, committing and pushing ' + branch + '…';
+    this.updates.set(key, { busy: true, text: working });
+    const controls = [...control.closest('.repo-project')?.querySelectorAll<HTMLButtonElement>('.repo-push:enabled, .repo-sync-branch:enabled') ?? []];
+    const label = control.textContent;
+    for (const button of controls) button.disabled = true;
     control.textContent = 'Working…';
     feedback.textContent = working;
     feedback.dataset.error = 'false';
     let catalog: RepositoryCatalog | undefined;
-    let remoteRefresh = true;
+    let remoteRefresh = !syncing;
     try {
       const response = await fetch(editorURL, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'push', repository: repo.repository, branch }),
+        body: JSON.stringify({ action, repository: repo.repository, branch }),
       });
-      const result = await response.json() as RepositoryPushReply;
-      catalog = result.catalog;
-      remoteRefresh = !catalog || !!result.target && (!result.refreshed || !!result.verified && !result.historyFresh);
-      const failed = !response.ok || !result.target;
-      const sha = result.remoteBranch?.head?.slice(0, 7);
-      const pending = catalog?.repositories.find((item) => repositoryKey(item.repository) === key)?.work?.pending?.files;
-      const status = failed ? result.error ?? 'Git did not confirm the push.'
-        : !result.verified || !sha ? 'GitHub verification is pending for ' + result.target + '.'
-        : result.updated ? 'Pushed to ' + result.target + ' · GitHub verified ' + sha + '.'
-        : result.target + ' already has ' + sha + '.';
-      const { createdCommit, fastForwarded } = result;
-      const sync = fastForwarded ? 'Synced ' + number.format(fastForwarded) + ' upstream '
-        + (fastForwarded === 1 ? 'commit' : 'commits') + ' into ' + branch + '. ' : '';
-      const commit = createdCommit ? 'Committed ' + number.format(createdCommit.files)
-        + (createdCommit.files === 1 ? ' file' : ' files') + ' locally as ' + createdCommit.sha.slice(0, 7) + '. ' : '';
-      const files = pending ? ' ' + number.format(pending) + (pending === 1 ? ' file is' : ' files are') + ' still awaiting commit.' : '';
-      const detail = result.verified && !result.historyFresh ? ' GitHub commit history could not be refreshed.' : '';
-      this.pushes.set(key, { busy: false, text: sync + commit + status + files + detail, error: failed || !result.verified });
+      if (syncing) {
+        const result = await response.json() as RepositorySyncReply;
+        catalog = result.catalog;
+        if (!response.ok || !result.head || !result.target) throw new Error(result.error ?? 'Git could not confirm the local update.');
+        const text = result.fastForwarded ? 'Synced local ' + branch + ' to ' + result.target + ' · ' + result.head.slice(0, 7)
+          + ' · +' + number.format(result.fastForwarded) + (result.fastForwarded === 1 ? ' commit.' : ' commits.')
+          : 'Local ' + branch + ' already contains ' + result.target + '.';
+        this.updates.set(key, { busy: false, text });
+      } else {
+        const result = await response.json() as RepositoryPushReply;
+        catalog = result.catalog;
+        remoteRefresh = !catalog || !!result.target && (!result.refreshed || !!result.verified && !result.historyFresh);
+        const failed = !response.ok || !result.target;
+        const sha = result.remoteBranch?.head?.slice(0, 7);
+        const pending = catalog?.repositories.find((item) => repositoryKey(item.repository) === key)?.work?.pending?.files;
+        const status = failed ? result.error ?? 'Git did not confirm the push.'
+          : !result.verified || !sha ? 'GitHub verification is pending for ' + result.target + '.'
+          : result.updated ? 'Pushed to ' + result.target + ' · GitHub verified ' + sha + '.'
+          : result.target + ' already has ' + sha + '.';
+        const { createdCommit, fastForwarded } = result;
+        const sync = fastForwarded ? 'Synced ' + number.format(fastForwarded) + ' upstream '
+          + (fastForwarded === 1 ? 'commit' : 'commits') + ' into ' + branch + '. ' : '';
+        const commit = createdCommit ? 'Committed ' + number.format(createdCommit.files)
+          + (createdCommit.files === 1 ? ' file' : ' files') + ' locally as ' + createdCommit.sha.slice(0, 7) + '. ' : '';
+        const files = pending ? ' ' + number.format(pending) + (pending === 1 ? ' file is' : ' files are') + ' still awaiting commit.' : '';
+        const detail = result.verified && !result.historyFresh ? ' GitHub commit history could not be refreshed.' : '';
+        this.updates.set(key, { busy: false, text: sync + commit + status + files + detail, error: failed || !result.verified });
+      }
     } catch (error) {
-      this.pushes.set(key, { busy: false, text: error instanceof Error ? error.message : 'Git did not confirm the push.', error: true });
+      this.updates.set(key, { busy: false, text: error instanceof Error ? error.message : 'The repository update failed.', error: true });
+    } finally {
+      for (const button of controls) button.disabled = false;
+      control.textContent = label;
     }
     if (!this.isConnected) return;
     if (catalog && revision === this.catalogRevision && !this.savingSections) this.applyCatalog(catalog);
@@ -580,7 +858,7 @@ class RepositoryDirectory extends HTMLElement {
       const count = this.catalog.repositories.filter((repo) => repositorySectionsFor(repo, this.catalog.sections).includes(section)).length;
       const control = button(`${sectionLabels[section]} ${count}`, 'repo-filter');
       control.dataset.section = section;
-      if (section === 'active') control.title = 'Top 3 by recent repository activity';
+      if (section === 'active') control.title = `Up to ${activeRepositoryLimit} repositories ranked by recent commits, pushes, and local pending changes (including ${retainedActiveRepository.split('/')[1]} when available)`;
       control.setAttribute('aria-pressed', String(this.filters.has(section)));
       control.addEventListener('click', () => {
         if (this.filters.has(section)) this.filters.delete(section);
@@ -632,7 +910,11 @@ class RepositoryDirectory extends HTMLElement {
     row.toggleAttribute('data-local-checkout', !!repo.localMerge);
     const marker = node('span', 'repo-node repo-project-node');
     marker.setAttribute('aria-hidden', 'true');
-    const latest = [repo.pushedAt, repo.localHead?.committedAt].filter((date): date is string => !!date)
+    const latest = [
+      repo.pushedAt,
+      repo.localHead?.committedAt,
+      repo.work?.pending?.files ? repo.work.pendingUpdatedAt : undefined,
+    ].filter((date): date is string => !!date)
       .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
     if (latest) marker.dataset.updatedAt = latest;
     const details = node('article', 'repo-project-record');
@@ -690,17 +972,17 @@ class RepositoryDirectory extends HTMLElement {
     if (project?.href) actions.append(externalLink(project.href, (project.linkText ?? 'Open project site') + ' ↗', 'text-link'));
     let pushFeedback: HTMLElement | undefined;
     if (editable && repo.localHead) {
-      const state = this.pushes.get(key);
+      const state = this.updates.get(key);
       const branch = repo.localHead.branch;
       const push = button(state?.busy ? 'Working…' : 'Commit & push', 'repo-refresh repo-push');
       push.setAttribute('aria-label', 'Commit and push ' + repo.name);
       push.disabled = !!state?.busy || !branch || repo.archived;
-      push.title = state?.busy ? 'Push in progress' : repo.archived ? 'Archived on GitHub'
+      push.title = state?.busy ? 'Git update in progress' : repo.archived ? 'Archived on GitHub'
         : branch ? 'Fetch upstream, fast-forward ' + branch + ' when possible, then commit, push and verify' : 'Check out a branch to push';
       const feedback = node('p', 'repo-push-feedback', state?.text ?? '');
       feedback.setAttribute('role', 'status');
       feedback.dataset.error = String(!!state?.error);
-      push.addEventListener('click', () => void this.pushRepository(repo, push, feedback));
+      push.addEventListener('click', () => void this.updateRepository(repo, 'push', branch, push, feedback));
       actions.append(push);
       pushFeedback = feedback;
     }
@@ -729,7 +1011,11 @@ class RepositoryDirectory extends HTMLElement {
       const branches = previous?.branches ?? createRepositoryBranches(repo.repository, () => {
         if (!this.stacked.matches && this.directoryWidth < 50) this.setDirectoryWidth(50);
       });
-      overview.append(createRepositoryBranchOverview(branches, repo.localMerge, this.catalog.workPeriod));
+      const feedback = pushFeedback;
+      overview.append(createRepositoryBranchOverview(branches, repo.localMerge, this.catalog.workPeriod, feedback ? {
+        busy: !!this.updates.get(key)?.busy,
+        run: (branch, control) => void this.updateRepository(repo, 'sync-branch', branch, control, feedback),
+      } : undefined));
       folds.append(branches, this.sectionEditor(repo, sections, previous));
     }
     details.append(folds);
@@ -770,9 +1056,10 @@ class RepositoryDirectory extends HTMLElement {
   private recolor() {
     const now = Date.now();
     for (const dot of this.list.querySelectorAll<HTMLElement>('[data-updated-at]')) {
-      const { color, label } = updateAge(dot.dataset.updatedAt!, now);
+      const updatedAt = dot.dataset.updatedAt!;
+      const { color, label } = updateAge(updatedAt, now);
       dot.style.setProperty('--update-color', color);
-      dot.title = label;
+      dot.title = commitTime(updatedAt) + ' · UTC+8 · ' + label;
     }
   }
 

@@ -1,4 +1,4 @@
-import { commitTime } from '../data/repository-activity';
+import { commitDay, commitTime } from '../data/repository-activity';
 import { midnight, type Dates } from '../data/dispatch';
 import { githubIncludedCommits, type BranchDifference, type LocalMergeSummary, type RepositoryBranch, type RepositoryBranchReport,
   type RepositoryBranchTip } from '../data/repository-branches';
@@ -6,11 +6,12 @@ import { createRepositoryGraph } from './repository-graph';
 import { renderRepositoryMergeMap } from './repository-merge-map';
 import { element as node } from './render-record';
 
-const branchDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Shanghai' });
+type BranchSync = { busy: boolean; run: (branch: string, control: HTMLButtonElement) => void };
 type BranchView = {
   report?: RepositoryBranchReport;
   updateOverview?: (report?: RepositoryBranchReport) => void;
   refresh?: (replace?: boolean) => Promise<void>;
+  sync?: BranchSync;
   requested?: boolean;
   failed?: boolean;
 };
@@ -47,7 +48,17 @@ function source(tip: RepositoryBranchTip, title: string, githubUrl?: string, bas
   return row;
 }
 
-function branchRow(branch: RepositoryBranch, report: RepositoryBranchReport, repositoryUrl: string, included: Set<string>) {
+function syncControl(branch: Pick<RepositoryBranch, 'name' | 'upstream' | 'upstreamFastForward'>, view?: BranchView) {
+  if (!view?.sync || !branch.upstream || !branch.upstreamFastForward) return;
+  const control = node('button', 'repo-refresh repo-sync-branch', 'Sync ' + branch.name);
+  control.type = 'button';
+  control.title = 'Fast-forward local ' + branch.name + ' to ' + branch.upstream;
+  control.disabled = view.sync.busy;
+  control.addEventListener('click', () => view.sync?.run(branch.name, control));
+  return control;
+}
+
+function branchRow(branch: RepositoryBranch, report: RepositoryBranchReport, repositoryUrl: string, included: Set<string>, view: BranchView) {
   const item = node('li', 'repo-branch-row');
   item.dataset.branch = branch.name;
   const heading = node('div', 'repo-branch-heading');
@@ -79,6 +90,8 @@ function branchRow(branch: RepositoryBranch, report: RepositoryBranchReport, rep
   if (base?.source === 'github' && branch.github && branch.github.sha !== base.sha && branch.github.difference?.ahead !== 0) {
     details.append(link(repositoryUrl + '/compare/' + base.sha + '...' + branch.github.sha, 'Compare ↗'));
   }
+  const sync = syncControl(branch, view);
+  if (sync) details.append(sync);
   if (details.childElementCount) item.append(details);
   if (branch.subject) item.append(node('p', 'repo-branch-subject', branch.subject));
   return item;
@@ -148,7 +161,7 @@ export function createRepositoryBranches(repository: string, onOpen: () => void)
       renderRepositoryMergeMap(graph, report);
       const url = 'https://github.com/' + repository;
       const included = githubIncludedCommits(report);
-      list.replaceChildren(...report.branches.map((branch) => branchRow(branch, report, url, included)));
+      list.replaceChildren(...report.branches.map((branch) => branchRow(branch, report, url, included, view)));
       view.report = report;
       view.updateOverview?.(report);
     } catch {
@@ -173,7 +186,7 @@ export function createRepositoryBranches(repository: string, onOpen: () => void)
   return fold;
 }
 
-export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?: LocalMergeSummary, period?: Dates) {
+export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?: LocalMergeSummary, period?: Dates, sync?: BranchSync) {
   const section = node('section', 'repo-recent-branches');
   const heading = node('div', 'repo-overview-heading');
   const title = node('h5', '', 'Recent branches');
@@ -190,6 +203,7 @@ export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?:
   const more = node('p', 'repo-recent-more');
   section.append(heading, summary, rows, more);
   const view = branchViews.get(fold);
+  if (view) view.sync = sync;
 
   function render(report?: RepositoryBranchReport) {
     const localBranches = local?.branches ?? [];
@@ -221,9 +235,9 @@ export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?:
     }
     if (hasLocal && local) {
       const remaining = localPending.size - includedRemotely.size;
-      if (includedRemotely.size) {
-        const matchedBase = localBranches.find(({ name }) => name === local.base);
-        const difference = matchedBase?.sha && report?.localBase?.sha === matchedBase.sha ? report.localBaseDifference : undefined;
+      const matchedBase = localBranches.find(({ name }) => name === local.base);
+      const difference = matchedBase && report?.localBase?.sha === matchedBase.sha ? report.localBaseDifference : undefined;
+      if (includedRemotely.size || (difference?.behind && !difference.ahead)) {
         const state = difference?.behind && !difference.ahead ? difference.behind + ' behind GitHub' : 'differs from GitHub';
         const note = node('p', 'repo-recent-status', 'Local ' + local.base + ' · ' + state);
         note.dataset.state = 'behind';
@@ -234,6 +248,13 @@ export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?:
         if (remaining && !githubBase) line.dataset.state = 'unknown';
         summary.append(line);
       }
+      const syncActions = node('div', 'repo-recent-sync');
+      for (const branch of localBranches.filter(({ name, current }) => name === local.base || current)) {
+        const checked = report?.branches.find(({ name, local }) => name === branch.name && local?.sha === branch.sha);
+        const control = syncControl(checked ?? branch, view);
+        if (control) syncActions.append(control);
+      }
+      if (syncActions.childElementCount) summary.append(syncActions);
     }
 
     const from = period ? midnight(period.from) : -Infinity;
@@ -265,7 +286,7 @@ export function createRepositoryBranchOverview(fold: HTMLDetailsElement, local?:
         : pending ? (hasLocal ? 'Local unmerged' : 'Unmerged') : state === 'included' ? 'Included' : 'Unknown');
       if (includedRemotely) badge.title = 'This commit is included in GitHub ' + githubBase + '.';
       if (committedAt) {
-        const time = node('time', '', branchDay.format(Date.parse(committedAt)));
+        const time = node('time', '', commitDay(committedAt));
         time.dateTime = committedAt;
         time.title = commitTime(committedAt) + ' · UTC+8';
         item.append(time);

@@ -12,13 +12,14 @@ export interface RepositoryBranchTip {
 export interface LocalMergeSummary {
   base?: string;
   unmerged: string[] | null;
-  branches: (Pick<RepositoryBranch, 'name' | 'current' | 'committedAt'> & { sha: string })[];
+  branches: (Pick<RepositoryBranch, 'name' | 'current' | 'committedAt' | 'upstream' | 'upstreamFastForward'> & { sha: string })[];
 }
 
 export interface RepositoryBranch {
   name: string;
   current: boolean;
   upstream?: string;
+  upstreamFastForward?: boolean;
   subject?: string;
   committedAt?: string;
   local?: RepositoryBranchTip;

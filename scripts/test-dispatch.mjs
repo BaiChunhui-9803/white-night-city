@@ -12,6 +12,8 @@ import { visitCompanion } from '../src/studio/companion-store.ts';
 import { moveBiweeklyBoundary, readBiweeklySchedule, readCurrentPeriod, readDirectionHistory, readDispatchPeriods, reuseDirections } from '../src/studio/dispatch-periods.ts';
 import { readConversationQA } from '../src/studio/dispatch-qa.ts';
 import { rolloutParser, syncDispatchCodex, taskMetadata } from '../src/studio/dispatch-codex.ts';
+import { antigravityTranscriptParser, syncDispatchAntigravity } from '../src/studio/dispatch-antigravity.ts';
+import { antigravityTurnId } from '../src/studio/antigravity-index.ts';
 import { parseRepositoryStatus } from '../src/db/local-git.ts';
 import { parseGitHubCalendar, readGitHubCalendar } from '../src/studio/github-contributions.ts';
 import { agencyControls, refreshControl, saveRefreshControl, watchBackgroundRefresh } from '../src/studio/refresh-control.ts';
@@ -110,7 +112,10 @@ assert.equal(codexStats(dates).tasks[0].lastActive, end);
 
 const logThread = '01a1eb6e-4e8f-7d02-a459-636f8ddcd016';
 const codexHome = join(space.path, 'codex');
+const antigravityHome = join(space.path, 'antigravity');
 process.env.WNC_CODEX_HOME = codexHome;
+process.env.WNC_ANTIGRAVITY_HOME = antigravityHome;
+process.env.WNC_GEMINI_CONFIG = join(space.path, 'gemini-config');
 mkdirSync(join(codexHome, 'sessions'), { recursive: true });
 const rollout = join(codexHome, 'sessions', 'rollout-fixture-' + logThread + '.jsonl');
 const logLine = (type, at) => JSON.stringify({
@@ -500,4 +505,77 @@ assert.deepEqual(reuseDirections(outgoing.id, [carry.id], incoming.id).map(({ id
 assert.equal(saveDirection({ id: carry.id, name: 'Reused work', color: '#6933ab', period: incoming.id }).id, carry.id);
 assert.equal(readDirectionHistory(outgoing.id).directions.find(({ id }) => id === carry.id).name, carry.name);
 assert.throws(() => reuseDirections(incoming.id, [carry.id], incoming.id), /completed biweekly period/);
-console.log('Dispatch tests passed including shifted biweekly boundaries, automatic rollover, saved directions, history, and companion growth.');
+
+// Antigravity session sync, subagent token rollup, agent filtering, and Q&A extraction.
+const agMain = '55b81f73-88c8-4c8a-8209-7fce4e77e481';
+const agChild = '66b81f73-88c8-4c8a-8209-7fce4e77e482';
+mkdirSync(antigravityHome, { recursive: true });
+const agSummaryDb = new DatabaseSync(join(antigravityHome, 'conversation_summaries.db'));
+agSummaryDb.exec(`
+  CREATE TABLE conversation_summaries (
+    conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '',
+    workspace_uris TEXT NOT NULL DEFAULT '[]', parent_conversation_id TEXT NOT NULL DEFAULT '',
+    last_modified_time TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE conversation_parents (conversation_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL);
+`);
+const agEnd = end + 120_000;
+agSummaryDb.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+  agMain, 'Antigravity research experiment', '', '["file:///e%3A/Binich/research"]', '', new Date(agEnd).toISOString(), 'CASCADE_RUN_STATUS_IDLE',
+);
+agSummaryDb.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+  agChild, 'Subagent helper', '', '["file:///e%3A/Binich/research"]', agMain, new Date(agEnd).toISOString(), 'CASCADE_RUN_STATUS_IDLE',
+);
+agSummaryDb.prepare('INSERT INTO conversation_parents VALUES (?, ?)').run(agChild, agMain);
+agSummaryDb.close();
+
+const agMainLog = join(antigravityHome, 'brain', agMain, '.system_generated', 'logs', 'transcript.jsonl');
+const agChildLog = join(antigravityHome, 'brain', agChild, '.system_generated', 'logs', 'transcript.jsonl');
+mkdirSync(join(agMainLog, '..'), { recursive: true });
+mkdirSync(join(agChildLog, '..'), { recursive: true });
+writeFileSync(agMainLog, [
+  JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: new Date(end).toISOString(),
+    content: '<USER_REQUEST>\nAnalyze ablation\nX-Secret: top-secret-token\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>' }),
+  JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: new Date(end + 10_000).toISOString(),
+    input_tokens: 1000, cache_read_tokens: 500, output_tokens: 200, tool_calls: [{ name: 'read_file', args: { Path: '"a.txt"' } }] }),
+  JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: new Date(end + 20_000).toISOString(),
+    content: `Created At: ${new Date(end + 20_000).toISOString()}\nCompleted At: ${new Date(end + 30_000).toISOString()}\nOK` }),
+  JSON.stringify({ step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: new Date(end + 100_000).toISOString(),
+    input_tokens: 400, cache_read_tokens: 1500, output_tokens: 300, content: 'Ablation complete.' }),
+  '',
+].join('\n'));
+utimesSync(agMainLog, new Date(agEnd), new Date(agEnd));
+writeFileSync(agChildLog, [
+  JSON.stringify({ step_index: 0, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: new Date(end + 40_000).toISOString(),
+    input_tokens: 300, cache_read_tokens: 100, output_tokens: 100, content: 'Helper output' }),
+  '',
+].join('\n'));
+utimesSync(agChildLog, new Date(agEnd), new Date(agEnd));
+
+const agParsed = antigravityTranscriptParser(agMain, { lastModifiedMs: agEnd, running: false });
+for (const line of [
+  JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: new Date(end).toISOString(), content: '<USER_REQUEST>\nHi\n</USER_REQUEST>' }),
+  JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: new Date(end + 50_000).toISOString(), input_tokens: 100, cache_read_tokens: 50, output_tokens: 25, content: 'Hello' }),
+]) agParsed.line(line);
+assert.equal(agParsed.finish().turns[0].tokens, 175);
+assert.equal(agParsed.finish().turns[0].turnId, antigravityTurnId(agMain, 0));
+
+const agScan = await syncDispatchAntigravity(dates);
+assert.equal(agScan.files, 2);
+assert.equal(agScan.turns, 2);
+const agOnly = codexStats(dates, undefined, 'antigravity').tasks;
+assert.equal(agOnly.length, 1, 'Child subagent rolls up into the main Antigravity task.');
+assert.equal(agOnly[0].id, agMain);
+assert.equal(agOnly[0].provider, 'antigravity');
+assert.equal(agOnly[0].category, 'research');
+assert.equal(agOnly[0].exchanges, 1);
+assert.equal(agOnly[0].milliseconds, 120_000);
+assert.equal(agOnly[0].tokens, 1000 + 500 + 200 + 400 + 1500 + 300 + 300 + 100 + 100);
+assert.ok(!codexStats(dates, undefined, 'codex').tasks.some((task) => task.id === agMain));
+assert.ok(codexStats(dates, undefined, 'all').tasks.some((task) => task.id === agMain));
+assert.equal(codexWorkTurns(dates, 'antigravity').reduce((sum, turn) => sum + turn.tokens, 0), agOnly[0].tokens);
+const agQA = await readConversationQA(agMain, dates, 0);
+assert.equal(agQA.items.length, 1);
+assert.equal(agQA.items[0].question, 'Analyze ablation\nX-Secret: [redacted]');
+assert.equal(agQA.items[0].answer, 'Ablation complete.');
+console.log('Dispatch tests passed including Antigravity sync/Q&A, shifted biweekly boundaries, automatic rollover, saved directions, history, and companion growth.');

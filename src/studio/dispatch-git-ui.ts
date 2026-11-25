@@ -7,7 +7,7 @@ import { relayButton } from './relay-control';
 
 const monthName = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
 const beijingTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
-const briefDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const briefDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const utcDate = (day: string) => new Date(day + 'T12:00:00Z');
 
 async function fetchActivity<T>(query: string, signal: AbortSignal): Promise<T> {
@@ -118,7 +118,8 @@ function gitHeatmap(data: GitHubCalendar | null | undefined, period?: Dates) {
     profile.href = 'https://github.com/' + encodeURIComponent(data.user);
     profile.target = '_blank';
     profile.rel = 'noopener noreferrer';
-    heading.append(element('span', '', total + (total === 1 ? ' contribution' : ' contributions') + ' · Past year'), profile);
+    const dates = briefDay.formatRange(utcDate(data.dates.from), utcDate(data.dates.to));
+    heading.append(element('span', '', total + (total === 1 ? ' contribution' : ' contributions') + ' · ' + dates), profile);
     if (data.stale) heading.append(element('span', 'dispatch-muted', 'Cached · ' + beijingTime.format(new Date(data.checkedAt))));
   } else {
     history.dataset.placeholder = 'true';
@@ -202,15 +203,43 @@ function gitHeatmap(data: GitHubCalendar | null | undefined, period?: Dates) {
 export function mountLaboratoryGit(target: HTMLElement) {
   const lifetime = new AbortController();
   let profile: GitHubCalendar | undefined;
+  let collapsed = false;
   const heading = element('header', 'dispatch-git-tools');
+  const titleGroup = element('div', 'laboratory-git-title');
+  const summary = element('span', 'laboratory-git-summary', '');
+  titleGroup.append(element('h3', '', 'Git activity'), summary);
+  const actions = element('div', 'dispatch-git-actions');
   const relay = gitPeriodRelay(() => ({ calendar: profile, period: profile?.biweeklyPeriod }), true);
-  heading.append(element('h3', '', 'Git activity'), relay);
+  const toggle = element('button', 'dispatch-button laboratory-git-toggle');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', 'true');
+  toggle.setAttribute('aria-label', 'Collapse Git activity');
+  const toggleIcon = element('span', 'laboratory-git-toggle-icon', '▾');
+  toggleIcon.setAttribute('aria-hidden', 'true');
+  const toggleText = element('span', '', 'Collapse');
+  toggle.append(toggleIcon, toggleText);
+  actions.append(relay, toggle);
+  heading.append(titleGroup, actions);
   target.append(heading);
   const status = element('p', 'dispatch-muted', 'Reading GitHub contributions…');
   status.setAttribute('role', 'status');
+  const body = element('div', 'laboratory-git-body');
+  body.id = 'laboratory-git-body';
+  toggle.setAttribute('aria-controls', body.id);
+  const bodyInner = element('div', 'laboratory-git-body-inner');
   const history = element('div', '');
   history.append(status);
-  target.append(history);
+  bodyInner.append(history);
+  body.append(bodyInner);
+  target.append(body);
+  toggle.addEventListener('click', () => {
+    collapsed = !collapsed;
+    target.toggleAttribute('data-collapsed', collapsed);
+    body.inert = collapsed;
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.setAttribute('aria-label', collapsed ? 'Expand Git activity' : 'Collapse Git activity');
+    toggleText.textContent = collapsed ? 'Expand' : 'Collapse';
+  }, { signal: lifetime.signal });
   let displayed = '';
   async function load() {
     try {
@@ -220,6 +249,8 @@ export function mountLaboratoryGit(target: HTMLElement) {
         displayed = key;
         profile = data;
         relay.disabled = !profile.biweeklyPeriod;
+        const total = Object.values(data.days).reduce((acc, day) => acc + day.count, 0);
+        summary.textContent = total + (total === 1 ? ' contribution' : ' contributions');
         history.replaceChildren(gitHeatmap(data, data.biweeklyPeriod));
       }
     } catch {

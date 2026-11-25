@@ -466,6 +466,7 @@ if (city) {
         return;
       }
       if (key !== 'escape') return;
+      if (body.dataset.panelFullscreen === 'true') return;
       event.preventDefault();
       const { building, floor, room } = interior.path;
       if (room) location.hash = sceneHash({ building, floor });

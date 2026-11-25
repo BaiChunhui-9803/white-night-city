@@ -1,3 +1,5 @@
+import type { AgentProvider } from './agents.ts';
+
 export const roadmapKinds = {
   motivation: '研究目标与动机', difficulty: '难点与挑战', science: '关键科学问题', technical: '关键技术问题',
   method: '技术方法', task: '研究内容', evidence: '观察与证据', plan: '后续计划', module: '系统模块', title: '标题',
@@ -67,8 +69,8 @@ export const minimumRoadmapNodeSize = { width: 110, height: 52 } as const;
 export type RoadmapResource = { id: string; title: string } & (
   { kind: 'repository'; repository: string }
   | { kind: 'panel'; repository: string; panel: string }
-  | { kind: 'conversation'; conversation: string }
-  | { kind: 'qa'; conversation: string; turn: string; at: number }
+  | { kind: 'conversation'; conversation: string; provider?: AgentProvider }
+  | { kind: 'qa'; conversation: string; turn: string; at: number; provider?: AgentProvider }
 );
 
 export interface RoadmapDocument extends RoadmapDiagram {

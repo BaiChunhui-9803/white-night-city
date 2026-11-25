@@ -210,7 +210,9 @@ export async function readLocalRepositoryCatalog(force = false): Promise<Reposit
       : savedRepositoryCommitWindow(saved.get(key), repo.pushedAt, midnight(start), until, catalog.stale);
     const work: RepositorySummary['work'] = {
       ...window(workPeriod.from),
-      pending, checkout: checkout?.changes,
+      pending,
+      ...(checkout?.pendingUpdatedAt ? { pendingUpdatedAt: checkout.pendingUpdatedAt } : {}),
+      checkout: checkout?.changes,
     };
     return { ...repo, ...(localHead ? { localHead } : {}), localMerge: checkout?.localMerge, remoteBranch, work,
       biweeklyWork: window(biweeklyWorkPeriod.from) };

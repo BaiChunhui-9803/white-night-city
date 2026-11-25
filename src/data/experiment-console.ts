@@ -1,3 +1,4 @@
+import type { AgentProvider } from './agents.ts';
 import type { RepositorySection } from './repository-catalog.ts';
 
 export const experimentMaps = ['1c3s5z', 'MMM', '3s5z', '3s5z_vs_3s6z', '2s3z', 'MMM2'] as const;
@@ -47,6 +48,7 @@ export interface ExperimentProjectOption {
 export interface ExperimentConversation {
   id: string;
   title: string;
+  provider?: AgentProvider;
 }
 
 export interface ExperimentGroup {
@@ -55,11 +57,13 @@ export interface ExperimentGroup {
   purpose: string;
   conversationId: string | null;
   conversationTitle?: string;
+  conversationProvider?: AgentProvider;
   created: number;
 }
 
 export interface ExperimentCodexReference {
   conversationId: string;
+  provider?: AgentProvider;
   turnId: string;
   title: string;
   question: string;

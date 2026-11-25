@@ -1,12 +1,13 @@
 import { activeBiweeklyPeriod, biweeklyPeriod, type BiweeklyPeriod } from '../data/biweekly.ts';
 import { categories, type TaskStats } from '../data/dispatch.ts';
 import { experimentPanelPath, experimentPanels, externalExperimentSites } from '../data/experiment-panels.ts';
-import { agencyScene, biweeklyScene, companionScene, panelScene, roadmapScene, sceneHash } from '../data/interiors.ts';
+import { agencyScene, authorizationScene, biweeklyScene, companionScene, panelScene, roadmapScene, sceneHash } from '../data/interiors.ts';
 import { formatReportTime, reportScopes, type ModuleCatalog, type ModuleReport, type RegisteredRoute, type ReportSection,
   type ReportSource, type RouteUpdate } from '../data/module-catalog.ts';
 import { repositorySectionsFor, sectionLabels } from '../data/repository-catalog.ts';
 import { readCity, readCityUpdates } from '../db/content.ts';
 import { readRepositoryCatalog } from '../db/repository-catalog.ts';
+import { readAttendanceAuthSummary } from './attendance-auth.ts';
 import { codexStats, dispatchDatabase, readAgenda, readBiweeklyBoundaries, trainingStats } from './dispatch-db.ts';
 import { readBiweeklySchedule } from './dispatch-periods.ts';
 import { savedGitHubCalendar } from './github-contributions.ts';
@@ -92,10 +93,10 @@ export function readModuleCatalog(): ModuleCatalog {
           { ...local, relayScope: 'Weekly or biweekly credited hours by day and shift' });
         module('contributions', 'activity', 'GitHub contributions', dispatchHref('activity', { focus: 'contributions' }),
           { ...local, updated: contributions, report: 'contributions', relayScope: 'GitHub contributions in the selected platform period' });
-        module('codex', 'activity', 'Codex activity', dispatchHref('activity', { focus: 'codex' }),
+        module('codex', 'activity', 'Agent activity', dispatchHref('activity', { focus: 'codex' }),
           { ...local, updated: codex, report: 'codex', relayScope: 'Overview charts and timeline for the selected dates' });
         module('work-focus', 'codex', 'Work-weighted focus', dispatchHref('activity', { focus: 'focus' }), local);
-        module('work-timeline', 'codex', 'Work hours and Codex timeline', dispatchHref('activity', { focus: 'timeline' }), local);
+        module('work-timeline', 'codex', 'Work hours and Agent timeline', dispatchHref('activity', { focus: 'timeline' }), local);
         module('codex-tasks', 'codex', 'Tasks and categories', dispatchHref('activity', { focus: 'tasks' }), local);
         module('directions', 'codex', 'Personal directions', dispatchHref('activity', { directions: '1' }), local);
         module('agenda', buildingId, 'Agenda', dispatchHref('agenda'),
@@ -112,6 +113,7 @@ export function readModuleCatalog(): ModuleCatalog {
           const fields: RouteFields = { parent: floorId, stage: room.stage };
           switch (roomId) {
             case sceneHash(agencyScene): Object.assign(fields, local, { updated: stamp(lastRun(), 'Latest service data') }); break;
+            case sceneHash(authorizationScene): Object.assign(fields, local, { updated: stamp(readAttendanceAuthSummary().token.updatedAt, 'Last token update') }); break;
             case sceneHash(biweeklyScene): Object.assign(fields, local, { updated: stamp(times.biweekly, 'Last boundary edit'), report: 'biweekly' }); break;
             case sceneHash(companionScene): fields.updated = stamp(times.companion, 'Last growth event'); break;
             case sceneHash(roadmapScene): Object.assign(fields, local, { updated: roadmaps, report: 'roadmaps', nativeFormats: ['svg', 'pdf', 'png'],
@@ -174,7 +176,7 @@ function reportContent(source: ReportSource, period: BiweeklyPeriod): ReportCont
       const rows = Object.entries(categories).map(([key, { title }]) => [title, ...activityTotals(tasks.filter(({ category }) => category === key))]);
       return { columns: ['Category', 'Chats', 'Time', 'Exchanges', 'Tokens'], widths: [2, 1, 1.4, 1, 1.3],
         rows: tasks.length ? [...rows, ['Total', ...activityTotals(tasks)]] : [],
-        note: reviewed?.limited ? 'The saved Codex scan is partial.' : undefined };
+        note: reviewed?.limited ? 'The saved agent scan is partial.' : undefined };
     }
     case 'training': {
       const saved = trainingStats(period, false);
@@ -203,8 +205,8 @@ function reportContent(source: ReportSource, period: BiweeklyPeriod): ReportCont
     case 'biweekly': {
       const recap = readBiweeklySchedule(period.id).periods.find(({ period: item }) => item.id === period.id)!;
       return { columns: ['Metric', 'Value'], rows: [
-        ['Codex conversations', number.format(recap.conversations)], ['Codex time', duration(recap.milliseconds / 1000)],
-        ['Codex exchanges', number.format(recap.exchanges)], ['Codex tokens', number.format(recap.tokens)],
+        ['Agent conversations', number.format(recap.conversations)], ['Agent time', duration(recap.milliseconds / 1000)],
+        ['Agent exchanges', number.format(recap.exchanges)], ['Agent tokens', number.format(recap.tokens)],
         ['Companion XP', number.format(recap.growth.xp)], ['Focus', number.format(recap.growth.focus)],
         ['Momentum', number.format(recap.growth.momentum)], ['Bond', number.format(recap.growth.bond)],
       ] };

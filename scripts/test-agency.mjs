@@ -18,6 +18,8 @@ mkdirSync(work, { recursive: true });
 using fixture = mkdtempDisposableSync(join(work, 'agency-test-'));
 process.env.WNC_CONTENT_DIR = join(fixture.path, 'content');
 process.env.WNC_CODEX_HOME = join(fixture.path, 'codex');
+process.env.WNC_ANTIGRAVITY_HOME = join(fixture.path, 'antigravity');
+process.env.WNC_GEMINI_CONFIG = join(fixture.path, 'gemini-config');
 process.env.WNC_USER_SKILLS = join(fixture.path, 'skills');
 process.env.WNC_GITHUB_TOKEN = 'github-fixture';
 process.env.XUNJI_TRAINING_KEY = 'training-fixture';
@@ -47,6 +49,18 @@ writeFileSync(join(sessions, `rollout-extended-${extendedThread}.jsonl`), [
   event({ type: 'user_message', message: 'Earlier question' }, extendedTime + 1),
   event({ type: 'task_complete', turn_id: turn, last_agent_message: 'Earlier answer' }, extendedTime + 2), '',
 ].join('\n'));
+const agThread = '55b81f73-88c8-4c8a-8209-7fce4e77e499';
+const agLogs = join(process.env.WNC_ANTIGRAVITY_HOME, 'brain', agThread, '.system_generated', 'logs');
+mkdirSync(agLogs, { recursive: true });
+const agAt = new Date(at).toISOString();
+writeFileSync(join(agLogs, 'transcript.jsonl'), [
+  JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: agAt, content: '<USER_REQUEST>\nAgency check\n</USER_REQUEST>' }),
+  JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: agAt, input_tokens: 120, cache_read_tokens: 0, output_tokens: 30,
+    tool_calls: [{ name: 'read_file', args: { Path: JSON.stringify(file) } }] }),
+  JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: agAt, content: `Created At: ${agAt}\nCompleted At: ${agAt}\nShowing lines 1-3 of 3` }),
+  JSON.stringify({ step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: new Date(at + 1000).toISOString(), input_tokens: 50, cache_read_tokens: 120, output_tokens: 40, content: 'Done' }),
+  '',
+].join('\n'));
 
 const slug = 'BaiChunhui-9803/hex-research-platform';
 const pushed = new Date(midnight(today)).toISOString();
@@ -72,7 +86,7 @@ const fetcher = mock.method(globalThis, 'fetch', async (address, options) => {
     return Response.json([{ full_name: slug, name: 'hex-research-platform', private: false, pushed_at: pushed }]);
   }
   const registered = url.pathname.slice('/repos/'.length);
-  assert.ok(['BaiChunhui-9803/HRL-IMCBS', cityRepository].includes(registered));
+  assert.ok(['BaiChunhui-9803/HRL-IMCBS', 'BaiChunhui-9803/SC2BA', cityRepository].includes(registered));
   return Response.json({ full_name: registered, private: true, pushed_at: pushed });
 });
 
@@ -82,7 +96,7 @@ try {
   const deadline = Date.now() + 4000;
   while (agencyControls().some(({ lastRun }) => !lastRun) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual([...net].sort(), ['calendar', 'catalogue', 'commits', 'training']);
-  assert.equal(agencyControls().length, 6);
+  assert.equal(agencyControls().length, 8);
   assert.ok(agencyControls().every(({ lastRun }) => lastRun?.outcome === 'success'));
   assert.ok(readRefreshSnapshot('github-calendar', 'BaiChunhui-9803').days[today]);
   assert.equal(readRefreshSnapshot('github-commits', slug.toLowerCase()).commits.length, 1);
@@ -92,7 +106,10 @@ try {
   const tasks = codexStats(readCurrentPeriod()).tasks;
   assert.equal(tasks.find(({ id }) => id === thread).exchanges, 1);
   assert.equal(tasks.find(({ id }) => id === extendedThread).exchanges, 1);
-  assert.equal(activityReport(7).ranking.find(({ name }) => name === 'local-fixture').count, 1);
+  assert.equal(tasks.find(({ id }) => id === agThread).exchanges, 1);
+  assert.equal(tasks.find(({ id }) => id === agThread).provider, 'antigravity');
+  assert.equal(activityReport(7).ranking.find(({ name }) => name === 'local-fixture').count, 2);
+  assert.equal(activityReport(7, new Date(), 'all', '', 1, 'antigravity').total, 1);
 } finally { stop(); fetcher.mock.restore(); }
 
 mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });

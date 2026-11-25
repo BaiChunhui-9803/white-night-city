@@ -59,6 +59,7 @@ export interface RepositoryCommitWindow {
 
 export interface RepositoryWorkSummary extends RepositoryCommitWindow {
   pending: RepositoryWorkingTree | null;
+  pendingUpdatedAt?: string;
   checkout?: RepositoryCheckoutChanges;
 }
 
@@ -114,14 +115,18 @@ export const updateBands = [
   { label: '>365 d', color: '#e9e6ed', maximum: Infinity },
 ] as const;
 
-const timestamp = new Intl.DateTimeFormat('en-GB', {
+const dateParts = {
   day: 'numeric',
   month: 'short',
   year: 'numeric',
+  timeZone: 'Asia/Shanghai',
+} as const;
+const calendar = new Intl.DateTimeFormat('en-GB', dateParts);
+const timestamp = new Intl.DateTimeFormat('en-GB', {
+  ...dateParts,
   hour: '2-digit',
   minute: '2-digit',
   hourCycle: 'h23',
-  timeZone: 'Asia/Shanghai',
 });
 const relative = new Intl.RelativeTimeFormat('en', { style: 'short' });
 
@@ -139,6 +144,7 @@ export function validCommit(item: unknown): item is RepositoryCommit {
 export const orderedCommits = (commits: readonly RepositoryCommit[]) =>
   [...commits].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
 
+export const commitDay = (date: string) => calendar.format(Date.parse(date));
 export const commitTime = (date: string) => timestamp.format(Date.parse(date));
 export const commitURL = (repository: string, sha: string) => `https://github.com/${repository}/commit/${sha}`;
 

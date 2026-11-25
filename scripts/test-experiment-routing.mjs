@@ -113,6 +113,8 @@ const activity = dispatchDatabase();
 activity.prepare("INSERT INTO codex_tasks (id, title, category) VALUES (?, ?, 'research')").run(thread, 'Kiting experiments');
 activity.close();
 process.env.WNC_CODEX_HOME = join(temporary.path, 'codex');
+process.env.WNC_ANTIGRAVITY_HOME = join(temporary.path, 'antigravity');
+process.env.WNC_GEMINI_CONFIG = join(temporary.path, 'gemini-config');
 const files = join(process.env.WNC_CODEX_HOME, 'sessions');
 mkdirSync(files, { recursive: true });
 const turn = '01a1eb6e-4e8f-7d02-a459-636f8ddcd014';
@@ -127,11 +129,32 @@ writeFileSync(log, [
   event('2026-10-29T08:30:01Z', 'event_msg', { type: 'task_complete', last_agent_message: '已核对运行记录' }), '',
 ].join('\n'));
 utimesSync(log, new Date('2026-10-29T08:31:00Z'), new Date('2026-10-29T08:31:00Z'));
+const agThread = '77b81f73-88c8-4c8a-8209-7fce4e77e488';
+const agActivity = dispatchDatabase();
+agActivity.prepare("INSERT INTO codex_tasks (id, title, category, provider) VALUES (?, ?, 'research', 'antigravity')").run(agThread, 'Antigravity follow-up');
+agActivity.close();
+const agLog = join(process.env.WNC_ANTIGRAVITY_HOME, 'brain', agThread, '.system_generated', 'logs', 'transcript.jsonl');
+mkdirSync(join(agLog, '..'), { recursive: true });
+writeFileSync(agLog, [
+  JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-10-31T01:31:55Z', content: '<USER_REQUEST>\n派发后续实验\n</USER_REQUEST>' }),
+  JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-10-31T01:31:56Z', tool_calls: [{ name: 'run_command', args: { CommandLine: '"echo submit"' } }] }),
+  JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-10-31T01:32:01Z', content: `Created At: 2026-10-31T01:32:01Z\nCompleted At: 2026-10-31T01:32:02Z\nCommand exited with code 0.\n\nCommand output:\nregistered ${later.id}` }),
+  JSON.stringify({ step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-10-31T01:32:05Z', content: '已通过 Antigravity 派发' }), '',
+].join('\n'));
+utimesSync(agLog, new Date('2026-10-31T01:33:00Z'), new Date('2026-10-31T01:33:00Z'));
 groupedBoard.codexReferences = await experimentCodexReferences(records);
-const conversation = groupExperimentRecords(groupedBoard, records).find(({ kind }) => kind === 'conversation');
+const conversations = groupExperimentRecords(groupedBoard, records).filter(({ kind }) => kind === 'conversation');
+const conversation = conversations.find(({ conversationId }) => conversationId === thread);
 assert.equal(conversation.title, 'Kiting experiments');
 assert.deepEqual(conversation.records.map(({ job }) => job.id), [first.id, second.id]);
 assert.equal(conversation.end, Date.parse('2026-10-29T09:00:00Z'));
+const agConversation = conversations.find(({ conversationId }) => conversationId === agThread);
+assert.equal(agConversation.title, 'Antigravity follow-up');
+assert.equal(agConversation.conversationProvider, 'antigravity');
+assert.deepEqual(agConversation.records.map(({ job }) => job.id), [later.id]);
+assert.equal(groupedBoard.codexReferences[agConversation.records[0].key].method, 'receipt');
+assert.equal(groupedBoard.codexReferences[agConversation.records[0].key].provider, 'antigravity');
+assert.equal(groupedBoard.codexReferences[agConversation.records[0].key].answer, '已通过 Antigravity 派发');
 const keys = conversation.records.map(({ key }) => key);
 assert.equal(groupedBoard.codexReferences[keys[0]].question, '补训并核对恢复结果');
 assert.equal(groupedBoard.codexReferences[keys[0]].method, 'receipt');

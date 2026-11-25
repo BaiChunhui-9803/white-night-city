@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
+import type { AgentProvider } from '../data/agents.ts';
 import type { ExperimentCodexReference } from '../data/experiment-console.ts';
 import { experimentRecordRange, type ExperimentRecord } from '../data/experiment-groups.ts';
+import {
+  antigravityTranscriptsSince, antigravityTurnId, extractAntigravityUserText, parseAntigravityCompletedAt,
+  readAntigravityIndex, stripAntigravityCommandHeader, type AntigravityTranscriptFile,
+} from './antigravity-index.ts';
 import { logsSince, scanFile, validThreadId } from './codex-activity.ts';
 import { readTaskIndex, safeThreadTitle } from './codex-index.ts';
 import { codexExperimentConversations } from './dispatch-db.ts';
@@ -9,7 +14,7 @@ import { displayExcerpt, recordedMessage } from './dispatch-qa.ts';
 import { readRefreshSnapshot, storeRefreshSnapshot } from './refresh-control.ts';
 
 const service = 'experiment-servers';
-const resource = 'codex-references-v1';
+const resource = 'codex-references-v2';
 const day = 86_400_000;
 const nearby = 5 * 60_000;
 const object = (value: unknown) => (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
@@ -29,7 +34,7 @@ function best(next: Candidate, previous?: Candidate) {
   return !previous || (next.method !== previous.method ? next.method === 'receipt' : next.distance < previous.distance);
 }
 
-async function scan(log: ReturnType<typeof logsSince>['files'][number], sources: Source[]) {
+async function scanCodex(log: ReturnType<typeof logsSince>['files'][number], sources: Source[]) {
   const filename = basename(log.path);
   const byId = new Map<string, Source[]>();
   for (const source of sources) byId.set(source.id, [...(byId.get(source.id) ?? []), source]);
@@ -63,9 +68,71 @@ async function scan(log: ReturnType<typeof logsSince>['files'][number], sources:
         if (at < source.start - nearby || at > source.end + 14 * day) continue;
         const context = item.aggregated_output.slice(Math.max(0, match.index - 130), match.index + match[0].length + 65);
         const receipt = Math.abs(at - source.start) <= nearby && /\b(?:registered|submitted|enqueued)\b|已登记|已派发/i.test(context);
-        const candidate: Candidate = { conversationId: conversation, turnId: turn, at, question: '', answer: '',
+        const candidate: Candidate = { conversationId: conversation, provider: 'codex', turnId: turn, at, question: '', answer: '',
           method: receipt ? 'receipt' : 'reference', distance: Math.abs(at - source.start) };
         if (best(candidate, matches[source.key])) matches[source.key] = candidate;
+      }
+    }
+    return current;
+  });
+  for (const candidate of Object.values(matches)) {
+    const turn = turns.get(candidate.turnId);
+    if (turn) {
+      candidate.question = turn.question;
+      candidate.answer = turn.answer;
+      if (Number.isFinite(turn.at)) candidate.at = turn.at;
+    }
+  }
+  return matches;
+}
+
+async function scanAntigravity(log: AntigravityTranscriptFile, sources: Source[]) {
+  const byId = new Map<string, Source[]>();
+  for (const source of sources) byId.set(source.id, [...(byId.get(source.id) ?? []), source]);
+  const pattern = new RegExp('(?<![\\w.-])(?:' + [...byId.keys()].map(escape).join('|') + ')(?![\\w.\\-])', 'g');
+  const conversation = log.conversationId;
+  const turns = new Map<string, { question: string; answer: string; at: number }>();
+  const matches: Record<string, Candidate> = {};
+  let pendingTools: string[] = [];
+  await scanFile(log, undefined, 512 * 1024 * 1024, (line, current) => {
+    if (!/"(?:USER_INPUT|PLANNER_RESPONSE|GENERIC)"/.test(line)) return current;
+    let step: Record<string, unknown>;
+    try { step = object(JSON.parse(line)); } catch { return current; }
+    const type = typeof step.type === 'string' ? step.type : '';
+    const at = Date.parse(String(step.created_at ?? ''));
+    if (type === 'USER_INPUT' && step.source !== 'SYSTEM') {
+      const idx = typeof step.step_index === 'number' && Number.isSafeInteger(step.step_index) ? step.step_index : 0;
+      const turn = antigravityTurnId(conversation, idx);
+      const question = typeof step.content === 'string' ? excerpt(extractAntigravityUserText(step.content), 220) : '';
+      turns.set(turn, { question, answer: '', at });
+      pendingTools = [];
+      return turn;
+    }
+    if (type === 'PLANNER_RESPONSE') {
+      const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
+      pendingTools = calls.map((entry) => String(object(entry).name ?? ''));
+      if (current && !calls.length && typeof step.content === 'string' && step.content.trim()) {
+        const info = turns.get(current);
+        if (info) info.answer = excerpt(step.content, 600);
+      }
+      return current;
+    }
+    if (type === 'GENERIC' && pendingTools.length) {
+      const tool = pendingTools.shift();
+      if (!current || tool !== 'run_command' || step.status !== 'DONE' || typeof step.content !== 'string') return current;
+      if (/Command exited with code [1-9]\d*/.test(step.content.slice(0, 420))) return current;
+      const output = stripAntigravityCommandHeader(step.content);
+      const completedAt = parseAntigravityCompletedAt(step.content) || at;
+      if (!Number.isFinite(completedAt)) return current;
+      for (const match of output.matchAll(pattern)) {
+        for (const source of byId.get(match[0]) ?? []) {
+          if (completedAt < source.start - nearby || completedAt > source.end + 14 * day) continue;
+          const context = output.slice(Math.max(0, match.index - 130), match.index + match[0].length + 65);
+          const receipt = Math.abs(completedAt - source.start) <= nearby && /\b(?:registered|submitted|enqueued)\b|已登记|已派发/i.test(context);
+          const candidate: Candidate = { conversationId: conversation, provider: 'antigravity', turnId: current, at: completedAt, question: '', answer: '',
+            method: receipt ? 'receipt' : 'reference', distance: Math.abs(completedAt - source.start) };
+          if (best(candidate, matches[source.key])) matches[source.key] = candidate;
+        }
       }
     }
     return current;
@@ -110,17 +177,39 @@ export async function experimentCodexReferences(records: ExperimentRecord[]) {
       const saved = cached?.files[file.key];
       if (saved?.signature === key) files[file.key] = saved;
       else {
-        try { files[file.key] = { signature: key, matches: await scan(file, possible) }; }
+        try { files[file.key] = { signature: key, matches: await scanCodex(file, possible) }; }
+        catch { if (saved) files[file.key] = saved; }
+      }
+      for (const [id, match] of Object.entries(files[file.key]?.matches ?? {})) if (best(match, found[id])) found[id] = match;
+    }
+    for (const file of antigravityTranscriptsSince(new Date(earliest - nearby)).files) {
+      const possible = sources.filter(({ start }) => file.modified >= start - nearby);
+      if (!possible.length) continue;
+      const key = createHash('sha256').update(JSON.stringify(['antigravity', file.size, file.modified, possible])).digest('hex');
+      const saved = cached?.files[file.key];
+      if (saved?.signature === key) files[file.key] = saved;
+      else {
+        try { files[file.key] = { signature: key, matches: await scanAntigravity(file, possible) }; }
         catch { if (saved) files[file.key] = saved; }
       }
       for (const [id, match] of Object.entries(files[file.key]?.matches ?? {})) if (best(match, found[id])) found[id] = match;
     }
     const ids = [...new Set(Object.values(found).map(({ conversationId }) => conversationId))];
-    const titles = new Map(codexExperimentConversations(ids).map(({ id, title }) => [id, title]));
-    const localTitles = ids.some((id) => !titles.has(id)) ? readTaskIndex().titles : null;
-    const references = Object.fromEntries(Object.entries(found).map(([id, { distance: _, ...candidate }]) => [id, {
-      ...candidate, title: safeThreadTitle(titles.get(candidate.conversationId) ?? localTitles?.get(candidate.conversationId)?.title ?? '') || 'Codex 会话',
-    }]));
+    const savedConversations = new Map(codexExperimentConversations(ids).map((item) => [item.id, item]));
+    const needCodexTitles = ids.some((id) => !savedConversations.has(id));
+    const codexTitles = needCodexTitles ? readTaskIndex().titles : null;
+    const antigravityTitles = needCodexTitles ? readAntigravityIndex().titles : null;
+    const references = Object.fromEntries(Object.entries(found).map(([id, { distance: _, ...candidate }]) => {
+      const provider: AgentProvider = candidate.provider ?? savedConversations.get(candidate.conversationId)?.provider ?? 'codex';
+      const rawTitle = savedConversations.get(candidate.conversationId)?.title
+        ?? (provider === 'antigravity' ? antigravityTitles?.get(candidate.conversationId)?.title : codexTitles?.get(candidate.conversationId)?.title)
+        ?? '';
+      return [id, {
+        ...candidate,
+        provider,
+        title: safeThreadTitle(rawTitle) || (provider === 'antigravity' ? 'Antigravity 会话' : 'Codex 会话'),
+      }];
+    }));
     storeRefreshSnapshot(service, resource, { files, references });
     return references;
   })().catch(() => cached?.references ?? {}).finally(() => { inFlight = undefined; });

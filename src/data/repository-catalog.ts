@@ -7,7 +7,8 @@ export const repositoryOwner = 'BaiChunhui-9803';
 export const repositoryRefreshMs = 60 * 60_000;
 export const repositorySections = ['pinned', 'active', 'archived'] as const;
 export const editableRepositorySections = ['pinned', 'archived'] as const;
-export const activeRepositoryLimit = 3;
+export const activeRepositoryLimit = 5;
+export const retainedActiveRepository = `${repositoryOwner}/SC2BA`;
 export const repositoryActivityWindow = 90 * dayMilliseconds;
 export const sectionLabels = { pinned: 'Pinned', active: 'Active', archived: 'Archived' } as const;
 export const sectionEditLabels = { add: 'Add sections', remove: 'Remove sections', set: 'Set sections' } as const;
@@ -36,6 +37,10 @@ export interface RepositoryPushReply {
   refreshed?: boolean;
   historyFresh?: boolean;
   error?: string;
+}
+
+export interface RepositorySyncReply extends Pick<RepositoryPushReply, 'target' | 'fastForwarded' | 'catalog' | 'error'> {
+  head?: string;
 }
 
 export interface RepositorySummary {
@@ -93,23 +98,50 @@ export function sortRepositories(repositories: readonly RepositorySummary[]) {
 
 export function rankRepositoryActivity(repositories: readonly RepositorySummary[], assignments: RepositoryCatalog['sections'],
   history: ReadonlyMap<string, readonly string[]> = new Map(), now = Date.now()) {
+  const week = 7 * dayMilliseconds;
   const recent = 30 * dayMilliseconds;
   const rank = repositories.flatMap((repo) => {
     if (isRepositoryArchived(repo, assignments)) return [];
     const key = repositoryKey(repo.repository);
-    const commits = [...(history.get(key) ?? []), ...(repo.localHead?.commitDates ?? [])]
+    const workCommitDates = Object.values(repo.work?.days ?? {}).flatMap(({ commits }) => commits.map(({ date }) => date));
+    const commits = [...new Set([...(history.get(key) ?? []), ...(repo.localHead?.commitDates ?? []), ...workCommitDates])]
       .map((date) => Date.parse(date)).filter((date) => Number.isFinite(date) && date <= now);
-    const latest = Math.max(0, ...commits, Date.parse(repo.pushedAt ?? '') || 0, Date.parse(repo.localHead?.committedAt ?? '') || 0);
+    const pending = repo.work?.pending;
+    const pendingFiles = pending?.files ?? 0;
+    const pendingAhead = Math.max(0, pending?.ahead ?? 0);
+    const parsedPendingAt = repo.work?.pendingUpdatedAt ? Date.parse(repo.work.pendingUpdatedAt) : NaN;
+    const pendingAt = pendingFiles > 0
+      ? (Number.isFinite(parsedPendingAt) ? Math.min(parsedPendingAt, now) : now)
+      : 0;
+    const latest = Math.max(
+      0, ...commits,
+      Date.parse(repo.pushedAt ?? '') || 0,
+      Date.parse(repo.localHead?.committedAt ?? '') || 0,
+      pendingAt,
+    );
     if (!latest) return [];
     const age = Math.max(0, (now - latest) / dayMilliseconds);
     const days = (window: number) => new Set(commits.filter((date) => now - date <= window).map((date) => portalDay(new Date(date)))).size;
     const recentDays = days(recent);
     const historicalDays = days(repositoryActivityWindow) - recentDays;
+    const weekCommits = Math.max(
+      commits.filter((date) => now - date <= week).length,
+      repo.work?.committed?.count ?? 0,
+    );
+    const pendingScore = pendingFiles > 0 ? 8 + Math.min(12, 2.5 * Math.log2(1 + pendingFiles)) : 0;
+    const aheadScore = pendingAhead > 0 ? Math.min(8, 2 * Math.log2(1 + pendingAhead)) : 0;
+    const commitVolumeScore = weekCommits > 0 ? Math.min(6, Math.log2(1 + weekCommits)) : 0;
     const tier = age <= 7 ? 0 : age <= 30 ? 1 : 2;
-    const score = Math.max(0, 30 - age) + 2 * recentDays + .5 * historicalDays;
+    const score = Math.max(0, 30 - age) + 2 * recentDays + .5 * historicalDays + commitVolumeScore + pendingScore + aheadScore;
     return [{ key, tier, score, latest }];
   }).sort((a, b) => a.tier - b.tier || b.score - a.score || b.latest - a.latest || a.key.localeCompare(b.key));
-  const active = new Map(rank.slice(0, activeRepositoryLimit).map(({ key }, index) => [key, index + 1]));
+  const selected = rank.slice(0, activeRepositoryLimit).map(({ key }) => key);
+  const retainedKey = repositoryKey(retainedActiveRepository);
+  if (!selected.includes(retainedKey) && repositories.some((repo) =>
+    repositoryKey(repo.repository) === retainedKey && !isRepositoryArchived(repo, assignments))) {
+    selected.splice(activeRepositoryLimit - 1, 1, retainedKey);
+  }
+  const active = new Map(selected.map((key, index) => [key, index + 1]));
   return repositories.map(({ activeRank: _rank, ...repo }) => {
     const activeRank = active.get(repositoryKey(repo.repository));
     return activeRank === undefined ? repo : { ...repo, activeRank };

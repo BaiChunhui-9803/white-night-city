@@ -1,4 +1,4 @@
-import { commitTime } from '../data/repository-activity';
+import { commitDay, commitTime } from '../data/repository-activity';
 import { repositoryGraphLimit, repositoryGraphPageSize, type RepositoryGraph, type RepositoryGraphCommit } from '../data/repository-branches';
 import { element as node } from './render-record';
 
@@ -7,7 +7,6 @@ const rowHeight = 38;
 const middle = rowHeight / 2;
 const x = (column: number) => 10 + 13 * column;
 const colors = ['#91d3af', '#83b6eb', '#e5be7b', '#bea6eb', '#75c9ce', '#d996b8'];
-const graphDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Shanghai' });
 const endpoint = '/studio/repositories.json';
 
 type Lane = { parent: string; color: number };
@@ -100,7 +99,7 @@ function renderCommits(list: HTMLOListElement, graph: RepositoryGraph) {
     }));
     if (badges.childElementCount) label.append(badges);
     label.append(node('span', 'repo-history-subject', subject || '(No commit message)'));
-    const time = node('time', '', date ? graphDay.format(Date.parse(date)) : '');
+    const time = node('time', '', date ? commitDay(date) : '');
     time.dateTime = date;
     const meta = node('div', 'repo-history-meta');
     meta.append(node('code', '', sha.slice(0, 7)), time);

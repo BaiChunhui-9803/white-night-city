@@ -3,12 +3,21 @@
 .skills-workshop > .interior-lead { padding-bottom: 8px; }
 .skills-workshop > .interior-lead h2 { font-size: clamp(36px, 4.8vw, 72px); }
 .workshop-panel { margin: 8px 0 28px; max-width: 100%; min-width: 0; }
-.workshop-nav { display: flex; justify-content: space-between; align-items: center; gap: 14px; border-bottom: 1px solid var(--line); }
+.workshop-nav { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 14px; border-bottom: 1px solid var(--line); }
 .workshop-tabs { display: flex; gap: 20px; }
 .workshop-tabs button { padding: 10px 4px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: 12px/1.4 var(--font-navigation); }
 .workshop-tabs button:hover { color: #d4e9df; background-color: var(--control-hover); border-bottom-color: #668f83; }
 .workshop-tabs button[aria-pressed='true'] { color: #f0eee0; border-bottom-color: var(--room-accent); }
+.workshop-agent-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 0; }
+.workshop-agents { display: inline-flex; gap: 4px; }
+.workshop-agents button { padding: 4px 8px; border: 1px solid #394d54; background: #101b22; color: var(--muted); font: 10px/1.4 var(--font-button); }
+.workshop-agents button:hover { color: #e0efe8; border-color: #668f83; }
+.workshop-agents button[aria-pressed='true'] { color: #f1e6c5; border-color: var(--room-accent); background: #263131; }
 .workshop-source { font: 10px/1.4 var(--font-field); color: var(--muted); }
+.skill-target { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--muted); font: 10px/1.4 var(--font-field); }
+.skill-target select { color: var(--ink); background: #0a1219; border: 1px solid #3c5059; font: 11px/1.4 var(--font-field); padding: 4px 8px; }
+.skill-agent-badge { display: inline-block; padding: 1px 5px; border: 1px solid #455c63; background: #14242c; color: #bed5d8; font: 9px/1.35 var(--font-label); vertical-align: baseline; }
+.skill-agent-badge[data-agent='antigravity'] { border-color: #65867a; background: #162b26; color: #bfe5d3; }
 .workshop-status { font: 11px/1.55 var(--font-feedback); color: var(--muted); margin: 12px 0; }
 .workshop-status[data-error='true'] { color: #efb49d; }
 .workshop-library { display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; }

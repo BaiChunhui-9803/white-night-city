@@ -1,16 +1,11 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { safeThreadTitle } from '../data/agents.ts';
 import { codexHome } from './codex-skills.ts';
 
+export { safeThreadTitle };
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-export function safeThreadTitle(value: string, length = 86) {
-  return value.split(/\r?\n/, 1)[0]
-    .replace(/https?:\/\/\S+/gi, '[link]')
-    .replace(/(?:sk-|AIza)[A-Za-z0-9_-]{12,}|[A-Za-z0-9_-]{30,}/g, '[redacted]')
-    .replace(/[\x00-\x08\x0b-\x1f]/g, '')
-    .trim().slice(0, length);
-}
 
 export function readTaskIndex() {
   const titles = new Map<string, { title: string; cwd: string }>();

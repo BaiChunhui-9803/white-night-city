@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { closeSync, createReadStream, lstatSync, openSync, readSync, readdirSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
+import type { AgentProvider } from '../data/agents.ts';
+import { antigravityTranscriptFor, antigravityTurnId } from './antigravity-index.ts';
 import { codexHome, pathKey, trackedSkillPaths } from './codex-skills.ts';
 import { activityDay, readOffsets, writeEvidence, type LogOffset, type SkillEvidence } from './skills-db.ts';
 import type { SkillSummary } from './skill-types.ts';
@@ -23,9 +25,9 @@ const filenameThread = (path: string) => validThreadId(basename(path).match(/[a-
 export const skillTurnGroup = (turn: string, skill: string) => digest(digest(turn) + '\0' + skill);
 
 interface CaptureContext { thread: string | null; turn: string | null; }
-export type SkillInvocationContext = { threadId: string | null; turnId: string | null };
+export type SkillInvocationContext = { provider?: AgentProvider; threadId: string | null; turnId: string | null };
 
-function knownFile(path: unknown, cwd: unknown, known: ReadonlyMap<string, SkillSummary>) {
+export function knownFile(path: unknown, cwd: unknown, known: ReadonlyMap<string, SkillSummary>) {
   if (!/(?:^|[\\/])SKILL\.md$/i.test(text(path))) return undefined;
   const fullPath = isAbsolute(text(path)) ? resolve(text(path))
     : isAbsolute(text(cwd)) ? resolve(text(cwd), text(path)) : '';
@@ -76,7 +78,7 @@ function powerShellStatements(script: string) {
 }
 
 // A failed batch can corroborate only its first plain read, when the output starts with that file's frontmatter.
-function confirmedPowerShellReads(command: unknown, cwd: unknown, output: unknown,
+export function confirmedPowerShellReads(command: unknown, cwd: unknown, output: unknown,
   known: ReadonlyMap<string, SkillSummary>, successful: boolean) {
   const parts = Array.isArray(command) ? command.map(text) : [text(command)];
   const arg = parts.findIndex((value) => /^(?:-command|-c)$/i.test(value));
@@ -296,23 +298,46 @@ export function syncActivity(now = new Date()) {
   return pending;
 }
 
-export async function activeSkillContext(thread = validThreadId(process.env.CODEX_THREAD_ID)): Promise<SkillInvocationContext> {
-  if (!thread) return { threadId: null, turnId: null };
-  const { files } = logsSince(new Date(Date.now() - 7 * 86400_000));
-  const file = files.find((candidate) => filenameThread(candidate.path) === thread);
-  if (!file) return { threadId: thread, turnId: null };
-  const context: CaptureContext = { thread, turn: null };
+export async function activeSkillContext(thread?: string | null): Promise<SkillInvocationContext> {
+  const codexThread = thread !== undefined ? validThreadId(thread) : validThreadId(process.env.CODEX_THREAD_ID);
+  if (codexThread) {
+    const { files } = logsSince(new Date(Date.now() - 7 * 86400_000));
+    const file = files.find((candidate) => filenameThread(candidate.path) === codexThread);
+    if (!file) return { provider: 'codex', threadId: codexThread, turnId: null };
+    const context: CaptureContext = { thread: codexThread, turn: null };
+    try {
+      // The current turn normally appears near the end of the rollout. The bounded tail leaves older prompts untouched.
+      const offset = Math.max(0, file.size - 64 * 1024 * 1024);
+      await scanFile(file, { key: file.key, offset, turn: null }, file.size, (line) => {
+        parseLine(line, context);
+        return null;
+      });
+    } catch {
+      return { provider: 'codex', threadId: codexThread, turnId: null };
+    }
+    return { provider: 'codex', threadId: codexThread, turnId: context.turn };
+  }
+  const antigravityConversation = thread === undefined ? validThreadId(process.env.ANTIGRAVITY_CONVERSATION_ID) : null;
+  if (!antigravityConversation) return { threadId: null, turnId: null };
+  const transcript = antigravityTranscriptFor(antigravityConversation);
+  if (!transcript) return { provider: 'antigravity', threadId: antigravityConversation, turnId: null };
+  let latestTurn: string | null = null;
   try {
-    // The current turn normally appears near the end of the rollout. The bounded tail leaves older prompts untouched.
-    const offset = Math.max(0, file.size - 64 * 1024 * 1024);
-    await scanFile(file, { key: file.key, offset, turn: null }, file.size, (line) => {
-      parseLine(line, context);
+    const offset = Math.max(0, transcript.size - 64 * 1024 * 1024);
+    await scanFile(transcript, { key: transcript.key, offset, turn: null }, transcript.size, (line) => {
+      if (!/"USER_INPUT"/.test(line)) return null;
+      try {
+        const step = object(JSON.parse(line));
+        if (step.type === 'USER_INPUT' && step.source !== 'SYSTEM' && typeof step.step_index === 'number') {
+          latestTurn = antigravityTurnId(antigravityConversation, step.step_index);
+        }
+      } catch { /* Ignore partial or malformed lines. */ }
       return null;
     });
   } catch {
-    return { threadId: thread, turnId: null };
+    return { provider: 'antigravity', threadId: antigravityConversation, turnId: null };
   }
-  return { threadId: thread, turnId: context.turn };
+  return { provider: 'antigravity', threadId: antigravityConversation, turnId: latestTurn };
 }
 
 export function startSkillCollector(options: { keepAlive?: boolean; onError?: () => void; onSync?: () => void } = {}) {

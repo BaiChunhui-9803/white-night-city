@@ -1,3 +1,4 @@
+import { agentConversationHref, agentLabel, type AgentProvider } from '../data/agents';
 import { skillEvidenceSignals, type ActivityReport } from './skill-types';
 import { element } from '../scripts/render-record';
 import { refreshLabel } from '../data/refresh';
@@ -10,7 +11,10 @@ const methodLabels: Record<string, string> = {
   'powershell-read': 'PowerShell read + confirmed output',
   'typed-skill': 'Codex skill attachment',
   'legacy-read': 'Earlier local scan',
+  'antigravity-read-file': 'Antigravity file read',
+  'antigravity-powershell-read': 'Antigravity PowerShell read + confirmed output',
   'xunji-codex-read': 'Xunji read-only check in Codex',
+  'xunji-antigravity-read': 'Xunji read-only check in Antigravity',
   'xunji-dispatch-read': 'Dispatch Xunji read',
   'mailmaster-self-send': 'MailMaster self-delivery',
 };
@@ -131,6 +135,7 @@ function showLogs(report: ActivityReport, ui: ActivityControls) {
   table.append(head);
   const list = element('tbody', '');
   for (const event of report.log.rows) {
+    const provider: AgentProvider = event.provider ?? 'codex';
     const row = element('tr', '');
     row.dataset.signal = event.signal;
     const when = element('td', '');
@@ -144,15 +149,17 @@ function showLogs(report: ActivityReport, ui: ActivityControls) {
     name.addEventListener('click', () => ui.viewSkill(event.skillId));
     skill.append(name);
     const conversation = element('td', '');
+    const agentBadge = element('span', 'skill-agent-badge', agentLabel(provider));
+    agentBadge.dataset.agent = provider;
     if (event.threadId && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(event.threadId)) {
-      const thread = element('a', 'skill-thread', event.threadTitle || ('Codex conversation ' + event.threadId.slice(-7)));
-      thread.href = 'codex://threads/' + event.threadId;
-      thread.title = event.threadId;
-      conversation.append(thread);
+      const thread = element('a', 'skill-thread', event.threadTitle || (agentLabel(provider) + ' conversation ' + event.threadId.slice(-7)));
+      thread.href = agentConversationHref(event.threadId, provider);
+      thread.title = agentLabel(provider) + ' · ' + event.threadId;
+      conversation.append(agentBadge, ' ', thread);
     } else {
       const origin = event.method === 'xunji-dispatch-read' ? 'Dispatch dashboard'
         : event.method === 'mailmaster-self-send' ? 'MailMaster' : 'Unavailable';
-      conversation.append(element('span', '', origin));
+      conversation.append(agentBadge, ' ', element('span', '', origin));
     }
     if (event.turnId) {
       const turn = element('small', '', 'Turn ' + event.turnId.slice(-8));
@@ -188,8 +195,11 @@ export function drawActivity(target: HTMLElement, report: ActivityReport, ui: Ac
     totals.append(cell);
   }
   const period = element('div', 'skill-period');
-  period.append(element('span', '', report.start + ' – ' + report.end),
-    element('small', '', report.automatic ? 'Auto scan every ' + refreshLabel(report.intervalSeconds) + ' · Agency' : 'Automatic scan off · Agency'));
+  period.append(element('span', '', report.start + ' – ' + report.end));
+  if (report.byProvider) {
+    period.append(element('small', '', 'Codex ' + report.byProvider.codex + ' · Antigravity ' + report.byProvider.antigravity));
+  }
+  period.append(element('small', '', report.automatic ? 'Auto scan every ' + refreshLabel(report.intervalSeconds) + ' · Agency' : 'Automatic scan off · Agency'));
   if (report.lastSync) {
     period.append(element('small', '', report.lastSync.files + ' sessions checked · ' + dateFormat.format(new Date(report.lastSync.at))
       + (report.lastSync.limited ? ' · Partial scan' : '')));

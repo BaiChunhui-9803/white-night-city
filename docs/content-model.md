@@ -16,7 +16,7 @@
 
 公开地址的第一段使用楼名的小写形式。例如 `/#cabinet/places/city-walks` 可直达 Cabinet 的 Places 层和 City walks 房间。楼栋路径集中在 `src/data/building-addresses.ts`。旧地址也会打开原位置，进入后会显示当前路径。SQLite 和地图坐标使用稳定的楼栋 ID，移动楼栋时在 `src/lib/city-layout.ts` 调整坐标。
 
-Studio 的 Codex skills 层有 Skills Workshop。城市库只记录它的位置和展示方式。Skill 文件仍由 Codex 的本机目录提供，活动与归档索引保存在独立的 `skills.sqlite`。参见 [Skills Workshop 数据与用法](skills-workshop.md)。
+Studio 的 Agent skills 层有 Skills Workshop；Site services 层提供 Agency、Biweekly Calendar、Route Catalogue 与 Authorization。城市库只记录房间位置和展示方式。Skill 文件由 Codex 和 Antigravity 的本机目录提供，活动与归档索引保存在独立的 `skills.sqlite`（参见 [Skills Workshop 数据与用法](skills-workshop.md)）；本地加密凭据与考勤 Token 状态保存在独立的 `auth.sqlite`（配合 `local-content/.auth-key` 加密存储，不进入静态构建）。
 
 本地 `/studio/layout/` 可调整施工状态和显示层数。层数至少覆盖数据库已有的楼层。额外楼层显示预留的房间入口，可减少这些额外层而不动原有内容。
 

@@ -146,10 +146,10 @@ async function codexTimeline(days: WorkReport['days']) {
 
 export async function codexRelayCapture(dates: Dates, tasks: TaskStats[], work: WorkReport, directions: DirectionSummary): Promise<RelayCapture> {
   const route = '/?' + new URLSearchParams({ view: 'activity', from: dates.from, to: dates.to }) + '#dispatch';
-  const label = 'Codex activity · ' + range(dates);
+  const label = 'Agent activity · ' + range(dates);
   const table = (group: TaskStats[]) => metrics.map(([metric]) => metricAmount(metric, total(group, metric)));
   const sections: ReportSection[] = [{
-    title: 'Codex activity overview', route, scope: range(dates) + ' · Asia/Shanghai',
+    title: 'Agent activity overview', route, scope: range(dates) + ' · Asia/Shanghai',
     columns: ['Category', ...metrics.map(([, name]) => name)], widths: [2, 1, 1, 1],
     rows: [...categoryIds.map((id) => [categories[id].title, ...table(tasks.filter((task) => task.category === id))]), ['Total', ...table(tasks)]],
     figure: { image: await codexOverview(tasks, work, directions), caption: 'Inner rings show categories. Outer rings show tasks.' },
@@ -165,10 +165,10 @@ export async function codexRelayCapture(dates: Dates, tasks: TaskStats[], work: 
   });
   for (let i = 0; i < work.days.length; i += 14) {
     const days = work.days.slice(i, i + 14);
-    sections.push({ title: 'Work hours and Codex timeline', route, scope: days[0].date + ' – ' + days.at(-1)!.date,
-      columns: [], rows: [], figure: { image: await codexTimeline(days), caption: 'Daily work intervals and elapsed Codex activity · UTC+8' } });
+    sections.push({ title: 'Work hours and Agent timeline', route, scope: days[0].date + ' – ' + days.at(-1)!.date,
+      columns: [], rows: [], figure: { image: await codexTimeline(days), caption: 'Daily work intervals and elapsed agent activity · UTC+8' } });
   }
-  if (!work.days.length) sections.push({ title: 'Work hours and Codex timeline', route, scope: range(dates), columns: [], rows: [],
+  if (!work.days.length) sections.push({ title: 'Work hours and Agent timeline', route, scope: range(dates), columns: [], rows: [],
     paragraphs: ['No past dates are available in this range.'] });
   return { kind: 'Codex activity', title: label, detail: range(dates), sections };
 }

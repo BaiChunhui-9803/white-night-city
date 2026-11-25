@@ -26,7 +26,7 @@ npm run preview
 
 无独立域名时，可在腾讯云 EdgeOne Makers 导入 GitHub 的 `main` 分支。选择 Node.js 24.11.0，使用 `npm ci` 安装、`npm run build` 构建，发布目录为 `dist`。Makers 分配项目子域名，中国大陆网络需通过控制台生成有效期 3 小时的预览链接。需要持续分享时可绑定自己的域名，或使用 Cloudflare Pages 的 `*.pages.dev` 地址并从目标网络验证访问。 [Makers 构建配置](https://pages.edgeone.ai/zh/document/build-guide) · [Makers 域名规则](https://pages.edgeone.ai/zh/document/domain-overview) · [Cloudflare Pages 的 Astro 指南](https://developers.cloudflare.com/pages/framework-guides/deploy-an-astro-site/)
 
-公开版从 Git 检出直接构建。它展示城市、公开记录和可在浏览器中游玩的 Companion。本机的考勤、Codex 会话、Skills、训记和计划数据由环回地址上的开发工作台读取。把本机照片或记录发布到公开版时，使用专门准备的公开内容目录。
+公开版从 Git 检出直接构建。它展示城市、公开记录和可在浏览器中游玩的 Companion。本机的考勤、Codex 与 Antigravity 会话、Skills、训记和计划数据由环回地址上的开发工作台读取。把本机照片或记录发布到公开版时，使用专门准备的公开内容目录。
 
 ## 设计与模块
 
@@ -36,15 +36,15 @@ npm run preview
 
 楼栋、楼层、房间和照片的关系见 [内容模型](docs/content-model.md)。
 
-[Dispatch](http://127.0.0.1:4321/#dispatch) 提供 Activity、月度日程工作台和训记训练月历。Activity 上方是 GitHub 贡献日历和本地 Git 状态，下方是 Codex 用量。Codex 默认使用 [Biweekly Calendar](http://127.0.0.1:4321/#studio/services/biweekly) 中的当前双周。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
+[Dispatch](http://127.0.0.1:4321/#dispatch) 提供 Activity、月度日程工作台和训记训练月历。Activity 上方是 GitHub 贡献日历和本地 Git 状态，下方是 Codex 与 Antigravity 用量统计（支持汇总或按 Agent 筛选）。Agent 统计默认使用 [Biweekly Calendar](http://127.0.0.1:4321/#studio/services/biweekly) 中的当前双周。数据定义与同步方式见 [Dispatch 数据与操作](docs/dispatch.md)。
 
 [Laboratory → Experiments & servers → Experiments & code](http://127.0.0.1:4321/#laboratory/records/archive) 将 GitHub 仓库与实验面板放在同一个工作区。目录默认显示 Active，点击仓库名可打开站内展板或独立实验网站。[MM4 状态编码展板](http://127.0.0.1:4321/experiment-panels/hrl-imcbs-state-encoding/) 也有独立入口。
 
 [Laboratory → Experiments & servers → Experiment Console](http://127.0.0.1:4321/#laboratory/records/servers) 以任务为入口，支持普通计划、SMAC 训练和 worker 自定义类型。可按偏好派发到服务器、关联仓库与 Panel，并查看派发时间轴和归档。 [本机配置与操作](docs/experiment-console.md)
 
-本地开发版的 **Studio → Codex skills → Skills Workshop** 连接本机 Codex 的 Skill 文件库。可以搜索、读取、创建、保存、归档和恢复 Skill。开发预览自动采集活动，矩形树图显示频次，日志可追溯到会话与回合。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
+本地开发版的 **Studio → Agent skills → Skills Workshop** 连接本机 Codex 与 Antigravity 的 Skill 文件库。可以按 Agent 筛选、搜索、读取、创建、保存、归档和恢复 Skill。开发预览自动采集两个 Agent 的活动，矩形树图显示频次，日志可追溯到会话与回合。统计口径见 [Skills Workshop 数据与用法](docs/skills-workshop.md)。
 
-**Studio → Site services → Agency** 集中设置本地自动刷新的开关和间隔，显示训记、GitHub、Codex 和已接入实验服务器的最近检查状态。
+**Studio → Site services → Agency** 集中设置本地自动刷新的开关和间隔，显示训记、GitHub、Codex、Antigravity 和已接入实验服务器的最近检查状态。
 
 ## 城市与房间
 

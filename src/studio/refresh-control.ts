@@ -54,7 +54,7 @@ export function experimentRefreshControls(servers: { id: string; label: string }
 function control(db: DatabaseSync, id: RefreshService): RefreshControl {
   const settings = db.prepare('SELECT enabled, seconds FROM refresh_settings WHERE service = ?').get(id);
   const run = db.prepare('SELECT at_ms, outcome FROM refresh_runs WHERE service = ?').get(id);
-  const blocked = id === 'codex-skills' && process.env.WNC_SKILL_AUTOCOLLECT === '0';
+  const blocked = (id === 'codex-skills' || id === 'antigravity-skills') && process.env.WNC_SKILL_AUTOCOLLECT === '0';
   const defaults = refreshServices[id];
   return {
     id, enabled: !blocked && (settings ? !!settings.enabled : defaults.enabled), blocked, saved: !!settings,

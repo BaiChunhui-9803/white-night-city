@@ -2,7 +2,9 @@ import { portalDay } from '../data/dispatch.ts';
 import { readCurrentPeriod } from './dispatch-periods.ts';
 import type { RefreshService } from '../data/refresh.ts';
 import { needsRegisteredRepositoryCheck, syncRepositoryCatalog } from '../db/repository-catalog.ts';
+import { syncAntigravitySkillActivity } from './antigravity-activity.ts';
 import { syncActivity } from './codex-activity.ts';
+import { syncDispatchAntigravity } from './dispatch-antigravity.ts';
 import { syncDispatchCodex } from './dispatch-codex.ts';
 import { syncXunji, trainingConnected } from './dispatch-xunji.ts';
 import { needsCommitHistoryCache, syncRepositoryCommitHistories } from './github-commit-history.ts';
@@ -22,6 +24,8 @@ export function startAgencyCollectors(onError?: (service: RefreshService) => voi
     'github-commits': syncRepositoryCommitHistories,
     'codex-sessions': () => syncDispatchCodex(readCurrentPeriod(), true),
     'codex-skills': () => syncActivity(),
+    'antigravity-sessions': () => syncDispatchAntigravity(readCurrentPeriod(), true),
+    'antigravity-skills': () => syncAntigravitySkillActivity(),
   };
   const initial: Partial<Record<RefreshService, () => boolean>> = {
     'github-calendar': () => !savedGitHubCalendar(), 'github-repositories': needsRegisteredRepositoryCheck, 'github-commits': needsCommitHistoryCache,

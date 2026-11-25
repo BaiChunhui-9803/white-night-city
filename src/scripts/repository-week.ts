@@ -1,5 +1,5 @@
 import { addCalendarDays, dateCount, type Dates } from '../data/dispatch';
-import type { RepositoryCommitDay } from '../data/repository-activity';
+import { commitTime, type RepositoryCommitDay } from '../data/repository-activity';
 import type { RepositorySummary } from '../data/repository-catalog';
 import { element as node } from './render-record';
 import { setPageQuery } from './copy-link';
@@ -11,8 +11,8 @@ type Day = { date: string; total: number; activity: Activity[] };
 
 const colors = ['#8bd2a6', '#73b4df', '#ecc077', '#bfabed', '#73c8ca', '#e49cbd', '#c0ca7e'];
 const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'UTC' });
-const fullDate = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
-const dateRange = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const fullDate = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const dateRange = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Shanghai' });
 const number = new Intl.NumberFormat('en');
 const calendarDate = (day: string) => new Date(day + 'T12:00:00Z');
@@ -24,21 +24,50 @@ export function createRepositoryWeek() {
   view.hidden = true;
   view.setAttribute('aria-label', 'Repository activity by date');
   const heading = node('header', 'repo-week-heading');
-  const range = node('span', '', '');
+  const titleGroup = node('div', 'repo-week-title-group');
+  const range = node('span', 'repo-week-range', '');
   range.title = 'Asia/Shanghai · UTC+8';
+  const collapseButton = node('button', 'repo-week-toggle');
+  collapseButton.type = 'button';
+  collapseButton.setAttribute('aria-expanded', 'true');
+  collapseButton.setAttribute('aria-label', 'Collapse Git activity');
+  const toggleIcon = node('span', 'repo-week-toggle-icon', '▾');
+  toggleIcon.setAttribute('aria-hidden', 'true');
+  const toggleText = node('span', 'repo-week-toggle-text', 'Collapse');
+  collapseButton.append(toggleIcon, toggleText);
+  titleGroup.append(node('h4', '', 'Git activity'), range);
+  const headingTop = node('div', 'repo-week-heading-top');
+  headingTop.append(titleGroup, collapseButton);
   const controls = node('div', 'repo-week-controls');
   controls.setAttribute('aria-label', 'Git activity range');
   controls.setAttribute('role', 'group');
-  heading.append(node('h4', '', 'Git activity'), range, controls);
+  heading.append(headingTop, controls);
+  const body = node('div', 'repo-week-body');
+  body.id = 'repo-week-body-' + ++nextDetailsId;
+  collapseButton.setAttribute('aria-controls', body.id);
+  const bodyInner = node('div', 'repo-week-body-inner');
   const grid = node('div', 'repo-week-days');
   grid.setAttribute('role', 'group');
   grid.setAttribute('aria-label', 'Daily commit activity');
   const legend = node('ul', 'repo-week-legend');
   legend.setAttribute('aria-label', 'Repository colors');
   const details = node('div', 'repo-week-details');
-  details.id = 'repo-week-details-' + ++nextDetailsId;
+  details.id = 'repo-week-details-' + nextDetailsId;
   details.hidden = true;
-  view.append(heading, grid, legend, details);
+  bodyInner.append(grid, legend, details);
+  body.append(bodyInner);
+  view.append(heading, body);
+
+  let collapsed = false;
+  const setCollapsed = (next: boolean) => {
+    collapsed = next;
+    view.toggleAttribute('data-collapsed', collapsed);
+    body.inert = collapsed;
+    collapseButton.setAttribute('aria-expanded', String(!collapsed));
+    collapseButton.setAttribute('aria-label', collapsed ? 'Expand Git activity' : 'Collapse Git activity');
+    toggleText.textContent = collapsed ? 'Expand' : 'Collapse';
+  };
+  collapseButton.addEventListener('click', () => setCollapsed(!collapsed));
 
   let selection: string | undefined;
   let days: Day[] = [];
@@ -92,6 +121,7 @@ export function createRepositoryWeek() {
           const item = node('li');
           const time = node('time', '', clock.format(Date.parse(commit.date)));
           time.dateTime = commit.date;
+          time.title = commitTime(commit.date) + ' · UTC+8';
           item.append(time, node('span', '', commit.title));
           commits.append(item);
         }
@@ -153,6 +183,7 @@ export function createRepositoryWeek() {
       cell.setAttribute('aria-controls', details.id);
       const dateText = node('time', 'repo-week-date', String(day.getUTCDate()));
       dateText.dateTime = date;
+      dateText.title = fullDate.format(day);
       const graph = node('span', 'repo-week-plot');
       graph.setAttribute('aria-hidden', 'true');
       const stack = node('span', 'repo-week-stack');

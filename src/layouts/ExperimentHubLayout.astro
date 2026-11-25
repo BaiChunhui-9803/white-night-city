@@ -1,0 +1,34 @@
+---
+import '@fontsource/geist/latin-400.css';
+import '@fontsource/geist/latin-600.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-600.css';
+import '../styles/experiment-hub.css';
+
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+---
+<!doctype html>
+<html lang="zh-CN" class="hub-document">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+    <script is:inline>
+      const q = new URLSearchParams(location.search);
+      const param = q.get('theme');
+      let saved = 'dark';
+      try { saved = localStorage.getItem('wnc-experiment-panel-theme') === 'light' ? 'light' : 'dark'; } catch {}
+      document.documentElement.dataset.panelTheme = (param === 'light' || param === 'dark') ? param : saved;
+    </script>
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

@@ -5,11 +5,11 @@ export const reportFormats = ['tex', 'pdf', 'png'] as const;
 export type ReportFormat = typeof reportFormats[number];
 export const reportScopes = {
   agenda: 'Up to 40 non-archived plans dated in the selected period, with titles and status',
-  codex: 'Period totals by category for time, exchanges and tokens',
+  codex: 'Period totals by category for time, exchanges and tokens across agents',
   training: 'Saved training session counts and duration by activity',
   contributions: 'Daily GitHub contribution counts from the saved calendar',
   repositories: 'Up to 16 public repositories, with recent push dates',
-  biweekly: 'Period dates and totals for Codex activity and companion growth',
+  biweekly: 'Period dates and totals for agent activity and companion growth',
   'skill-activity': 'Up to 24 skills ranked by detected activity in the selected period',
   roadmaps: 'Up to 16 recent roadmap titles, categories, revisions and edit times',
 } as const;

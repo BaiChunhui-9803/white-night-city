@@ -1,3 +1,5 @@
+import type { AgentFilter, AgentProvider } from '../data/agents';
+
 export interface SkillSummary {
   id: string;
   name: string;
@@ -7,6 +9,7 @@ export interface SkillSummary {
   editable: boolean;
   archived: boolean;
   valid: boolean;
+  agents?: AgentProvider[];
 }
 
 export interface SkillDocument extends SkillSummary {
@@ -25,6 +28,7 @@ export type SkillOutcome = 'success' | 'partial' | 'failed';
 
 export interface SkillActivityRow {
   id: string;
+  provider?: AgentProvider;
   skillId: string;
   skillName: string;
   day: string;
@@ -38,11 +42,13 @@ export interface SkillActivityRow {
 }
 
 export interface ActivityReport {
+  agent?: AgentFilter;
   start: string;
   end: string;
   total: number;
   activeSkills: number;
   bySignal: Record<SkillEvidenceSignal, number>;
+  byProvider?: Record<AgentProvider, number>;
   days: { date: string; count: number }[];
   ranking: { id: string; name: string; count: number; lastDate: string }[];
   lastSync: { at: string; files: number; limited: boolean } | null;

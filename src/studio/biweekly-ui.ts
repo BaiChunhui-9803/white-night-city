@@ -204,7 +204,7 @@ export function mountBiweekly(view: HTMLElement) {
     const codex = element('section');
     const activity = element('a', 'text-link', 'Open in Dispatch ↗');
     activity.href = '/?' + new URLSearchParams({ view: 'activity', period: String(period.id) }) + '#dispatch';
-    codex.append(element('h4', '', 'Codex activity'), statList([
+    codex.append(element('h4', '', 'Agent activity'), statList([
       ['Elapsed', metricAmount('milliseconds', milliseconds)], ['Tokens', metricAmount('tokens', tokens)],
       ['Tagged chats', assigned + ' / ' + conversations],
     ]), activity);

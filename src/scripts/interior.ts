@@ -2,7 +2,7 @@ import { constructionLabels, sceneHash, type CityRecord, type ConstructionStage,
 import { element, renderRecord } from './render-record';
 
 const dateFormat = new Intl.DateTimeFormat('en', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', biweekly: 'Period calendar', 'module-catalog': 'Report exports', companion: 'Habitat', 'experiment-console': 'Server operations', roadmaps: 'Diagram editor', 'report-builder': 'Report assembly', record: 'Record room', reserved: 'Reserved' } as const;
+const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', authorization: 'Service access', biweekly: 'Period calendar', 'module-catalog': 'Report exports', companion: 'Habitat', 'experiment-console': 'Server operations', roadmaps: 'Diagram editor', 'report-builder': 'Report assembly', record: 'Record room', reserved: 'Reserved' } as const;
 const stairs = '<svg viewBox="0 0 84 164" aria-hidden="true" preserveAspectRatio="none"><path d="M5 155h12v-16h12v-16h12v-16h12V91h12V75h12m-72 63 67-83M7 115l63-78M8 146v-35m25 4V82m25 2V52m20 18V35M2 157h81"/><path d="M8 18h66m-52 0v13m39-13v13"/></svg>';
 
 function stageSign(status: ConstructionStage) {
@@ -63,6 +63,7 @@ export class Interior {
       if (room.kind === 'timeline') this.showWall(room);
       else if (room.kind === 'skills') this.showSkills(room);
       else if (room.kind === 'agency') this.showAgency(room);
+      else if (room.kind === 'authorization') this.showAuthorization(room);
       else if (room.kind === 'biweekly') this.showBiweekly(room);
       else if (room.kind === 'module-catalog') this.showModuleCatalog(room);
       else if (room.kind === 'companion') this.showCompanion();
@@ -126,6 +127,21 @@ export class Interior {
       void import('../studio/agency-ui').then(({ mountAgency }) => {
         if (view.isConnected) this.closeRoom = mountAgency(view);
       }).catch(() => { if (view.isConnected) view.append(element('p', '', 'Service controls could not be loaded.')); });
+    }
+  }
+
+  private showAuthorization(room: Room) {
+    const view = element('section', 'authorization-room');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('h2', '', room.title), element('p', '', room.description));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/authorization-ui').then(({ mountAuthorization }) => {
+        if (view.isConnected) this.closeRoom = mountAuthorization(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', 'Authorization controls could not be loaded.')); });
+    } else {
+      view.append(element('p', 'section-lead', 'Local service authorization is available in the local preview.'));
     }
   }
 
@@ -408,7 +424,7 @@ export class Interior {
   private showSkills(room: Room) {
     const view = element('section', 'skills-workshop');
     const intro = element('div', 'interior-lead');
-    intro.append(element('p', 'eyebrow', 'CODEX / LOCAL SKILLS'), element('h2', '', room.title));
+    intro.append(element('p', 'eyebrow', 'CODEX & ANTIGRAVITY / LOCAL SKILLS'), element('h2', '', room.title));
     view.append(intro);
     this.content.append(view);
     if (import.meta.env.DEV) {

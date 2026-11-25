@@ -1,5 +1,6 @@
 import { workWeights, type ClockSpan, type WorkDay, type WorkReport } from '../data/dispatch-work';
 import { categories, dayMilliseconds, type Dates, type TaskCategory } from '../data/dispatch';
+import { authorizationScene, sceneHash } from '../data/interiors';
 import { element } from '../scripts/render-record';
 import { metricAmount } from './dispatch-sunburst';
 import { sharePercentages, type ShareSegment } from '../data/dispatch-directions';
@@ -146,16 +147,16 @@ function timelineDay(day: WorkDay, titles: WorkReport['conversationTitles'], bin
   for (const id of ids) {
     const lane = element('div', 'work-timeline-lane');
     lane.append(...day.activity[id].map(({ from, to, conversationIds }) => piece([from, to], colorFor(id), categories[id].title, bind,
-      conversationIds.map((id) => titles[id] || 'Codex task ' + id.slice(-6)))));
+      conversationIds.map((id) => titles[id] || 'Agent task ' + id.slice(-6)))));
     chart.append(lane);
   }
   const elapsed = element('p', 'work-timeline-elapsed', day.elapsed ? metricAmount('milliseconds', day.elapsed) : '—');
   const breakdown = metricAmount('milliseconds', day.workElapsed) + ' at work · '
     + metricAmount('milliseconds', day.elapsed - day.workElapsed) + ' off work';
-  if (day.elapsed) bind(elapsed, 'var(--timeline-work)', 'Codex elapsed · ' + elapsed.textContent, breakdown);
+  if (day.elapsed) bind(elapsed, 'var(--timeline-work)', 'Agent elapsed · ' + elapsed.textContent, breakdown);
   chart.setAttribute('role', 'group');
   chart.setAttribute('aria-label', (workDescription.length ? 'Work intervals ' + workDescription.join(', ') : 'Entire recorded day off work')
-    + '. ' + (day.elapsed ? 'Codex ' + breakdown : 'No Codex elapsed time'));
+    + '. ' + (day.elapsed ? 'Agent ' + breakdown : 'No agent elapsed time'));
   row.append(label, chart, elapsed);
   return row;
 }
@@ -167,7 +168,7 @@ export function createWorkAnalysis(personal: HTMLElement) {
   const formula = element('p', 'work-mix-rule', `${workWeights.work} at work · ${workWeights.off} off work`);
   summary.append(mix, formula, personal);
   const details = element('details', 'dispatch-details work-timeline-details');
-  const heading = element('summary', '', 'Work hours and Codex timeline');
+  const heading = element('summary', '', 'Work hours and Agent timeline');
   const period = element('span', 'dispatch-detail-period');
   heading.append(period);
   const timeline = element('div', 'work-timeline');
@@ -183,7 +184,7 @@ export function createWorkAnalysis(personal: HTMLElement) {
     if (!details.open) return;
     timeline.replaceChildren();
     if (!report?.days.length) {
-      timeline.append(element('p', 'dispatch-muted', report ? 'No past dates in this range.' : message));
+      timeline.append(statusNote(report ? 'No past dates in this range.' : message));
       return;
     }
     const subset = report.days.slice(page * pageSize, (page + 1) * pageSize);
@@ -223,9 +224,21 @@ export function createWorkAnalysis(personal: HTMLElement) {
     if (report.missingHolidayYear) timeline.append(element('p', 'dispatch-muted', 'Some dates are outside the published holiday calendar. Saturday and Sunday still count as off work.'));
   }
 
+  function statusNote(text: string) {
+    const note = element('p', 'dispatch-muted');
+    if (/authorization|token|credential/i.test(text)) {
+      const manage = element('a', 'text-link', 'Manage authorization ↗');
+      manage.href = '/' + sceneHash(authorizationScene);
+      note.append(text + ' ', manage);
+    } else {
+      note.textContent = text;
+    }
+    return note;
+  }
+
   function draw() {
     const shares = report?.shares;
-    if (!shares) mix.replaceChildren(element('p', 'dispatch-muted', report ? 'No Codex activity in this range.' : message));
+    if (!shares) mix.replaceChildren(statusNote(report ? 'No agent activity in this range.' : message));
     else mix.replaceChildren(shareDisplay(ids.map((id) => ({ name: categories[id].title, color: colorFor(id), share: shares[id] })), gradient(shares)));
     drawTimeline();
   }

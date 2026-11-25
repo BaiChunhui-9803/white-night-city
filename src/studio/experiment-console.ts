@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseAgentConversationId, type AgentProvider } from '../data/agents.ts';
 import { smacTaskType,
   type ExperimentBoard, type ExperimentIdentity, type ExperimentProject, type ExperimentRequest, type ExperimentServer,
   type ExperimentSnapshot, type ExperimentSubmission,
@@ -19,6 +20,7 @@ import { experimentPasswordSupported, hasExperimentPassword } from './experiment
 import { passwordSsh } from './experiment-password-ssh.ts';
 import { configuredDispatchOrder } from './experiment-server-management.ts';
 import { experimentCodexReferences } from './experiment-codex-links.ts';
+import { readAntigravityIndex } from './antigravity-index.ts';
 import { readTaskIndex, safeThreadTitle } from './codex-index.ts';
 import {
   archiveWorkerExperiment, assignExperimentGroup, changePendingExperiment, claimExperimentRequest, experimentJobProjects, listExperimentRequests,
@@ -382,14 +384,19 @@ export async function readExperimentBoard(mode: RefreshMode = 'saved', serverId?
   const global = refreshControl(service);
   const { groups, groupMembership } = readExperimentGroups();
   const ids = groups.flatMap(({ conversationId }) => conversationId ? [conversationId] : []);
-  const titles = new Map(codexExperimentConversations(ids).map(({ id, title }) => [id, title]));
-  const localTitles = ids.some((id) => !titles.has(id)) ? readTaskIndex().titles : null;
+  const savedConversations = new Map(codexExperimentConversations(ids).map((item) => [item.id, item]));
+  const missingTitles = ids.some((id) => !savedConversations.has(id));
+  const localTitles = missingTitles ? readTaskIndex().titles : null;
+  const antigravityTitles = missingTitles ? readAntigravityIndex().titles : null;
   const board: ExperimentBoard = { configured: servers.length > 0, servers, requests, projects: experimentProjects(),
     taskTypes: experimentTaskTypes(servers), snapshot: servers[0]?.snapshot ?? null, serverOrder: configuredDispatchOrder(),
     passwordStorage: experimentPasswordSupported, openSshIdentities: localExperimentIdentities(),
     groups: groups.map((group) => {
       const id = group.conversationId ?? '';
-      return { ...group, conversationTitle: titles.get(id) || safeThreadTitle(localTitles?.get(id)?.title ?? '') || undefined };
+      const saved = savedConversations.get(id);
+      const provider: AgentProvider | undefined = saved?.provider ?? (antigravityTitles?.has(id) ? 'antigravity' : id ? 'codex' : undefined);
+      const rawTitle = saved?.title ?? antigravityTitles?.get(id)?.title ?? localTitles?.get(id)?.title ?? '';
+      return { ...group, conversationTitle: safeThreadTitle(rawTitle) || undefined, conversationProvider: provider };
     }), groupMembership,
     refresh: settings.get(selected) ?? { enabled: global.enabled, seconds: global.seconds, activeSeconds, lastAttempt: global.lastRun?.at ?? null } };
   board.codexReferences = await experimentCodexReferences([...experimentRecords(board, 'queue'), ...experimentRecords(board, 'archive')]);
@@ -409,9 +416,9 @@ function groupText(value: unknown, maximum: number, error: string, optional = fa
 
 function conversationId(value: unknown) {
   if (value == null || value === '') return null;
-  const match = typeof value === 'string' && /^(?:codex:\/\/threads\/)?([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/?$/i.exec(value.trim());
-  if (!match) throw new ExperimentConsoleError('Choose a Codex Activity conversation or paste its chat link.');
-  return match[1].toLowerCase();
+  const id = parseAgentConversationId(value);
+  if (!id) throw new ExperimentConsoleError('Choose an Agent Activity conversation or paste a Codex / Antigravity chat link.');
+  return id;
 }
 
 async function organizationRecords(record: unknown, batch: unknown) {

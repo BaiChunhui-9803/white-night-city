@@ -1,8 +1,10 @@
+import { lstatSync } from 'node:fs';
 import { basename } from 'node:path';
 import { addCalendarDays, midnight, portalDay, type Dates } from '../data/dispatch.ts';
 import type { ConversationQAPage } from '../data/dispatch-directions.ts';
+import { antigravityTranscriptFor, antigravityTurnId, extractAntigravityUserText } from './antigravity-index.ts';
 import { logsSince, scanFile, validThreadId } from './codex-activity.ts';
-import { conversationTurns, DispatchInputError } from './dispatch-db.ts';
+import { conversationTurns, DispatchInputError, taskProvider } from './dispatch-db.ts';
 
 const pageSize = 5;
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -23,6 +25,44 @@ export function displayExcerpt(value: string) {
   return clean.length > 4800 ? clean.slice(0, 4800) + '\n…' : clean || null;
 }
 
+async function readAntigravityQA(id: string, wanted: Map<string, { question: string; answer: string }>) {
+  const transcript = antigravityTranscriptFor(id);
+  if (!transcript) return false;
+  let source = transcript;
+  try {
+    const fullStat = lstatSync(transcript.fullPath);
+    if (fullStat.isFile() && !fullStat.isSymbolicLink() && fullStat.size > 0) {
+      source = { ...transcript, path: transcript.fullPath, size: fullStat.size, modified: fullStat.mtimeMs };
+    }
+  } catch {
+    // Compact transcript.jsonl is used when transcript_full.jsonl is unavailable.
+  }
+  let current = '';
+  await scanFile(source, undefined, 768 * 1024 * 1024, (line) => {
+    if (!/"(?:USER_INPUT|PLANNER_RESPONSE)"/.test(line)) return null;
+    let step: Record<string, unknown>;
+    try { step = object(JSON.parse(line)); } catch { return null; }
+    if (step.type === 'USER_INPUT' && step.source !== 'SYSTEM') {
+      const idx = typeof step.step_index === 'number' && Number.isSafeInteger(step.step_index) ? step.step_index : 0;
+      current = antigravityTurnId(id, idx);
+      const target = wanted.get(current);
+      if (target && !target.question && typeof step.content === 'string') {
+        target.question = extractAntigravityUserText(step.content);
+      }
+      return null;
+    }
+    if (step.type === 'PLANNER_RESPONSE' && current) {
+      const target = wanted.get(current);
+      const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
+      if (target && !calls.length && typeof step.content === 'string' && step.content.trim()) {
+        target.answer = step.content.trim();
+      }
+    }
+    return null;
+  }).catch(() => undefined);
+  return true;
+}
+
 export async function readConversationQA(value: unknown, dates: Dates, from: unknown, turnId?: string): Promise<ConversationQAPage> {
   const id = validThreadId(value);
   const offset = Number(from ?? 0);
@@ -31,33 +71,41 @@ export async function readConversationQA(value: unknown, dates: Dates, from: unk
   const page = rows.slice(0, pageSize);
   const next = rows.length > pageSize ? offset + pageSize : null;
   if (!page.length) return { items: [], next };
-  const first = portalDay(new Date(Math.min(...page.map(({ at }) => at))));
-  const logName = new RegExp(`-${id}(?:_[a-f0-9-]+)?\\.jsonl$`, 'i');
-  const file = logsSince(new Date(midnight(addCalendarDays(first, -1)))).files
-    .find((candidate) => logName.test(basename(candidate.path)));
   const wanted = new Map(page.map(({ id }) => [id, { question: '', answer: '' }]));
-  let current = '';
-  if (file) await scanFile(file, undefined, 768 * 1024 * 1024, (line) => {
-    if (!/"(?:task_started|task_complete|turn_aborted|turn_context|user_message|UserMessage|AgentMessage)"/.test(line)) return null;
-    let event: Record<string, unknown>;
-    try { event = object(JSON.parse(line)); } catch { return null; }
-    const data = object(event.payload);
-    const turn = typeof data.turn_id === 'string' ? data.turn_id : current;
-    if (event.type === 'turn_context' || event.type === 'event_msg' && data.type === 'task_started') current = turn;
-    if (event.type !== 'event_msg') return null;
-    const item = object(data.item);
-    const target = wanted.get(turn);
-    if (target) {
-      if (data.type === 'user_message' && !target.question) target.question = recordedMessage(data.message);
-      if (data.type === 'item_completed' && item.type === 'UserMessage' && !target.question) target.question = recordedMessage(item.content);
-      if (data.type === 'item_completed' && item.type === 'AgentMessage' && ['final_answer', 'finalAnswer'].includes(String(item.phase))) {
-        target.answer = recordedMessage(item.content) || target.answer;
-      }
-      if (data.type === 'task_complete' && !target.answer) target.answer = recordedMessage(data.last_agent_message);
+  const provider = taskProvider(id);
+  const readFromAntigravity = provider === 'antigravity' ? await readAntigravityQA(id, wanted) : false;
+  if (!readFromAntigravity) {
+    const first = portalDay(new Date(Math.min(...page.map(({ at }) => at))));
+    const logName = new RegExp(`-${id}(?:_[a-f0-9-]+)?\\.jsonl$`, 'i');
+    const file = logsSince(new Date(midnight(addCalendarDays(first, -1)))).files
+      .find((candidate) => logName.test(basename(candidate.path)));
+    if (file) {
+      let current = '';
+      await scanFile(file, undefined, 768 * 1024 * 1024, (line) => {
+        if (!/"(?:task_started|task_complete|turn_aborted|turn_context|user_message|UserMessage|AgentMessage)"/.test(line)) return null;
+        let event: Record<string, unknown>;
+        try { event = object(JSON.parse(line)); } catch { return null; }
+        const data = object(event.payload);
+        const turn = typeof data.turn_id === 'string' ? data.turn_id : current;
+        if (event.type === 'turn_context' || event.type === 'event_msg' && data.type === 'task_started') current = turn;
+        if (event.type !== 'event_msg') return null;
+        const item = object(data.item);
+        const target = wanted.get(turn);
+        if (target) {
+          if (data.type === 'user_message' && !target.question) target.question = recordedMessage(data.message);
+          if (data.type === 'item_completed' && item.type === 'UserMessage' && !target.question) target.question = recordedMessage(item.content);
+          if (data.type === 'item_completed' && item.type === 'AgentMessage' && ['final_answer', 'finalAnswer'].includes(String(item.phase))) {
+            target.answer = recordedMessage(item.content) || target.answer;
+          }
+          if (data.type === 'task_complete' && !target.answer) target.answer = recordedMessage(data.last_agent_message);
+        }
+        if ((data.type === 'task_complete' || data.type === 'turn_aborted') && turn === current) current = '';
+        return null;
+      }).catch(() => undefined);
+    } else if (provider !== 'codex') {
+      await readAntigravityQA(id, wanted);
     }
-    if ((data.type === 'task_complete' || data.type === 'turn_aborted') && turn === current) current = '';
-    return null;
-  }).catch(() => undefined);
+  }
   return { items: page.map(({ id, at }) => {
     const item = wanted.get(id)!;
     return { id, at, question: displayExcerpt(item.question), answer: displayExcerpt(item.answer) };

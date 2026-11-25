@@ -1,3 +1,4 @@
+import type { AgentProvider } from './agents.ts';
 import type { ExperimentArchive, ExperimentBoard, ExperimentGroup, ExperimentJob, ExperimentRequest, ExperimentServer } from './experiment-console.ts';
 
 export type ExperimentRecord = { key: string } & (
@@ -59,6 +60,7 @@ interface GroupIdentity {
   title: string;
   kind: 'saved' | 'conversation' | 'ungrouped';
   conversationId?: string;
+  conversationProvider?: AgentProvider;
   group?: ExperimentGroup;
 }
 
@@ -70,14 +72,14 @@ export interface ExperimentRecordGroup extends GroupIdentity {
 
 function fallbackGroup(board: ExperimentBoard, record: ExperimentRecord): GroupIdentity {
   const reference = board.codexReferences?.[record.key];
-  if (!reference) return { key: 'ungrouped', title: '待关联 Codex 会话', kind: 'ungrouped' };
+  if (!reference) return { key: 'ungrouped', title: '待关联 Agent 会话', kind: 'ungrouped' };
   return { key: 'conversation:' + reference.conversationId, title: reference.title,
-    kind: 'conversation', conversationId: reference.conversationId };
+    kind: 'conversation', conversationId: reference.conversationId, conversationProvider: reference.provider ?? 'codex' };
 }
 
 export function groupExperimentRecords(board: ExperimentBoard, records: ExperimentRecord[], includeEmpty = false) {
   const saved = new Map(board.groups.map((group) => [group.id, { key: 'group:' + group.id, title: group.conversationTitle || group.title,
-    kind: 'saved', conversationId: group.conversationId ?? undefined, group }] as const));
+    kind: 'saved', conversationId: group.conversationId ?? undefined, conversationProvider: group.conversationProvider, group }] as const));
   const groups = new Map<string, ExperimentRecordGroup>();
   function collect(identity: GroupIdentity) {
     const existing = groups.get(identity.key);

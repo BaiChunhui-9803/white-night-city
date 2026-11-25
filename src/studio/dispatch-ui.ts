@@ -1,4 +1,5 @@
 import '../styles/dispatch.css';
+import { agentConversationHref, agentLabel, parseAgentFilter, type AgentFilter, type AgentProvider } from '../data/agents';
 import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, validDay,
   type AgendaItem, type Dates, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
 import type { WorkReport } from '../data/dispatch-work';
@@ -47,8 +48,15 @@ export function mountDispatch(board: HTMLElement) {
       <div class="dispatch-activity-git" data-git-activity></div>
     </div>
     <div class="dispatch-toolbar">
-      <h3 class="dispatch-codex-heading" data-codex-heading>Codex activity</h3>
-      <form class="dispatch-range" aria-label="Codex date range">
+      <div class="dispatch-heading-bar" data-codex-heading>
+        <h3 class="dispatch-codex-heading" data-agent-heading-title>Agent activity</h3>
+        <div class="dispatch-agent-filter" role="group" aria-label="Filter agent activity">
+          <button type="button" data-dispatch-agent="all" class="dispatch-button" aria-pressed="true">All agents</button>
+          <button type="button" data-dispatch-agent="codex" class="dispatch-button" aria-pressed="false">Codex</button>
+          <button type="button" data-dispatch-agent="antigravity" class="dispatch-button" aria-pressed="false">Antigravity</button>
+        </div>
+      </div>
+      <form class="dispatch-range" aria-label="Agent date range">
         <div class="dispatch-period-nav" role="group" aria-label="Biweekly period navigation">
           <button type="button" data-period-previous class="dispatch-button" aria-label="Previous biweekly period" disabled></button>
           <button type="button" data-range-preset class="dispatch-button">Current biweekly period</button>
@@ -71,6 +79,7 @@ export function mountDispatch(board: HTMLElement) {
   const attendanceHost = frame.querySelector<HTMLElement>('[data-attendance]')!;
   const gitHost = frame.querySelector<HTMLElement>('[data-git-activity]')!;
   const codexHeading = frame.querySelector<HTMLElement>('[data-codex-heading]')!;
+  const codexHeadingTitle = frame.querySelector<HTMLElement>('[data-agent-heading-title]')!;
   const monthTools = frame.querySelector<HTMLElement>('[data-training-month]')!;
   const actions = frame.querySelector<HTMLElement>('.dispatch-actions')!;
   const status = frame.querySelector<HTMLElement>('.dispatch-status')!;
@@ -92,6 +101,7 @@ export function mountDispatch(board: HTMLElement) {
     && dateCount({ from: requestedFrom, to: requestedTo }) <= 366;
   let codexRange: CodexRange = requestedPeriod !== undefined ? { kind: 'period', id: requestedPeriod }
     : hasCustomDates ? { kind: 'dates', dates: { from: requestedFrom, to: requestedTo } } : { kind: 'current' };
+  let agentFilter: AgentFilter = parseAgentFilter(view.get('agent'));
   let codexDates: Dates = codexRange.kind === 'dates' ? codexRange.dates : activeBiweeklyPeriod(new Map(), now);
   const initialView = view.get('view');
   let panel: Panel = initialView === 'training' || initialView === 'agenda' ? initialView : 'activity';
@@ -112,7 +122,7 @@ export function mountDispatch(board: HTMLElement) {
   let trainingConfigured = false;
   let workSequence = 0;
   let directionRevision = 0;
-  const personal = createDirections(frame, request, updateDirectionFields, say);
+  const personal = createDirections(frame, request, updateDirectionFields, say, () => agentFilter);
   const workAnalysis = createWorkAnalysis(personal.progress);
   let workForRelay: { period: BiweeklyPeriod; report: WorkReport } | undefined;
   let gitView: ReturnType<typeof mountDispatchGit> | undefined;
@@ -149,13 +159,22 @@ export function mountDispatch(board: HTMLElement) {
     const dates = panel === 'activity' && codexRange.kind === 'dates' ? codexRange.dates : null;
     setPageQuery({ view: panel, month: panel === 'training' ? trainingMonth : panel === 'agenda' ? agendaMonth : null,
       from: dates?.from ?? null, to: dates?.to ?? null,
-      period: panel === 'activity' && codexRange.kind === 'period' ? String(codexRange.id) : null });
+      period: panel === 'activity' && codexRange.kind === 'period' ? String(codexRange.id) : null,
+      agent: panel === 'activity' && agentFilter !== 'all' ? agentFilter : null });
   }
 
   function rangeParameters(): Record<string, string> {
-    if (codexRange.kind === 'period') return { period: String(codexRange.id) };
-    if (codexRange.kind === 'dates') return { ...codexRange.dates };
-    return {};
+    const base: Record<string, string> = codexRange.kind === 'period' ? { period: String(codexRange.id) }
+      : codexRange.kind === 'dates' ? { ...codexRange.dates } : {};
+    if (agentFilter !== 'all') base.agent = agentFilter;
+    return base;
+  }
+
+  function updateAgentNavigation() {
+    codexHeadingTitle.textContent = agentFilter === 'all' ? 'Agent activity' : agentLabel(agentFilter) + ' activity';
+    for (const button of codexHeading.querySelectorAll<HTMLButtonElement>('[data-dispatch-agent]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.dispatchAgent === agentFilter));
+    }
   }
 
   function browsingPeriod() {
@@ -222,6 +241,7 @@ export function mountDispatch(board: HTMLElement) {
     updateRelay();
     workAnalysis.pending(period);
     const query = new URLSearchParams({ view: 'work-analysis', from: period.from, to: period.to });
+    if (agentFilter !== 'all') query.set('agent', agentFilter);
     if (force) query.set('refresh', '1');
     const current = () => !lifetime.signal.aborted && panel === 'activity' && ticket === workSequence && sameRange(state?.selectedPeriod, period);
     try {
@@ -252,12 +272,20 @@ export function mountDispatch(board: HTMLElement) {
   function updateCodexScan(reviewed: DispatchState['reviewed']) {
     const note = content.querySelector('.dispatch-scan-note');
     if (!note) return;
-    const control = policy('codex-sessions');
-    const mode = control.enabled ? 'Every ' + refreshLabel(control.seconds) + ' on the local service' : 'Automatic check off';
+    const codexPolicy = policy('codex-sessions');
+    const antigravityPolicy = policy('antigravity-sessions');
+    const enabled = agentFilter === 'codex' ? codexPolicy.enabled
+      : agentFilter === 'antigravity' ? antigravityPolicy.enabled
+        : codexPolicy.enabled || antigravityPolicy.enabled;
+    const seconds = agentFilter === 'codex' ? codexPolicy.seconds
+      : agentFilter === 'antigravity' ? antigravityPolicy.seconds
+        : Math.min(...[codexPolicy, antigravityPolicy].filter((item) => item.enabled).map((item) => item.seconds), codexPolicy.seconds);
+    const mode = enabled ? 'Every ' + refreshLabel(seconds) + ' on the local service' : 'Automatic check off';
+    const waitingLabel = agentFilter === 'all' ? 'Waiting for saved agent sessions' : 'Waiting for saved ' + agentLabel(agentFilter) + ' sessions';
     note.textContent = reviewed
       ? 'Last check ' + beijingTime.format(new Date(reviewed.at)) + ' · ' + reviewed.files + ' local files'
         + (reviewed.limited ? ' · Partial scan' : '') + ' · ' + mode
-      : 'Waiting for saved Codex sessions · ' + mode;
+      : waitingLabel + ' · ' + mode;
   }
 
   async function load({ background = false } = {}) {
@@ -333,8 +361,9 @@ export function mountDispatch(board: HTMLElement) {
   }
 
   function syncCodex() {
+    const label = agentFilter === 'all' ? 'agent' : agentLabel(agentFilter);
     void act<{ files: number; turns: number; partial: boolean }>({ action: 'sync-codex', ...rangeParameters() },
-      'Checking saved Codex sessions…',
+      'Checking saved ' + label + ' sessions…',
       (result) => result.files + ' files checked · ' + result.turns + ' turns read'
         + (result.partial ? ' · Partial scan' : ''));
   }
@@ -395,10 +424,14 @@ export function mountDispatch(board: HTMLElement) {
       }
       const rows = table.createTBody();
       for (const task of tasks) {
+        const provider: AgentProvider = task.provider ?? 'codex';
         const row = rows.insertRow();
+        const badge = element('span', 'dispatch-agent-badge', agentLabel(provider));
+        badge.dataset.agent = provider;
         const title = element('a', '', task.title);
-        title.href = 'codex://threads/' + task.id;
-        row.insertCell().append(title);
+        title.href = agentConversationHref(task.id, provider);
+        title.title = agentLabel(provider) + ' · ' + task.id;
+        row.insertCell().append(badge, ' ', title);
         row.insertCell().append(element('small', '', activityTotals(task)));
         const cell = row.insertCell();
         if (task.lastActive && Number.isFinite(task.lastActive)) {
@@ -501,6 +534,7 @@ export function mountDispatch(board: HTMLElement) {
     toolbar.hidden = panel === 'agenda';
     codexHeading.hidden = !activity;
     datesForm.hidden = !activity;
+    if (activity) updateAgentNavigation();
     if (activity) updatePeriodNavigation();
     if (activity) gitView?.setPeriod(state?.selectedPeriod);
     monthTools.hidden = panel !== 'training';
@@ -509,7 +543,7 @@ export function mountDispatch(board: HTMLElement) {
     }
     actions.replaceChildren();
     updateRelay();
-    if (activity) actions.append(makeButton('Sync Codex', syncCodex, true), sendCodex);
+    if (activity) actions.append(makeButton(agentFilter === 'all' ? 'Sync agents' : 'Sync ' + agentLabel(agentFilter), syncCodex, true), sendCodex);
     if (panel === 'training') trainingToolbar();
     tickAgenda = undefined;
     content.replaceChildren();
@@ -554,6 +588,18 @@ export function mountDispatch(board: HTMLElement) {
   periodArrow(nextPeriod, 1, 'Next biweekly period', () => stepPeriod(1));
   periodArrowKeys(previousPeriod.parentElement!, previousPeriod, nextPeriod);
   currentPeriod.addEventListener('click', () => selectCodexRange({ kind: 'current' }, 'Loading current biweekly period…'));
+  for (const button of codexHeading.querySelectorAll<HTMLButtonElement>('[data-dispatch-agent]')) {
+    button.addEventListener('click', () => {
+      const next = parseAgentFilter(button.dataset.dispatchAgent);
+      if (next === agentFilter) return;
+      agentFilter = next;
+      sendCodex.disabled = true;
+      updateAgentNavigation();
+      updateAddress();
+      render();
+      refresh('Loading ' + (agentFilter === 'all' ? 'agent' : agentLabel(agentFilter)) + ' activity…');
+    });
+  }
   const refreshVisiblePanel = () => {
     if (document.visibilityState !== 'visible') return;
     if (panel === 'agenda') tickAgenda?.();

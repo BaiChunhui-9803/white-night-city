@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
-import { ownedRepository, repositoryKey, type RepositoryCommitReceipt, type RepositoryPushReply, type RepositoryRemoteBranch } from '../data/repository-catalog.ts';
+import { ownedRepository, repositoryKey, type RepositoryCommitReceipt, type RepositoryPushReply, type RepositoryRemoteBranch,
+  type RepositorySyncReply } from '../data/repository-catalog.ts';
 import { parseRepositoryStatus, repositoryStatusArgs, runGit } from '../db/local-git.ts';
 import { gitHubRepository } from '../db/registered-repositories.ts';
 import { clearRepositoryBranch, findRepositoryCheckout, readLocalRepositoryCatalog, saveRepositoryBranch } from '../db/repository-catalog.ts';
@@ -52,30 +53,42 @@ function rejectedCommit(error: unknown) {
 type CheckoutGit = (args: string[], timeout?: number) => Promise<string>;
 const inCheckout = (checkout: string, run = runGit): CheckoutGit => (args, timeout) => run(['-C', checkout, ...args], undefined, timeout);
 
-async function resolvePushTarget(repository: string, expectedBranch: string, git: CheckoutGit) {
-  const key = repositoryKey(repository);
+async function checkCheckoutRepository(repository: string, git: CheckoutGit) {
   const origin = await git(['config', '--get', 'remote.origin.url']).catch(() => '');
-  if (gitHubRepository(origin) !== key) throw new RepositoryPushError('The local checkout no longer matches this repository.');
-  const localRef = (await git(['symbolic-ref', '--quiet', 'HEAD']).catch(() => '')).trim();
-  if (!localRef.startsWith(branchPrefix)) throw new RepositoryPushError('Switch to a local branch before pushing.');
-  const branch = localRef.slice(branchPrefix.length);
-  if (branch !== expectedBranch) throw new RepositoryPushError('The checked-out branch changed. Review the updated branch before pushing.');
+  if (gitHubRepository(origin) !== repositoryKey(repository)) throw new RepositoryPushError('The local checkout no longer matches this repository.');
+}
 
-  const refs = await git(['for-each-ref', '--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)', '--', localRef]).catch(() => '');
-  const [verifiedRef, trackedRemote, trackedBranch] = refs.trimEnd().split('\0');
-  if (verifiedRef !== localRef) throw new RepositoryPushError('Create a commit on this branch before pushing.');
+const checkedOutRef = (git: CheckoutGit) => git(['symbolic-ref', '--quiet', 'HEAD']).then((ref) => ref.trim(), () => '');
+
+async function resolveBranchTarget(branch: string, git: CheckoutGit) {
+  const localRef = branchPrefix + branch;
+  const refs = await git(['for-each-ref', '--format=%(refname)%00%(objectname)%00%(upstream:remotename)%00%(upstream:remoteref)', '--', localRef]);
+  const [verifiedRef, localSha, trackedRemote, trackedBranch] = refs.trimEnd().split('\0');
+  if (verifiedRef !== localRef || !/^[a-f0-9]{40}$/.test(localSha)) {
+    throw new RepositoryPushError('Choose an existing local branch with a commit.');
+  }
   const remote = trackedRemote || 'origin';
   const targetRef = trackedBranch || localRef;
   if (!targetRef.startsWith(branchPrefix) || (!!trackedRemote !== !!trackedBranch)) {
     throw new RepositoryPushError('The configured upstream must point to a branch in this repository.');
   }
-  const destinations = (await git(['remote', 'get-url', '--push', '--all', '--', remote]).catch(() => '')).trim();
-  if (!destinations || destinations.split(/\r?\n/).some((url) => gitHubRepository(url) !== key)) {
+  return { branch, localRef, localSha, remote, targetRef, trackedRemote };
+}
+
+type BranchTarget = Awaited<ReturnType<typeof resolveBranchTarget>>;
+
+async function resolvePushTarget(repository: string, expectedBranch: string, git: CheckoutGit) {
+  await checkCheckoutRepository(repository, git);
+  const localRef = await checkedOutRef(git);
+  if (!localRef.startsWith(branchPrefix)) throw new RepositoryPushError('Switch to a local branch before pushing.');
+  if (localRef !== branchPrefix + expectedBranch) throw new RepositoryPushError('The checked-out branch changed. Review the updated branch before pushing.');
+
+  const target = await resolveBranchTarget(expectedBranch, git);
+  const destinations = (await git(['remote', 'get-url', '--push', '--all', '--', target.remote]).catch(() => '')).trim();
+  if (!destinations || destinations.split(/\r?\n/).some((url) => gitHubRepository(url) !== repositoryKey(repository))) {
     throw new RepositoryPushError('The configured push destination does not match this GitHub repository.');
   }
-  const localSha = (await git(['rev-parse', '--verify', localRef]).catch(() => '')).trim();
-  if (!/^[a-f0-9]{40}$/.test(localSha)) throw new RepositoryPushError('Git could not read the local branch commit.');
-  return { branch, localRef, localSha, remote, targetRef, trackedRemote, destinations: destinations.split(/\r?\n/) };
+  return { ...target, destinations: destinations.split(/\r?\n/) };
 }
 
 type PushTarget = Awaited<ReturnType<typeof resolvePushTarget>>;
@@ -94,7 +107,7 @@ async function fetchRemoteBranches(repository: string, remote: string, git: Chec
   }
 }
 
-async function checkCommitCheckout(target: PushTarget, git: CheckoutGit) {
+async function checkCommitCheckout(target: BranchTarget, git: CheckoutGit) {
   const status = await git([...repositoryStatusArgs]).then(parseRepositoryStatus)
     .catch(() => { throw new RepositoryPushError('Git could not read the working tree. Refresh the repository and retry.'); });
   if (status.summary.branch !== target.branch || status.head !== target.localSha) {
@@ -103,30 +116,39 @@ async function checkCommitCheckout(target: PushTarget, git: CheckoutGit) {
   return status;
 }
 
-async function syncCheckedOutBranch(repository: string, target: PushTarget, git: CheckoutGit) {
-  await fetchRemoteBranches(repository, target.remote, git);
-  const status = await checkCommitCheckout(target, git);
+async function planFastForward(target: BranchTarget, git: CheckoutGit) {
   const branch = target.targetRef.slice(branchPrefix.length), upstream = target.remote + '/' + branch;
   const remoteTip = (await git(['rev-parse', '--verify', '--quiet', 'refs/remotes/' + upstream]).catch(() => '')).trim();
   if (!remoteTip) {
-    if (target.trackedRemote) throw new RepositoryPushError('The tracked branch ' + upstream + ' is gone on GitHub. Review the branch before publishing it again.');
-    return { target, status, fastForwarded: 0 };
+    if (target.trackedRemote) throw new RepositoryPushError('The tracked branch ' + upstream + ' is gone on GitHub. Review its upstream configuration.');
+    return { upstream, remoteTip: target.localSha, behind: 0 };
   }
-  if (remoteTip === target.localSha) return { target, status, fastForwarded: 0 };
+  if (remoteTip === target.localSha) return { upstream, remoteTip, behind: 0 };
 
   const difference = (await git(['rev-list', '--left-right', '--count', target.localSha + '...' + remoteTip]).catch(() => '')).trim();
   const counts = /^(\d+)\s+(\d+)$/.exec(difference);
-  if (!counts) throw new RepositoryPushError('Git could not compare the checked-out branch with ' + upstream + '.');
+  if (!counts) throw new RepositoryPushError('Git could not compare ' + target.branch + ' with ' + upstream + '.');
   const ahead = Number(counts[1]), behind = Number(counts[2]);
-  if (!behind) return { target, status, fastForwarded: 0 };
-  if (ahead) {
-    throw new RepositoryPushError('The current branch has diverged from ' + upstream + ' (' + ahead + ' ahead, ' + behind
-      + ' behind). Reconcile the branches in Git before committing and pushing.');
+  if (ahead && behind) {
+    throw new RepositoryPushError(target.branch + ' has diverged from ' + upstream + ' (' + ahead + ' ahead, ' + behind
+      + ' behind). Reconcile the branches in Git before updating.');
   }
+  return { upstream, remoteTip, behind };
+}
+
+async function fastForwardWorkingTree(git: CheckoutGit, upstream: string, remoteTip: string) {
   try { await git(['merge', '--ff-only', '--no-autostash', '--no-edit', remoteTip], 30_000); }
   catch {
     throw new RepositoryPushError('Git could not fast-forward to ' + upstream + '. Review local changes that overlap the remote update before retrying.');
   }
+}
+
+async function syncCheckedOutBranch(repository: string, target: PushTarget, git: CheckoutGit) {
+  await fetchRemoteBranches(repository, target.remote, git);
+  const { upstream, remoteTip, behind } = await planFastForward(target, git);
+  const status = await checkCommitCheckout(target, git);
+  if (!behind) return { target, status, fastForwarded: 0 };
+  await fastForwardWorkingTree(git, upstream, remoteTip);
   const synced = { ...target, localSha: remoteTip };
   return { target: synced, status: await checkCommitCheckout(synced, git), fastForwarded: behind };
 }
@@ -177,11 +199,7 @@ export async function pushCheckedOutBranch(repository: string, checkout: string,
 
 const operationMarkers = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer'];
 
-export async function commitAndPushCheckedOutBranch(repository: string, checkout: string, expectedBranch: string, run = runGit) {
-  const git = inCheckout(checkout, run);
-  let target = await resolvePushTarget(repository, expectedBranch, git);
-  let createdCommit: RepositoryCommitReceipt | undefined;
-  let fastForwarded = 0;
+async function checkCheckoutReady(target: BranchTarget, git: CheckoutGit) {
   const [initial, markers] = await Promise.all([
     checkCommitCheckout(target, git),
     git(['rev-parse', '--path-format=absolute', ...operationMarkers.flatMap((marker) => ['--git-path', marker])]),
@@ -190,8 +208,16 @@ export async function commitAndPushCheckedOutBranch(repository: string, checkout
     throw new RepositoryPushError('Git could not check for a pending operation in this checkout.');
   });
   if (initial.workingTree.conflicts || markers.trim().split(/\r?\n/).some((path) => existsSync(path))) {
-    throw new RepositoryPushError('Finish the in-progress Git operation and resolve any conflicts before committing and pushing.');
+    throw new RepositoryPushError('Finish the in-progress Git operation and resolve any conflicts before updating the branch.');
   }
+}
+
+export async function commitAndPushCheckedOutBranch(repository: string, checkout: string, expectedBranch: string, run = runGit) {
+  const git = inCheckout(checkout, run);
+  let target = await resolvePushTarget(repository, expectedBranch, git);
+  let createdCommit: RepositoryCommitReceipt | undefined;
+  let fastForwarded = 0;
+  await checkCheckoutReady(target, git);
   try {
     const synced = await syncCheckedOutBranch(repository, target, git);
     target = synced.target;
@@ -285,6 +311,46 @@ export async function fetchRepository(repository: unknown, run = runGit) {
   updating.add(key);
   try {
     await fetchRemoteBranches(repository, 'origin', inCheckout(checkout.path, run));
+  } finally { updating.delete(key); }
+}
+
+export async function syncRepositoryBranch(repository: unknown, branch: unknown, run = runGit): Promise<RepositorySyncReply> {
+  if (!ownedRepository(repository) || typeof branch !== 'string' || !branch) {
+    throw new RepositoryPushError('Choose a repository and a local branch.', 400);
+  }
+  const key = repositoryKey(repository);
+  if (updating.has(key)) throw new RepositoryPushError('Git is already updating this repository.');
+  const checkout = findRepositoryCheckout(repository);
+  if (!checkout) throw new RepositoryPushError('This repository needs a verified local checkout before it can be synced.', 404);
+  updating.add(key);
+  try {
+    const git = inCheckout(checkout.path, run);
+    await checkCheckoutRepository(repository, git);
+    const target = await resolveBranchTarget(branch, git);
+    if (!target.trackedRemote) throw new RepositoryPushError('Configure a GitHub upstream for ' + branch + ' before syncing.');
+    await fetchRemoteBranches(repository, target.remote, git);
+    const { upstream, remoteTip, behind } = await planFastForward(target, git);
+    const readHead = () => git(['rev-parse', '--verify', target.localRef]).then((sha) => sha.trim(), () => '');
+    if (await readHead() !== target.localSha) throw new RepositoryPushError('The local branch changed. Refresh its status and retry.');
+    if (behind && await checkedOutRef(git) === target.localRef) {
+      await checkCheckoutReady(target, git);
+      await fastForwardWorkingTree(git, upstream, remoteTip);
+    } else if (behind) {
+      try {
+        // A non-forced fetch into refs/heads rejects divergent updates and branches checked out in another worktree.
+        await git(['fetch', '--atomic', '--no-force', '--no-prune', '--no-prune-tags', '--no-tags', '--no-recurse-submodules',
+          '--no-write-fetch-head', '--refmap=', '--', '.', remoteTip + ':' + target.localRef], 30_000);
+      } catch (error) {
+        if (/checked out/i.test(gitFailure(error).detail)) {
+          throw new RepositoryPushError(branch + ' is checked out in another worktree. Update it from that worktree.');
+        }
+        throw new RepositoryPushError('Git could not fast-forward ' + branch + ' to ' + upstream + '. Refresh its status and retry.');
+      }
+    }
+    const head = await readHead();
+    if (head !== (behind ? remoteTip : target.localSha)) throw new RepositoryPushError('Git could not confirm the new local branch tip.');
+    const catalog = await readLocalRepositoryCatalog().catch(() => undefined);
+    return { target: upstream, head, fastForwarded: behind, catalog };
   } finally { updating.delete(key); }
 }
 

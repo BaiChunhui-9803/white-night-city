@@ -5,12 +5,12 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { addTimelineEntry, readCity, readPhoto, saveBuildingLayout } from '../src/db/content.ts';
-import { commitTime, githubCommits, recentRepositoryDays, savedRepositoryCommitWindow, updateAge, updateBands, validCommit } from '../src/data/repository-activity.ts';
+import { commitDay, commitTime, githubCommits, recentRepositoryDays, savedRepositoryCommitWindow, updateAge, updateBands, validCommit } from '../src/data/repository-activity.ts';
 import { experimentPanelTimeline, fetchGithubRepositories, rankRepositoryActivity, repositoryKey, repositorySectionsFor } from '../src/data/repository-catalog.ts';
 import { changeRepositorySections, readLocalRepositoryCatalog, readRepositoryCatalog, saveRepositoryBranch, saveRepositorySections } from '../src/db/repository-catalog.ts';
 import { cityRepository } from '../src/db/registered-repositories.ts';
 import { readLocalMergeSummary, readRepositoryStatus, runGit } from '../src/db/local-git.ts';
-import { commitAndPushCheckedOutBranch, fetchRepository, pushCheckedOutBranch } from '../src/studio/repository-push.ts';
+import { commitAndPushCheckedOutBranch, fetchRepository, pushCheckedOutBranch, syncRepositoryBranch } from '../src/studio/repository-push.ts';
 import { inspectRepositoryBranches } from '../src/studio/repository-branches.ts';
 import { readRepositoryGraph } from '../src/studio/repository-graph.ts';
 import { githubIncludedCommits } from '../src/data/repository-branches.ts';
@@ -18,6 +18,7 @@ import { sceneHash } from '../src/data/interiors.ts';
 import { setAgenda } from '../src/studio/dispatch-db.ts';
 import { buildModuleReport, readModuleCatalog } from '../src/studio/module-catalog.ts';
 import { moduleReportTex } from '../src/studio/module-report-export.ts';
+import { buildExperimentHub } from '../src/studio/experiment-hub.ts';
 
 const scratch = resolve('work');
 mkdirSync(scratch, { recursive: true });
@@ -47,6 +48,7 @@ assert.ok(activity.commits.every(validCommit));
 const sampleDate = activity.commits[0].date;
 const sampleTime = Date.parse(sampleDate);
 assert.match(commitTime(sampleDate), /19 Nov 2026,? 10:10/);
+assert.equal(commitDay('2024-12-31T16:01:00Z'), '1 Jan 2025');
 for (const [index, band] of updateBands.entries()) {
   if (!Number.isFinite(band.maximum)) continue;
   assert.equal(updateAge(sampleDate, sampleTime + band.maximum).color, band.color);
@@ -104,6 +106,8 @@ const samples = [
     commitDates: ['2026-11-22T01:00:00Z'] } }),
   observed('fresh', '2026-11-22T21:00:00Z'),
   observed('historical', '2026-09-25T03:00:00Z'),
+  observed('older', '2026-08-25T03:00:00Z'),
+  observed('SC2BA', '2024-03-24T02:10:17Z'),
   observed('retired', '2026-11-22T22:00:00Z'),
   observed('unknown', null),
 ];
@@ -112,9 +116,32 @@ const sampleHistory = new Map([['baichunhui-9803/frequent', [
 ]]]);
 const ranks = (sections) => rankRepositoryActivity(samples, sections, sampleHistory, Date.parse('2026-11-23T00:00:00Z'))
   .filter(({ activeRank }) => activeRank !== undefined).sort((a, b) => a.activeRank - b.activeRank).map(({ name }) => name);
-assert.deepEqual(ranks({ 'baichunhui-9803/retired': ['archived'] }), ['frequent', 'local', 'fresh']);
+assert.deepEqual(ranks({ 'baichunhui-9803/retired': ['archived'] }), ['frequent', 'local', 'fresh', 'historical', 'SC2BA']);
 assert.deepEqual(ranks({ 'baichunhui-9803/retired': ['archived'], 'baichunhui-9803/local': ['pinned', 'archived'] }),
-  ['frequent', 'fresh', 'historical']);
+  ['frequent', 'fresh', 'historical', 'older', 'SC2BA']);
+assert.deepEqual(ranks({ 'baichunhui-9803/retired': ['archived'], 'baichunhui-9803/sc2ba': ['archived'] }),
+  ['frequent', 'local', 'fresh', 'historical', 'older']);
+const pendingSamples = [
+  observed('clean-recent', '2026-11-22T12:00:00Z'),
+  observed('dirty-local', '2026-11-22T08:00:00Z', {
+    work: {
+      committed: { count: 2, source: 'local' },
+      days: {},
+      pending: { files: 18, staged: 0, unstaged: 4, untracked: 14, conflicts: 0, ahead: 2 },
+      pendingUpdatedAt: '2026-11-22T23:30:00Z',
+    },
+  }),
+];
+const pendingRanked = rankRepositoryActivity(pendingSamples, {}, new Map(), Date.parse('2026-11-23T00:00:00Z'))
+  .filter(({ activeRank }) => activeRank !== undefined).sort((a, b) => a.activeRank - b.activeRank).map(({ name }) => name);
+assert.deepEqual(pendingRanked, ['dirty-local', 'clean-recent'], 'Local uncommitted and unpushed work boosts active ranking.');
+assert.ok(experimentPanelTimeline(catalog).some(({ id }) => id === 'sc2ba-lab'));
+const hrlHub = buildExperimentHub('hrl-imcbs-state-encoding');
+const sc2baHub = buildExperimentHub('sc2ba-lab');
+assert.equal(hrlHub.projectId, 'hrl-imcbs-state-encoding');
+assert.ok(hrlHub.batches.length >= 2);
+assert.equal(sc2baHub.projectId, 'sc2ba-lab');
+assert.ok(sc2baHub.batches.length >= 5);
 
 const now = new Date().toISOString();
 writeFileSync(join(temporary.path, 'github-registered-repositories.json'), JSON.stringify({
@@ -387,6 +414,7 @@ git('switch', '-q', 'main');
 writeFileSync(join(checkout, 'tracked file.txt'), 'local edit to preserve\n');
 const beforeOverlap = git('diff', '--', 'tracked file.txt');
 await assert.rejects(commitAndPushCheckedOutBranch(cityRepository, checkout, 'main', pushThroughFixture), /overlap the remote update/);
+await assert.rejects(syncRepositoryBranch(cityRepository, 'main', pushThroughFixture), /overlap the remote update/);
 assert.equal(git('rev-parse', 'HEAD'), synced.createdCommit.sha);
 assert.equal(git('diff', '--', 'tracked file.txt'), beforeOverlap);
 assert.equal(git('diff', '--cached', '--name-only'), '');
@@ -399,6 +427,43 @@ await assert.rejects(commitAndPushCheckedOutBranch(cityRepository, checkout, 'ma
 assert.equal(git('rev-parse', 'HEAD'), diverged);
 assert.equal(git('status', '--short'), '?? uncommitted.txt');
 assert.equal(await remoteGit('rev-parse', 'refs/heads/main'), remoteEdit);
+
+const sentBeforeSync = sent;
+await assert.rejects(syncRepositoryBranch(cityRepository, 'main', pushThroughFixture), /has diverged.*1 ahead, 1 behind/);
+assert.equal(git('rev-parse', 'HEAD'), diverged);
+git('branch', '--track', 'update-target', 'origin/main');
+git('update-ref', 'refs/heads/update-target', synced.createdCommit.sha);
+const pendingSync = (await readLocalMergeSummary(fixtureGit)).branches.find(({ name }) => name === 'update-target');
+assert.equal(pendingSync.upstream, 'origin/main');
+assert.equal(pendingSync.upstreamFastForward, true);
+
+const linkedCheckout = join(temporary.path, 'linked-sync-checkout');
+git('worktree', 'add', '-q', linkedCheckout, 'update-target');
+try {
+  await assert.rejects(syncRepositoryBranch(cityRepository, 'update-target', pushThroughFixture), /checked out in another worktree/);
+  assert.equal(git('rev-parse', 'refs/heads/update-target'), synced.createdCommit.sha);
+} finally { git('worktree', 'remove', linkedCheckout); }
+
+const updatedLocal = await syncRepositoryBranch(cityRepository, 'update-target', pushThroughFixture);
+assert.deepEqual({ head: updatedLocal.head, target: updatedLocal.target, behind: updatedLocal.fastForwarded },
+  { head: remoteEdit, target: 'origin/main', behind: 1 });
+assert.equal(git('rev-parse', 'refs/heads/update-target'), remoteEdit);
+assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'main');
+assert.equal(git('rev-parse', 'HEAD'), diverged);
+assert.equal(git('status', '--short'), '?? uncommitted.txt');
+const currentSync = await syncRepositoryBranch(cityRepository, 'update-target', pushThroughFixture);
+assert.equal(currentSync.fastForwarded, 0);
+const updatedSummary = currentSync.catalog.repositories.find(({ repository }) => repository === cityRepository).localMerge;
+assert.equal(updatedSummary.branches.find(({ name }) => name === 'update-target').upstreamFastForward, false);
+
+git('switch', '-q', 'update-target');
+const nextRemote = git('commit-tree', 'HEAD^{tree}', '-p', remoteEdit, '-m', 'Later remote update');
+git('push', '-q', bareUrl, nextRemote + ':refs/heads/main');
+const syncedCurrent = await syncRepositoryBranch(cityRepository, 'update-target', pushThroughFixture);
+assert.equal(syncedCurrent.fastForwarded, 1);
+assert.equal(git('rev-parse', 'HEAD'), nextRemote);
+assert.equal(git('status', '--short'), '?? uncommitted.txt');
+assert.equal(sent, sentBeforeSync);
 
 const beginning = Date.parse('2026-11-16T00:00:00+08:00'), end = Date.parse('2026-11-23T23:59:59+08:00');
 const pushedAt = '2026-11-23T00:00:00Z';
@@ -449,10 +514,12 @@ assert.deepEqual(cabinet.floors[0].rooms.map((room) => room.slug), ['city-walks'
 assert.ok(initial.records.every((building) => building.floors.every((floor) => floor.rooms.length > 0)));
 const workshop = initial.records.find((building) => building.id === 'creations');
 assert.deepEqual(workshop.floors.map(({ slug, title }) => [slug, title]), [
-  ['records', 'Personal projects'], ['skills', 'Codex skills'], ['services', 'Site services'],
+  ['records', 'Personal projects'], ['skills', 'Agent skills'], ['services', 'Site services'],
 ]);
 assert.equal(workshop.floors[1].rooms[0].kind, 'skills');
-assert.deepEqual(workshop.floors[2].rooms.map(({ slug, kind }) => [slug, kind]), [['agency', 'agency'], ['biweekly', 'biweekly'], ['modules', 'module-catalog']]);
+assert.deepEqual(workshop.floors[2].rooms.map(({ slug, kind }) => [slug, kind]), [
+  ['agency', 'agency'], ['biweekly', 'biweekly'], ['modules', 'module-catalog'], ['authorization', 'authorization'],
+]);
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9dyW4AAAAASUVORK5CYII=', 'base64');
 const input = { room: 'interests/places/city-walks', date: '2026-05-08', title: 'Later entry', text: 'A caption.', alt: 'A test image', files: [png] };
@@ -498,12 +565,13 @@ for (const building of readCity().records) {
   }
 }
 assert.equal(registered.get('#studio/services/modules').access, 'Local');
+assert.equal(registered.get('#studio/services/authorization').access, 'Local');
 assert.equal(registered.get('#cabinet/places/city-walks').updated.label, 'Last saved entry');
 const reportingPeriod = catalogue.periods[0];
 const agendaTitle = '研究进度 50% & \\\\{核对}';
 setAgenda({ day: reportingPeriod.from, title: agendaTitle, notes: 'Private test-only detail' });
 const report = buildModuleReport(['agenda', 'codex'], reportingPeriod.id);
-assert.deepEqual(report.sections.map(({ title }) => title), ['Codex activity', 'Agenda']);
+assert.deepEqual(report.sections.map(({ title }) => title), ['Agent activity', 'Agenda']);
 assert.equal(report.sections[1].rows[0][0], agendaTitle);
 assert.ok(report.sections[1].updated.at > 0);
 assert.ok(!JSON.stringify(report).includes('Private test-only detail'));
@@ -518,7 +586,7 @@ try {
     DELETE FROM buildings WHERE id = 'writing';
     UPDATE floors SET title = 'Records' WHERE building_id = 'projects' AND slug = 'records';
     UPDATE floors SET title = 'My field notes' WHERE building_id = 'notes' AND slug = 'records';
-    DELETE FROM rooms WHERE workspace IN ('module-catalog','report-builder');
+    DELETE FROM rooms WHERE workspace IN ('module-catalog','report-builder','authorization');
     PRAGMA user_version = 11;
   `);
   const renamed = readCity().records;
@@ -533,7 +601,7 @@ try {
     VALUES (?,'panel',1,'Panel','','record','panels','complete')`).run(archive.floor_id);
   const entry = db.prepare('INSERT INTO timeline_entries (room_id, occurred_on, title, body) VALUES (?,?,?,?)')
     .run(room.lastInsertRowid, input.date, 'Legacy panel entry', '');
-  db.exec("DELETE FROM buildings WHERE id = 'writing'; DELETE FROM rooms WHERE workspace IN ('biweekly','module-catalog'); PRAGMA user_version = 7");
+  db.exec("DELETE FROM buildings WHERE id = 'writing'; DELETE FROM rooms WHERE workspace IN ('biweekly','module-catalog','authorization'); PRAGMA user_version = 7");
   const merged = readCity().records.find(({ id }) => id === 'projects').floors[0];
   assert.deepEqual(merged.rooms.map(({ slug }) => slug), ['archive', 'servers']);
   assert.equal(db.prepare('SELECT room_id FROM timeline_entries WHERE id = ?').get(entry.lastInsertRowid).room_id, archive.id);
