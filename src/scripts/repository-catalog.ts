@@ -230,7 +230,7 @@ class RepositoryDirectory extends HTMLElement {
 
   private onWindowMessage = (event: MessageEvent) => {
     if (event.origin !== location.origin || !this.panelFrame || event.source !== this.panelFrame.contentWindow) return;
-    const data = event.data as { type?: string; theme?: unknown; fullscreen?: unknown } | null;
+    const data = event.data as { type?: string; theme?: unknown; fullscreen?: unknown; active?: unknown } | null;
     if (!data || typeof data !== 'object') return;
     if (data.type === 'wnc-panel-theme' && (data.theme === 'dark' || data.theme === 'light')) {
       this.setPanelTheme(data.theme, false);
@@ -238,6 +238,8 @@ class RepositoryDirectory extends HTMLElement {
       this.setPanelFullscreen(false);
     } else if (data.type === 'wnc-panel-toggle-fullscreen') {
       this.setPanelFullscreen(!this.panelFullscreen);
+    } else if (data.type === 'wnc-module-fullscreen' && typeof data.active === 'boolean') {
+      this.setPanelFullscreen(data.active);
     }
   };
 
@@ -651,6 +653,8 @@ class RepositoryDirectory extends HTMLElement {
       frame.title = source.title;
       frame.src = source.external ? source.embed : `${source.embed}&theme=${this.panelTheme}`;
       frame.loading = 'eager';
+      frame.allowFullscreen = true;
+      frame.setAttribute('allow', 'fullscreen');
       if (source.external) {
         frame.referrerPolicy = 'no-referrer';
         frame.sandbox.add('allow-scripts', 'allow-same-origin');

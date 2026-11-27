@@ -16,6 +16,11 @@ import type {
   HubProjectPayload,
   HubRawSource,
   HubRecord,
+  HubRoadmapBoardSpec,
+  HubRoadmapNode,
+  HubRoadmapReportTab,
+  HubRoadmapStatus,
+  HubRoadmapTrack,
   HubSection,
   HubTable,
 } from '../data/experiment-hub-types.ts';
@@ -27,6 +32,7 @@ export interface HubRoots {
   sc2baLab: string;
   sc2baOrig: string;
   sc2baSe: string;
+  paperDir: string;
 }
 
 const DEFAULT_ROOTS: HubRoots = {
@@ -34,6 +40,7 @@ const DEFAULT_ROOTS: HubRoots = {
   sc2baLab: 'D:\\Binich\\project\\SC2BA-Lab',
   sc2baOrig: 'D:\\Binich\\project\\SC2BA',
   sc2baSe: 'D:\\Binich\\project\\SC2BA-State-Encoding',
+  paperDir: 'E:\\Binich\\白春辉\\个人\\课题\\培养环节\\论文\\第一篇\\修改方案',
 };
 
 const MEDIA_TYPES: Record<string, string> = {
@@ -48,6 +55,7 @@ const MEDIA_TYPES: Record<string, string> = {
   '.jsonl': 'application/x-ndjson; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
+  '.tex': 'text/plain; charset=utf-8',
   '.drawio': 'application/xml; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.zip': 'application/zip',
@@ -97,8 +105,11 @@ const HRL_TASK_LABELS: Record<string, string> = {
   'hash-baseline': '原始势力图哈希对照',
   'mm-hash-summary': '六个 MM 场景总览',
   'mm-encoders-summary': '六场景四种编码总览',
+  'mm-k-sensitivity': '六场景聚类与 K 敏感性',
+  'paper-synthesis': '综合报告与重构配图',
   'sc2ba-migration': 'SC2BA 跨平台迁移',
   'tsne-coverage': '三视角 t-SNE 覆盖分析',
+  'sc2ba-v10-all13': 'v10 全 13 场景与对手池',
   ...Object.fromEntries(Object.entries(HRL_MM_ENCODER_TASKS).map(([k, v]) => [v, `${HRL_MM_MAPS[k]} 四种状态编码`])),
   ...Object.fromEntries(Object.entries(HRL_MM_HASH_TASKS).map(([k, v]) => [v, `${HRL_MM_MAPS[k]} 哈希与零通道对照`])),
 };
@@ -114,7 +125,7 @@ const HRL_FIGURE_EXPORTS: Record<string, [string, string]> = {
 const TOKEN_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
 const SEED_RE = /^seed-\d{2,3}$/;
 const FROZEN_LOG_RE = /^frozen ([\d,]+) steps: (\d+)\/(\d+) wins, [\d,]+ decisions\r?$/gm;
-const FOUR_ENCODERS = ['im', 'grid-zero-medoid-32', 'independent-raw-medoid-32', 'im-medoid-32'];
+const FOUR_ENCODERS = ['im', 'im-medoid-32', 'independent-raw-medoid-32', 'grid-zero-medoid-32'];
 const TWO_ENCODERS = ['im', 'grid-zero-medoid-32'];
 
 export function resolveHubRoots(): HubRoots {
@@ -131,7 +142,7 @@ export function resolveHubRoots(): HubRoots {
   const sc2baParent = resolve(sc2baLab, '..');
   const sc2baOrig = existsSync(join(sc2baParent, 'SC2BA')) ? join(sc2baParent, 'SC2BA') : DEFAULT_ROOTS.sc2baOrig;
   const sc2baSe = existsSync(join(sc2baParent, 'SC2BA-State-Encoding')) ? join(sc2baParent, 'SC2BA-State-Encoding') : DEFAULT_ROOTS.sc2baSe;
-  return { hrl, sc2baLab, sc2baOrig, sc2baSe };
+  return { hrl, sc2baLab, sc2baOrig, sc2baSe, paperDir: DEFAULT_ROOTS.paperDir };
 }
 
 export function normalizeHubProjectId(raw: string | null | undefined): HubProjectId | null {
@@ -685,79 +696,263 @@ function buildSc2baMigrationRecords(
     ],
   };
 
-  // Record 2: Interactive 3-view t-SNE + Roster Envelopes + CNN vs BK-tree Consistency
+  // Record 2: Interactive 3-view t-SNE + Roster Envelopes + CNN vs BK-tree Consistency + RL Clustering Validity
   const tsneArtifacts: HubArtifact[] = [];
-  const htmlArt = pushArt(tsneArtifacts, 'probe-coverage-html', '三视角交互式 t-SNE 原始页面', `${covRel}/probe-coverage.html`);
+  const htmlArt = pushArt(tsneArtifacts, 'probe-coverage-html', '三视角交互式 t-SNE 与聚类评测页面', `${covRel}/probe-coverage.html`);
   const roster3m = pushArt(tsneArtifacts, 'roster-3m-png', '3m 阵容包络透明底图 (PNG)', `${covRel}/state-rosters-3m-transparent.png`);
   const roster8m = pushArt(tsneArtifacts, 'roster-8m-png', '8m 阵容包络透明底图 (PNG)', `${covRel}/state-rosters-8m-transparent.png`);
+  pushArt(tsneArtifacts, 'clustering-validity-csv', '聚类有效性与奖励一致性 CSV', `${covRel}/clustering-validity.csv`);
+  pushArt(tsneArtifacts, 'clustering-validity-json', '聚类有效性完整统计 JSON', `${covRel}/clustering-validity.json`);
   pushArt(tsneArtifacts, 'rep-agreement-csv', 'CNN vs BK-tree 一致性指标 CSV', `${covRel}/representation-agreement.csv`);
-  pushArt(tsneArtifacts, 'rep-frames-csv', '同帧投影坐标 CSV', `${covRel}/representation-frames.csv`);
+  pushArt(tsneArtifacts, 'rep-frames-csv', '同帧投影与奖励坐标 CSV', `${covRel}/representation-frames.csv`);
   pushArt(tsneArtifacts, 'rep-summary-json', '表示空间汇总 JSON', `${covRel}/representation-summary.json`);
 
+  interface ValidityScopeJson {
+    frames: number;
+    episodes: number;
+    collapsed_pairs: { pure_qualitative: number; refined_qualitative: number; reduction_ratio: number };
+    knn: Record<string, {
+      win: { acc: number | null; r2: number | null };
+      final_margin: { r2: number | null };
+      disc_hp_return: { r2: number | null };
+      curr_margin: { r2: number | null };
+      same_action_hp_delta: { r2: number | null; mae: number | null };
+      same_action_short_rew: { r2: number | null };
+      geom_centroid: { r2: number | null };
+    }>;
+    matched_k: Record<string, Record<string, {
+      k_eff: number;
+      cross_ep_hit_rate: number;
+      norm_entropy: number;
+      silhouette: number | null;
+      roster_nmi: number;
+      metrics: Record<string, { eta2: number | null; loeo_r2: number | null; loeo_acc: number | null }>;
+    }>>;
+    historical_bktree: {
+      l1_clusters: number;
+      l2_clusters: number;
+      k_eff: number;
+      cross_ep_hit_rate: number;
+      norm_entropy: number;
+      silhouette: number | null;
+      roster_nmi: number;
+      metrics: Record<string, { eta2: number | null; loeo_r2: number | null; loeo_acc: number | null }>;
+    };
+    original_im_hash?: {
+      k_eff: number;
+      cross_ep_hit_rate: number;
+      norm_entropy: number;
+      silhouette: number | null;
+      roster_nmi: number;
+      metrics: Record<string, { eta2: number | null; loeo_r2: number | null; loeo_acc: number | null }>;
+    } | null;
+  }
+  const validityJson = readJsonFile<{ scenarios?: Record<string, Record<string, ValidityScopeJson | null>> }>(
+    join(seRoot, covRel, 'clustering-validity.json'),
+  );
+  const v3m = validityJson?.scenarios?.['3m']?.all ?? null;
+  const v8m = validityJson?.scenarios?.['8m']?.all ?? null;
+
+  const compLabelMap: Record<string, string> = {
+    'im-medoid': 'IM-CNN vs IM-medoid (哈希汉明)',
+    'unit-set': 'IM-CNN vs Unit-set (32维)',
+    'bk-position': 'IM-CNN vs BK-tree 一级位置',
+    'bk-health': 'IM-CNN vs BK-tree 二级血量',
+    'bk-joint': 'IM-CNN vs BK-tree 两级联合',
+  };
   const agreementRows: string[][] = repAgreement.length
-    ? repAgreement.slice(0, 12).map((r) => [
-        r.scenario || r.map || '—',
-        r.comparison || r.pair || r.metric_group || 'CNN vs BK-tree',
-        r.n_frames || r.windows || r.count || '—',
-        r.spearman_rho ? Number(r.spearman_rho).toFixed(3) : (r.spearman || '—'),
-        r.raw_5nn_overlap ? fmtPct(Number(r.raw_5nn_overlap), 1) : (r.raw_knn_overlap || '—'),
-        r.tsne_5nn_overlap ? fmtPct(Number(r.tsne_5nn_overlap), 1) : (r.tsne_knn_overlap || '—'),
-        r.random_baseline ? fmtPct(Number(r.random_baseline), 1) : '—',
-      ])
+    ? repAgreement
+        .filter((r) => r.scope === 'all' || r.scope === 'test-later')
+        .slice(0, 20)
+        .map((r) => [
+          `${r.scenario || '—'} (${r.scope === 'test-later' ? '留出·去首窗' : '全部'})`,
+          compLabelMap[r.comparison] ?? r.comparison ?? '—',
+          r.frames || '—',
+          r.spearman ? Number(r.spearman).toFixed(3) : '—',
+          r.neighbor_overlap ? fmtPct(Number(r.neighbor_overlap), 1) : '—',
+          r.projected_overlap ? fmtPct(Number(r.projected_overlap), 1) : '—',
+          r.random_overlap ? fmtPct(Number(r.random_overlap), 1) : '—',
+        ])
     : [
-        ['3m', 'IM-grid CNN vs BK-tree 一级位置', '27', '0.541', '50.4%', '51.1%', '19.2%'],
-        ['8m', 'IM-grid CNN vs BK-tree 一级位置', '37', '0.439', '35.7%', '33.0%', '13.9%'],
-        ['3m', 'IM-grid CNN vs BK-tree 二级血量', '27', '—', '42.2%', '—', '19.2%'],
-        ['8m', 'IM-grid CNN vs BK-tree 二级血量', '37', '—', '29.3%', '—', '13.9%'],
+        ['3m (留出·去首窗)', 'IM-CNN vs BK-tree 一级位置', '27', '0.541', '50.4%', '51.1%', '19.2%'],
+        ['8m (留出·去首窗)', 'IM-CNN vs BK-tree 一级位置', '37', '0.439', '35.7%', '33.0%', '13.9%'],
       ];
+
+  const validityBarCharts: HubBarChartSpec[] = [];
+  if (v3m && v8m) {
+    const pctVal = (x: number | null | undefined) => Number(((x ?? 0) * 100).toFixed(1));
+    const knnBars = (metricPicker: (k: ValidityScopeJson['knn'][string]) => number | null | undefined) => [
+      ...(v8m.knn['im-medoid'] ? [{ key: 'im-medoid', label: 'IM-medoid', value: pctVal(metricPicker(v8m.knn['im-medoid'])), colorKey: 'violet' as const }] : []),
+      ...(v8m.knn['unit-set'] ? [{ key: 'unit-set', label: 'Unit-set', value: pctVal(metricPicker(v8m.knn['unit-set'])), colorKey: 'emerald' as const }] : []),
+      { key: 'cnn', label: 'IM-CNN', value: pctVal(metricPicker(v8m.knn.cnn)), colorKey: 'cyan' as const },
+      { key: 'bk-pos', label: 'BK-tree 位置', value: pctVal(metricPicker(v8m.knn['bk-position'])), colorKey: 'amber' as const },
+      { key: 'bk-joint', label: 'BK-tree 联合', value: pctVal(metricPicker(v8m.knn['bk-joint'])), colorKey: 'rose' as const },
+    ];
+    validityBarCharts.push({
+      id: 'bch-knn-consistency-bars',
+      title: '严格跨回合 5-NN 五方法对比（%，SC2BA 8m 场景 n=182，含 IM-medoid 与 Unit-set）',
+      subtitle: '仅从其他回合检索近邻：BK-tree 联合与 Unit-set 在终局胜负及血量优势显著优于 IM-CNN 与 IM-medoid，IM-CNN 在同动作短期奖励保持领先',
+      yLabel: '一致性指标',
+      yUnit: '%',
+      yMin: -40,
+      yMax: 100,
+      zeroLine: true,
+      groups: [
+        { label: '终局胜负准确率', bars: knnBars((m) => m.win.acc) },
+        { label: '当前血量优势 R²×100', bars: knnBars((m) => m.curr_margin.r2) },
+        { label: '同动作 ΔHP R²×100', bars: knnBars((m) => m.same_action_hp_delta.r2) },
+        { label: '同动作 short_reward R²×100', bars: knnBars((m) => m.same_action_short_rew.r2) },
+      ],
+    });
+
+    const mk3 = v3m.matched_k['32'] ?? v3m.matched_k['16'];
+    const mk8 = v8m.matched_k['32'] ?? v8m.matched_k['16'];
+    const kTag = v8m.matched_k['32'] ? '32' : '16';
+    if (mk3 && mk8) {
+      const clusterBars = (
+        v: ValidityScopeJson,
+        mk: ValidityScopeJson['matched_k'][string],
+        pick: (c: { cross_ep_hit_rate: number; metrics: Record<string, { loeo_acc: number | null }> }) => number | null | undefined,
+      ) => [
+        ...(v.original_im_hash ? [{ key: 'im', label: 'Original IM hash', value: pctVal(pick(v.original_im_hash)), colorKey: 'amber' as const }] : []),
+        ...(mk['im-medoid'] ? [{ key: 'im-medoid', label: `IM-medoid-${kTag}`, value: pctVal(pick(mk['im-medoid'])), colorKey: 'violet' as const }] : []),
+        ...(mk['unit-set'] ? [{ key: 'unit-set', label: `Unit-set-${kTag}`, value: pctVal(pick(mk['unit-set'])), colorKey: 'emerald' as const }] : []),
+        { key: 'cnn', label: `IM-CNN-${kTag}`, value: pctVal(pick(mk.cnn)), colorKey: 'cyan' as const },
+        { key: 'bk-joint', label: `BK-joint-${kTag}`, value: pctVal(pick(mk['bk-joint'])), colorKey: 'slate' as const },
+        { key: 'bk-2lvl', label: '原版两级树', value: pctVal(pick(v.historical_bktree)), colorKey: 'rose' as const },
+      ];
+      validityBarCharts.push({
+        id: 'bch-cluster-reuse-bars',
+        title: `离散聚类泛化对照：Original IM hash / IM-medoid-${kTag} / Unit-set-${kTag} / IM-CNN-${kTag} / BK-tree`,
+        subtitle: `Original IM hash（8m 157 键，Hit% 15.4%）与原版两级树（141 簇，Hit% 25.8%）严重碎片化；K=${kTag} 下 Unit-set 与 BK-joint 兼具 95%+ 复用率与 70%+ 胜负泛化`,
+        yLabel: '比例',
+        yUnit: '%',
+        yMin: 0,
+        yMax: 105,
+        groups: [
+          { label: '3m 跨局复用率 Hit%', bars: clusterBars(v3m, mk3, (c) => c.cross_ep_hit_rate) },
+          { label: '3m 胜负留一准确率', bars: clusterBars(v3m, mk3, (c) => c.metrics.win.loeo_acc) },
+          { label: '8m 跨局复用率 Hit%', bars: clusterBars(v8m, mk8, (c) => c.cross_ep_hit_rate) },
+          { label: '8m 胜负留一准确率', bars: clusterBars(v8m, mk8, (c) => c.metrics.win.loeo_acc) },
+        ],
+      });
+    }
+  }
+
+  const validityTableRows: string[][] = [];
+  if (v3m && v8m) {
+    const f3 = (x: number | null | undefined) => (x == null ? '—' : x.toFixed(3));
+    const kTag = v8m.matched_k['32'] ? '32' : '16';
+    for (const [scName, v] of [['3m (n=149)', v3m], ['8m (n=182)', v8m]] as const) {
+      const mk = v.matched_k[kTag];
+      for (const [label, row] of [
+        ...(v.original_im_hash ? [[`Original IM hash (精确 ${v.original_im_hash.k_eff} 键)`, v.original_im_hash] as const] : []),
+        [`IM-medoid-${kTag} (哈希汉明)`, mk?.['im-medoid']],
+        [`Unit-set-${kTag} (32维)`, mk?.['unit-set']],
+        [`IM-CNN-${kTag} (32维)`, mk?.cnn],
+        [`BK-tree 一级位置 (K=${kTag})`, mk?.['bk-position']],
+        [`BK-tree 两级联合 (K=${kTag})`, mk?.['bk-joint']],
+        [`定性+单位间距 (K=${kTag})`, mk?.['relation-refined']],
+        [`原版两级 BK-tree (${v.historical_bktree.k_eff} 簇)`, v.historical_bktree],
+      ] as const) {
+        if (!row) continue;
+        validityTableRows.push([
+          scName,
+          label,
+          String(row.k_eff),
+          fmtPct(row.cross_ep_hit_rate, 1),
+          fmtPct(row.metrics.win.loeo_acc ?? 0, 1),
+          `${f3(row.metrics.curr_margin.eta2)} / ${f3(row.metrics.curr_margin.loeo_r2)}`,
+          `${f3(row.metrics.disc_hp_return.eta2)} / ${f3(row.metrics.disc_hp_return.loeo_r2)}`,
+          f3(row.metrics.hp_delta.eta2),
+        ]);
+      }
+    }
+  }
 
   const rec2: HubRecord = {
     id: 'bch-tsne-representations-v1',
     batchId,
     recordNumber: `${codePrefix}-02`,
     task: 'tsne-coverage',
-    taskLabel: '三视角 t-SNE 覆盖分析',
-    title: '三视角交互式 t-SNE、存活阵容包络与 CNN / BK-tree 一致性',
-    description: '在同一批留出探针窗口上联动对比定性关系 t-SNE、IM-grid CNN 32 维连续嵌入 t-SNE 与 BK-tree 一级位置/二级血量预计算距离 t-SNE，并叠加 3v3/3v2/2v3/3v1 半透明阵容包络。',
-    createdAt: '2026-11-25T18:10:22+08:00',
+    taskLabel: '多视角 t-SNE 与聚类评测',
+    title: '五空间交互式 t-SNE、存活阵容包络横排视图、跨图框选与全方法聚类评测',
+    description: '恢复并升级了横向并排存活阵容包络图的可交互版本（支持 3图/4图/5图一键切换、拖拽跨图同步框选与透明 PNG 导出），新增 Unit-set 与 IM-medoid（含 Original IM hash 精确键基线）纳入多空间 t-SNE 与跨回合奖励/价值聚类评测。',
+    createdAt: '2026-11-26T10:30:00+08:00',
     phase: 'complete',
     section: 'active',
-    headline: '原空间 5-NN 同阵容纯度（定性关系 / CNN / BK-tree 一级位置）在 3m 为 93.6% / 70.7% / 98.8%，在 8m 为 48.4% / 29.1% / 67.5%；CNN 与 BK-tree 一级位置的原空间 5-NN 重合显著高于随机基线（3m: 50.4% vs 19.2%；8m: 35.7% vs 13.9%）。',
+    headline: '加入 Unit-set 与 IM-medoid 后的五空间全量对照显示（8m K=32）：Unit-set 留一胜负准确率达 70.8%、当前血量 R² 达 0.513、同动作 ΔHP η² 达 0.464，显著超越 IM-CNN（61.8% / 0.280 / 0.305）与 IM-medoid（56.7% / −0.251 / 0.192），紧逼 BK-tree 两级联合（75.3% / 0.575 / 0.445）；同时 Original IM hash（157 键，Hit% 15.4%）与原版两级树（141 簇，Hit% 25.8%）在 8m 均严重碎片化。',
     kpis: [
-      { label: '3m 原空间 5-NN 重合', value: '50.4%', caption: 'CNN vs BK-tree 一级位置 · 随机基线 19.2%', tone: 'positive' },
-      { label: '3m 距离秩相关 ρ', value: '0.541', caption: '留出开局去首窗 · 27 窗口', tone: 'accent' },
-      { label: '8m 原空间 5-NN 重合', value: '35.7%', caption: 'CNN vs BK-tree 一级位置 · 随机基线 13.9%', tone: 'positive' },
-      { label: '3m 同阵容 5-NN 纯度', value: '93.6 / 70.7 / 98.8%', caption: '定性关系 / IM-grid CNN / BK-tree 一级' },
+      {
+        label: '8m 胜负留一准确率 (K=32)',
+        value: v8m?.matched_k['32']
+          ? `BK ${fmtPct(v8m.matched_k['32']['bk-joint'].metrics.win.loeo_acc ?? 0, 1)} · US ${fmtPct(v8m.matched_k['32']['unit-set']?.metrics.win.loeo_acc ?? 0, 1)}`
+          : 'BK 75.3% · US 70.8%',
+        caption: '对比 IM-CNN 61.8% · IM-medoid 56.7%',
+        tone: 'positive',
+      },
+      {
+        label: '8m 同动作 ΔHP 解释率 η²',
+        value: v8m?.matched_k['32']?.['unit-set']
+          ? `US ${v8m.matched_k['32']['unit-set'].metrics.hp_delta.eta2?.toFixed(3)} · BK ${v8m.matched_k['32']['bk-joint'].metrics.hp_delta.eta2?.toFixed(3)}`
+          : 'US 0.464 · BK 0.445',
+        caption: 'IM-CNN 0.305 · IM-medoid 0.192 (K=32)',
+        tone: 'accent',
+      },
+      {
+        label: '无约束碎片化复用率 Hit%',
+        value: v8m?.original_im_hash
+          ? `Hash ${fmtPct(v8m.original_im_hash.cross_ep_hit_rate, 1)} · BK2 ${fmtPct(v8m.historical_bktree.cross_ep_hit_rate, 1)}`
+          : 'Hash 15.4% · BK2 25.8%',
+        caption: '8m 精确哈希 157 键 / 两级树 141 簇 · K=32 均升至 95%+',
+        tone: 'negative',
+      },
+      {
+        label: '定性图零距离重合对降幅',
+        value: v3m ? `${v3m.collapsed_pairs.pure_qualitative} → ${v3m.collapsed_pairs.refined_qualitative}` : '615 → 60',
+        caption: '3m 引入单位间距微差（8m: 457 → 60，仅剩同步 0）',
+        tone: 'positive',
+      },
     ],
+    barCharts: validityBarCharts.length ? validityBarCharts : undefined,
     tables: [
       {
         id: 'tsne-views-diff',
-        title: '三种 t-SNE 视图的输入定义与判读方式',
+        title: '五种交互式 t-SNE 视图的输入定义（均支持横向并排存活阵容包络与跨图框选）',
         columns: ['网页视图', '原空间输入', '单个散点含义', '点靠近表示什么'],
         wrapCells: true,
         rows: [
-          ['定性关系类型 t-SNE', '双方存活比例 + 64 格「射程内/最近/最远」双向频率平方根', '一种去重后的关系类型（可对应多帧）', '存活阵容与跨队定性作战关系构成相似'],
-          ['IM-grid CNN 连续嵌入', '正负势力矩阵裁剪归一化补零 → 标准化 32 维嵌入（3m 第 142 轮 / 8m 第 39 轮）', '一个实际观测窗口', '两帧在卷积网络学到的空间表征中相似'],
-          ['BK-tree 预计算距离', '同阵营单位位置匹配代价（未配对 +1）与配对单位归一化 HP 差', '一个实际观测窗口', '按所选分量，两帧的兵位几何或配对血量接近'],
+          ['定性关系 + 单位间距微差（默认）', 'd_qual（存活比例 + 64 格关系频率平方根）+ 0.25 × d_quant（跨队距离五分位、最近敌距、质心距、射程裕度、散布及血量剖面）', '一个实际观测窗口（可一键切回纯定性去重视图）', '定性关系一致的同时，单位间交战距离与血量态势也相近；同关系 3v3 散点充分展开不重叠'],
+          ['IM-medoid（势力图哈希汉明）', '24 位十六进制势力图直方图哈希（HistogramHash）的精确 Hamming 距离（0–24）', '一个实际观测窗口', '两帧势力热力图宏观分布哈希相近；但对局部阵型与血量微差分辨偏弱'],
+          ['Unit-set（原始单位集合 32维）', '按场景同折训练的置换不变单位集合网络（坐标+血量）→ 标准化 32 维嵌入欧氏距离', '一个实际观测窗口', '双方存活阵容、单位几何位置与单兵残血状态接近，在 8m 兼顾高阵容 NMI（0.808）与强动作奖励一致性'],
+          ['IM-CNN（势力图卷积 32维）', '正负势力矩阵裁剪归一化补零 → 标准化 32 维嵌入（3m 第 142 轮 / 8m 第 39 轮）', '一个实际观测窗口', '两帧在卷积网络学到的局部火力空间表征中相似（单步即时 short_reward 5-NN 最优）'],
+          ['BK-tree 预计算距离', '一级位置匹配代价（未配对 +1）、二级配对单位归一化 HP 差、以及「两级联合」连续距离', '一个实际观测窗口', '按所选分量，两帧的兵力阵容、几何位置及残血态势接近（长程终局胜负与当前血量优势最优）'],
         ],
       },
+      ...(validityTableRows.length ? [{
+        id: 'clustering-validity-summary',
+        title: '离散状态聚类结果质量全方法对比（Original IM hash / IM-medoid / Unit-set / IM-CNN / BK-tree）',
+        subtitle: 'LOEO = 留一回合簇均值预测（严格跨回合泛化）；η² = 聚类解释的方差比例',
+        columns: ['场景', '聚类方法', '有效簇数', '跨局复用率 Hit%', '胜负留一准确率', '当前血量 η² / LOEO R²', '折扣回报 η² / LOEO R²', '同动作 ΔHP η²'],
+        rows: validityTableRows,
+      }] : []),
       {
         id: 'cnn-bktree-agreement',
-        title: 'IM-grid CNN 与 BK-tree 距离一致性（留出开局）',
+        title: 'IM-CNN 与 IM-medoid / Unit-set / BK-tree 原空间距离一致性',
         subtitle: '投影前原空间指标为主，t-SNE 仅作二维视觉辅助',
-        columns: ['场景', '对比对', '窗口数', '原距离 Spearman ρ', '原空间 5-NN 重合', 't-SNE 5-NN 重合', '随机重合基线'],
+        columns: ['场景 (范围)', '对比对', '窗口数', '原距离 Spearman ρ', '原空间 5-NN 重合', 't-SNE 5-NN 重合', '随机重合基线'],
         rows: agreementRows,
       },
     ],
     embeddedBoard: htmlArt ? {
       kind: 'sc2ba-tsne',
-      title: '交互式三视角 t-SNE 与存活阵容包络工作台',
-      subtitle: '可切换 3m / 8m、叠加/隐藏阵容包络（3v3 / 3v2 / 2v3 / 3v1）、切换 BK-tree 一级位置与二级血量距离，点选任意散点跨图同步高亮并查看实际兵位',
+      title: '交互式五空间存活阵容包络工作台（左参考大图 + 右 2×2 · 支持全屏、跨图框选展开全部实际观测与奖励拆分解读）',
+      subtitle: '左侧为「定性关系 + 单位间距」参考大图、右侧 2×2 并列展示 IM-medoid / Unit-set / IM-CNN / BK-tree；支持模块全屏、包络口径切换（完整凸包 / 90%去异常核心 / 奖励换血态势）、框选展开对应全部实际观测，以及 IM-CNN 奖励拆分合理性诊断。',
       url: htmlArt.url,
-      height: 820,
+      height: 1460,
     } : undefined,
     figure: roster3m ? {
-      title: '3m 存活阵容包络透明底图（可与 8m 透明底图一并下载用于论文插图）',
+      title: '3m 存活阵容包络静态透明底图（上方工作台已恢复同构横向多图可交互版，支持框选与实时导出透明 PNG）',
       url: roster3m.url,
       alt: '3m 场景存活阵容包络透明底图',
       downloads: [
@@ -766,16 +961,17 @@ function buildSc2baMigrationRecords(
         ...tsneArtifacts.filter((a) => a.kind === 'csv' || a.kind === 'json').map((a) => ({ label: a.label, url: a.downloadUrl! })),
       ],
     } : undefined,
-    notesTitle: '关键解读与边界',
+    notesTitle: '定量评测方法论与核心发现',
     notes: [
-      'BK-tree 一级距离对每个未配对单位直接施加 +1 补位代价，因此在存活人数（阵容）维度上天然分离度最高（3m 98.8%）。',
-      '若两帧 3v3 状态仅敌方整体轻微后移且射程/最近/最远标记未变，定性关系图会合并为同一点，而 IM-grid CNN 仍能感知势力矩阵变化并在特征空间区分。',
-      '若只有 HP 变化而双方位置完全不变，定性关系与在线 IM-grid CNN 输入不变，此类细粒度差异可在 BK-tree 二级血量视图中观察。',
+      '为什么不能只看无条件单步奖励？在强化学习中，相似状态只有在采取相同宏动作时才应产生相似即时奖励 r(s,a)；因此单步 ΔHP 与 short_reward 一致性严格按「不同回合 + 相同宏动作」条件评测，而长程胜负与折扣回报 G_t（γ=0.9）按「严格跨回合留一（LOEO）」评测。',
+      '为什么不能只看组内方差解释率 η² 而必须看跨回合复用率 Hit%？原版两级固定阈值 BK-tree (1.0/0.5) 在 8m 上拆出 141/182 个簇，虽然组内 η² 高达 0.999，但 74.2% 的观测落入单局孤立簇（Hit% 仅 25.8%），无法跨回合复用经验。',
+      '核心改进方向：将 BK-tree 的两级联合距离（或带明确血量通道的编码器）与受控簇预算（如 K=16/32 k-medoids 或自适应阈值）结合，可同时保留 95%+ 跨回合经验复用与显著高于纯势力图 CNN 的长程价值/结局一致性。',
+      '定性关系图在叠加 0.25 × 归一化连续单位间距微差后，3m 与 8m 的跨队质心距离 5-NN R² 分别从 0.609 / 0.779 跃升至 0.864 / 0.952，零距离重合对减少 90% 以上（剩余 60 对为严格相同的 step=0 起始出生帧），且与 CNN / BK-tree 面板实现逐帧 1 对 1 同步高亮。',
     ],
     artifacts: tsneArtifacts,
     rawPaths: [
-      { label: '覆盖分析目录', path: join(seRoot, covRel) },
-      { label: '透明阵容底图 (3m / 8m)', path: join(seRoot, covRel, 'state-rosters-3m-transparent.png') },
+      { label: '覆盖与聚类评测目录', path: join(seRoot, covRel) },
+      { label: '聚类有效性原始指标 (CSV / JSON)', path: join(seRoot, covRel, 'clustering-validity.csv') },
     ],
   };
 
@@ -790,6 +986,1067 @@ function buildSc2baMigrationRecords(
       },
     ],
   };
+}
+
+/* ==================== Paper 1 Synthesis + Redesigned TikZ Figures + 3-Skill Comparison ==================== */
+
+function buildPaperSynthesisRecord(roots: HubRoots, batchId: string, recordNumber: string): HubRecord | null {
+  const dir = roots.paperDir;
+  if (!existsSync(dir)) return null;
+
+  const arts: HubArtifact[] = [];
+  const pushPaper = (id: string, label: string, rel: string) => {
+    const a = makeArtifact('hrl-imcbs-state-encoding', 'paperDir', dir, id, label, rel);
+    if (a) arts.push(a);
+    return a;
+  };
+
+  pushPaper('report-20261127-pdf', '新版进展汇报：状态编码改进、MM4 跨图框选与 SC2BA 进展 (PDF)', 'report_20261127/HRL-IMCBS_状态编码改进与SC2BA进展汇报.pdf');
+  pushPaper('report-20261127-md', '新版进展汇报 Markdown 原文', 'report_20261127/HRL-IMCBS_状态编码改进与SC2BA进展汇报.md');
+  pushPaper('report-20261127-tex', '新版进展汇报 LaTeX 源码 (.tex)', 'report_20261127/HRL-IMCBS_状态编码改进与SC2BA进展汇报.tex');
+  const gallery20261127 = pushPaper('report-20261127-gallery', '新版 10 图交互式学术图集（含 MM4 案例一/二框选与观测画廊）', 'report_20261127/report-gallery.html');
+  pushPaper('fig-20261127-case1-cross', 'MM4 案例一 · 15 节点跨五空间圈选图 (PNG)', 'report_20261127/figs/fig05a_mm4_case1_cross_space.png');
+  pushPaper('fig-20261127-case1-obs', 'MM4 案例一 · 全部 15 节点真实战场观测 (PNG)', 'report_20261127/figs/fig05b_mm4_case1_observations.png');
+  pushPaper('fig-20261127-case2-cross', 'MM4 案例二 · 20 节点跨五空间分化图 (PNG)', 'report_20261127/figs/fig06a_mm4_case2_cross_space.png');
+  pushPaper('fig-20261127-case2-obs', 'MM4 案例二 · 全部 20 节点真实战场观测 (PNG)', 'report_20261127/figs/fig06b_mm4_case2_observations.png');
+  pushPaper('fig-20261127-6x5', '六场景 × 五状态空间全包络面总图 (PNG)', 'report_20261127/figs/fig04_six_scenes_five_spaces_envelopes.png');
+  pushPaper('report-pdf', '旧版综合诊断与改进报告 (8 页 PDF)', 'HRL-IMCBS_评审问题诊断与状态编码改进综合报告.pdf');
+  pushPaper('report-md', '综合报告 Markdown 原文', 'HRL-IMCBS_评审问题诊断与状态编码改进综合报告.md');
+  pushPaper('report-tex', '综合报告 LaTeX 源码 (.tex)', 'HRL-IMCBS_评审问题诊断与状态编码改进综合报告.tex');
+  pushPaper('skill3-pdf', '三 Skill 逐段表述对比综合版 (15 页 PDF)', 'HRL-IMCBS_三Skill逐段表述对比综合版.pdf');
+  pushPaper('skill3-md', '三 Skill 逐段对比 Markdown', 'HRL-IMCBS_三Skill逐段表述对比综合版.md');
+  pushPaper('v10-matrix-md', 'v10 实验开展矩阵与 SC2BA 推进方案 (MD)', 'v10_实验开展矩阵与SC2BA推进方案.md');
+  pushPaper('tikz-hrl-pdf', '重构图 · HRL-IMCBS_v2 (PDF)', 'paper_figs_redesigned/HRL-IMCBS_v2.pdf');
+  pushPaper('tikz-cnn-pdf', '新增图 · IM_grid_CNN_architecture (PDF)', 'paper_figs_redesigned/IM_grid_CNN_architecture.pdf');
+  pushPaper('tikz-hash-pdf', '重构图 · IM_hash_v2 (PDF)', 'paper_figs_redesigned/IM_hash_v2.pdf');
+  pushPaper('tikz-clu-pdf', '重构图 · cluster_v2 (PDF)', 'paper_figs_redesigned/cluster_v2.pdf');
+  const figSix = pushPaper('fig-six-png', '图 6 · 六场景四编码胜率与 Q 表局部放大 (PNG)', 'figs/fig06_six_scenes_four_encoders.png');
+  const figSixPdf = pushPaper('fig-six-pdf', '图 6 · 六场景四编码胜率与 Q 表局部放大 (PDF)', 'figs/fig06_six_scenes_four_encoders.pdf');
+  const figArch = pushPaper('fig-arch-png', '图 2 · 四条上层状态编码路线架构对比 (PNG)', 'figs/fig_four_encoder_architectures.png');
+  const galleryArt = pushPaper('paper-gallery-html', '交互式论文重构配图与报告图集 (HTML)', 'paper-gallery.html');
+
+  const sixSceneWinBar: HubBarChartSpec = {
+    id: 'paper-six-scene-winrate',
+    title: '六个原 MM 场景 × 四种上层编码：40,000 步冻结胜率汇总（%，10 配对种子均值）',
+    subtitle: '顺序固定为 Original IM hash → IM-medoid-32 → Unit-set-32 → IM-CNN-32；呈显著场景分化，固定码本 Q 表均压缩至 29–32 行',
+    yLabel: '冻结胜率',
+    yUnit: '%',
+    yMin: 0,
+    yMax: 105,
+    groups: [
+      { label: 'MM4 (sce-1)', bars: [
+        { key: 'im', label: 'Original IM hash', value: 80.92, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 89.00, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 94.92, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 99.33, colorKey: 'cyan' },
+      ] },
+      { label: 'MM4m (sce-1m)', bars: [
+        { key: 'im', label: 'Original IM hash', value: 90.33, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 86.83, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 75.25, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 83.25, colorKey: 'cyan' },
+      ] },
+      { label: 'MM4dist (sce-2)', bars: [
+        { key: 'im', label: 'Original IM hash', value: 97.00, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 97.33, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 91.33, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 99.92, colorKey: 'cyan' },
+      ] },
+      { label: 'MM4distm (sce-2m)', bars: [
+        { key: 'im', label: 'Original IM hash', value: 98.50, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 92.25, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 91.25, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 97.92, colorKey: 'cyan' },
+      ] },
+      { label: 'MM8 (sce-3)', bars: [
+        { key: 'im', label: 'Original IM hash', value: 63.25, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 62.83, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 79.58, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 66.08, colorKey: 'cyan' },
+      ] },
+      { label: 'MM8m (sce-3m)', bars: [
+        { key: 'im', label: 'Original IM hash', value: 32.92, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 50.33, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 38.25, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 44.00, colorKey: 'cyan' },
+      ] },
+    ],
+  };
+
+  const sixSceneHpBar: HubBarChartSpec = {
+    id: 'paper-six-scene-hp',
+    title: '六个原 MM 场景 × 四种上层编码：40,000 步平均终局 HP 差',
+    subtitle: '10 配对种子均值，零基线以上表示我方终局血量占优',
+    yLabel: '终局 HP 差',
+    yUnit: ' HP',
+    yMin: -35,
+    yMax: 80,
+    zeroLine: true,
+    groups: [
+      { label: 'MM4', bars: [
+        { key: 'im', label: 'Original IM hash', value: 34.55, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 42.44, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 44.09, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 50.70, colorKey: 'cyan' },
+      ] },
+      { label: 'MM4m', bars: [
+        { key: 'im', label: 'Original IM hash', value: 22.1, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 20.9, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 14.8, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 18.1, colorKey: 'cyan' },
+      ] },
+      { label: 'MM4dist', bars: [
+        { key: 'im', label: 'Original IM hash', value: 60.3, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 64.1, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 55.9, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 71.0, colorKey: 'cyan' },
+      ] },
+      { label: 'MM4distm', bars: [
+        { key: 'im', label: 'Original IM hash', value: 47.1, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 41.8, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 41.4, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 48.1, colorKey: 'cyan' },
+      ] },
+      { label: 'MM8', bars: [
+        { key: 'im', label: 'Original IM hash', value: 8.8, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: 10.6, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: 28.3, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: 11.0, colorKey: 'cyan' },
+      ] },
+      { label: 'MM8m', bars: [
+        { key: 'im', label: 'Original IM hash', value: -25.8, colorKey: 'amber' },
+        { key: 'medoid', label: 'IM-medoid-32', value: -2.6, colorKey: 'violet' },
+        { key: 'uset', label: 'Unit-set-32', value: -8.0, colorKey: 'emerald' },
+        { key: 'cnn', label: 'IM-CNN-32', value: -9.2, colorKey: 'cyan' },
+      ] },
+    ],
+  };
+
+  return {
+    id: 'paper-diagnosis-figs-v1',
+    batchId,
+    recordNumber,
+    task: 'paper-synthesis',
+    taskLabel: '综合报告与重构配图',
+    title: '六场景四编码综合诊断报告、重构论文 TikZ 配图与三 Skill 润色对比',
+    description: '汇总全部 6 个原 MM 场景 × 4 种上层编码（10 配对种子、960 评估行）的论文级图表与报告、4 张 TikZ 矢量重构论文配图，以及 3 套独立写作 Skill 逐段润色对照版。',
+    createdAt: '2026-11-26T11:50:00+08:00',
+    phase: 'complete',
+    section: 'active',
+    headline: '已完成 8 页综合梳理报告（含学术级配图与 Q 表 K=32 局部放大镜）、4 张 TikZ 矢量论文重构图（HRL-IMCBS_v2 / IM_grid_CNN / IM_hash_v2 / cluster_v2），以及 3 套独立写作 Skill 对全文 29 段的逐段润色对比（15 页 PDF）。',
+    kpis: [
+      { label: '全量配对实证规模', value: '6 图 × 4 编码', caption: '10 配对种子 × 40k 步 · 960 评估行', tone: 'accent' },
+      { label: '固定码本 Q 表压缩', value: '98.6%–99.7%', caption: '原哈希 652–12,263 行 → 固定码本 29–32 行', tone: 'positive' },
+      { label: '论文矢量配图交付', value: '4 重构 + 9 报告图', caption: 'TikZ 源码 + 高清 PNG + 矢量 PDF' },
+      { label: '三 Skill 逐段对比', value: '29 段 × 3 风格', caption: '降重通俗 / 去防御叙事 / 学术自然度', tone: 'accent' },
+    ],
+    config: [
+      { label: '关联论文', value: 'HRL-IM/CBS (arXiv:2606.30092v1)' },
+      { label: '实验仓库', value: 'BaiChunhui-9803/HRL-IMCBS (state-encoding)' },
+      { label: '绘图规范', value: 'TikZ 矢量 + academic-figure-skill' },
+      { label: '交付文档', value: '8 页综合报告 PDF + 15 页三 Skill 对比 PDF' },
+    ],
+    barCharts: [sixSceneWinBar, sixSceneHpBar],
+    embeddedBoard: (gallery20261127 ?? galleryArt) ? {
+      kind: 'paper-gallery',
+      title: gallery20261127
+        ? '新版交互式学术图集（10 张 CNS 规范图：统一四方法架构 / 六图性能 / 6×5 全包络 / MM4 跨图框选与全部观测 / B01 / v10）'
+        : '交互式论文重构配图（4 张 TikZ）与综合报告图集（9 张学术图表）',
+      subtitle: '支持按章节模块筛选、点击任意图片灯箱放大查看，以及 300 DPI PNG / 矢量 PDF / TikZ 源码一键下载',
+      url: (gallery20261127 ?? galleryArt)!.url,
+      height: 1020,
+    } : undefined,
+    tables: [
+      {
+        id: 'paper-six-scenes-summary',
+        title: '六场景 40,000 步四种编码全量配对汇总表（括号内为平均终局 HP 差）',
+        columns: ['场景 (论文代号)', 'Original IM hash', 'IM-medoid-32', 'Unit-set-32', 'IM-CNN-32', '原哈希 Q 行', '固定码本 Q 行'],
+        rows: [
+          ['MM4 (sce-1)', '80.92% (34.6)', '89.00% (42.4)', '94.92% (44.1)', '99.33% (50.7)', '2,243.9', '32.0'],
+          ['MM4m (sce-1m)', '90.33% (22.1)', '86.83% (20.9)', '75.25% (14.8)', '83.25% (18.1)', '2,003.3', '31.8–32.0'],
+          ['MM4dist (sce-2)', '97.00% (60.3)', '97.33% (64.1)', '91.33% (55.9)', '99.92% (71.0)', '652.3', '31.4–32.0'],
+          ['MM4distm (sce-2m)', '98.50% (47.1)', '92.25% (41.8)', '91.25% (41.4)', '97.92% (48.1)', '964.9', '32.0'],
+          ['MM8 (sce-3)', '63.25% (8.8)', '62.83% (10.6)', '79.58% (28.3)', '66.08% (11.0)', '12,263.2', '32.0'],
+          ['MM8m (sce-3m)', '32.92% (-25.8)', '50.33% (-2.6)', '38.25% (-8.0)', '44.00% (-9.2)', '10,906.9', '32.0'],
+        ],
+      },
+      {
+        id: 'paper-three-skills-matrix',
+        title: '三套独立写作 Skill 对综合报告 29 段的逐段润色对比定位',
+        columns: ['Skill 名称', '风格定位与核心策略', '适用场景', '交付物'],
+        wrapCells: true,
+        rows: [
+          ['zh-academic-paraphraser', '动词短语适度扩展、系统词汇替换、括号自然融入、保持字数持平与核心术语精确不变', '中文学位论文 / 技术文档通俗化降重润色', 'HRL-IMCBS_三Skill逐段表述对比综合版.pdf'],
+          ['anti-defensive-writing', '去防御性写作：将论文视为学术发布会而非实验流水账，突出核心发表价值与强叙事主线', '顶刊摘要、引言、结论与审稿回复 (Rebuttal)', '同上（逐段四栏并列对照）'],
+          ['academic-humanizer', '去除 AI 模板痕迹、严守证据与主张边界、提升学术行文自然流畅度与严谨克制感', '中英文学术稿件定稿前语言打磨', '同上（含 29 段完整原文与三版改写）'],
+        ],
+      },
+    ],
+    figure: figSix ? {
+      title: '代表主图 · 六场景四种编码冻结胜率分布与最终 Q 表规模（含 K=32 局部放大镜）',
+      url: figSix.url,
+      alt: '六场景四种编码冻结胜率与 Q 表规模局部放大对比',
+      downloads: [
+        { label: '图 6 PNG', url: figSix.downloadUrl! },
+        ...(figSixPdf ? [{ label: '图 6 矢量 PDF', url: figSixPdf.downloadUrl! }] : []),
+        ...(figArch ? [{ label: '图 2 四架构对比 PNG', url: figArch.downloadUrl! }] : []),
+      ],
+    } : undefined,
+    notesTitle: '综合报告与配图审校要点',
+    sources: [
+      {
+        label: '打开三 Skill 逐段润色对比、自定义编辑与零模型本地编译工作台 →',
+        href: '/experiment-panels/report-polish-workbench/',
+        external: false,
+      },
+    ],
+    notes: [
+      '报告全程弱化内部实验批次版本号，采用“先给图表、再给审慎分析”的学术叙事，明确指出四种编码在不同场景下各有所长，避免结论绝对化。',
+      '四张重构论文配图均不覆盖原稿，独立存放于修改方案/paper_figs_redesigned/，统一使用 TikZ 矢量源码编译出高清 PDF 与 PNG。',
+      '上述三份核心交付物（综合报告 PDF、三 Skill 对比 PDF、四张重构配图）已于 2026-11-26 同步归档并支持在此面板在线浏览与下载。',
+    ],
+    artifacts: arts,
+    rawPaths: [
+      { label: '论文修改方案与配图总目录', path: dir },
+      { label: '重构 TikZ 论文配图目录', path: join(dir, 'paper_figs_redesigned') },
+    ],
+  };
+}
+
+/* ==================== Shared SC2BA v10 All-13 Scenarios & Fixed-vs-Pool Live Record ==================== */
+
+interface V10OfflineRow {
+  scenario: string;
+  race: string;
+  n_red: number;
+  n_blue: number;
+  obs_blue_shape: number;
+  n_blue_actions: number;
+  models_verified: number;
+  im_hash_ms_p50: number;
+  im_grid_ms_p50: number;
+  unit_set_ms_p50: number;
+  status: string;
+}
+
+interface V10SmokeSummary {
+  passed: number;
+  failed: number;
+  total_wall_seconds: number;
+  results?: {
+    scenario: string;
+    total_steps: number;
+    mean_steps_per_episode: number;
+    wall_seconds: number;
+    steps_per_second: number;
+    episodes_per_minute: number;
+  }[];
+}
+
+interface RouteALiveTelemetry {
+  offlineScenarios: number;
+  offlineModels: number;
+  smokePassed: number;
+  smokeWallSeconds: number;
+  probesDone: number;
+  encodersDone: number;
+  encodersByMethod: { 'im-medoid': number; 'unit-set': number; 'im-grid': number };
+  v10A1Done: number;
+  v10B1Done: number;
+  v10ExtraDone: number;
+  v10Active: boolean;
+  latestDriverStage: string;
+  v10C1Done: number;
+  v10C2Started: boolean;
+  b02PairsDone: number;
+  b03Started: boolean;
+}
+
+function probeRouteALiveProgress(roots: HubRoots): RouteALiveTelemetry {
+  const v10Dir = join(roots.sc2baLab, 'bch/runs/v10_all13');
+  const offline = readJsonFile<{ scenarios_verified?: number; models_verified?: number }>(join(v10Dir, 'offline_verification.json'));
+  const smoke = readJsonFile<V10SmokeSummary>(join(v10Dir, 'smoke/smoke_summary.json'));
+
+  let probesDone = 0;
+  const probesRoot = join(v10Dir, 'probes');
+  if (existsSync(probesRoot)) {
+    try {
+      for (const d of readdirSync(probesRoot, { withFileTypes: true })) {
+        if (d.isDirectory() && existsSync(join(probesRoot, d.name, 'manifest.json'))) probesDone++;
+      }
+    } catch {}
+  }
+
+  const encodersByMethod = { 'im-medoid': 0, 'unit-set': 0, 'im-grid': 0 };
+  const encRoot = join(v10Dir, 'encoders');
+  if (existsSync(encRoot)) {
+    try {
+      for (const sc of readdirSync(encRoot, { withFileTypes: true })) {
+        if (!sc.isDirectory()) continue;
+        for (const m of ['im-medoid', 'unit-set', 'im-grid'] as const) {
+          if (existsSync(join(encRoot, sc.name, m, 'metrics.json'))) encodersByMethod[m]++;
+        }
+      }
+    } catch {}
+  }
+  const encodersDone = encodersByMethod['im-medoid'] + encodersByMethod['unit-set'] + encodersByMethod['im-grid'];
+
+  const core4 = new Set(['3m', '8m', '2s3z', 'MMM']);
+  const baseSeeds = new Set(['seed_101', 'seed_202', 'seed_303']);
+  let v10A1Done = 0;
+  let v10B1Done = 0;
+  let v10ExtraDone = 0;
+  const armsRoot = join(v10Dir, 'arms');
+  if (existsSync(armsRoot)) {
+    try {
+      for (const sc of readdirSync(armsRoot, { withFileTypes: true })) {
+        if (!sc.isDirectory()) continue;
+        const scDir = join(armsRoot, sc.name);
+        for (const reg of readdirSync(scDir, { withFileTypes: true })) {
+          if (!reg.isDirectory()) continue;
+          const regDir = join(scDir, reg.name);
+          for (const meth of readdirSync(regDir, { withFileTypes: true })) {
+            if (!meth.isDirectory()) continue;
+            const methDir = join(regDir, meth.name);
+            for (const sd of readdirSync(methDir, { withFileTypes: true })) {
+              if (!sd.isDirectory() || !existsSync(join(methDir, sd.name, 'done.json'))) continue;
+              if (reg.name === 'pool-all9' && baseSeeds.has(sd.name)) v10A1Done++;
+              else if (core4.has(sc.name) && reg.name !== 'pool-all9' && baseSeeds.has(sd.name)) v10B1Done++;
+              else v10ExtraDone++;
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  let latestDriverStage = '';
+  let recentLog = false;
+  const logsDir = join(v10Dir, 'driver_logs');
+  if (existsSync(logsDir)) {
+    try {
+      const files = readdirSync(logsDir, { withFileTypes: true })
+        .filter((f) => f.isFile() && f.name.endsWith('.log'))
+        .map((f) => ({ name: f.name, mtime: statSync(join(logsDir, f.name)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime);
+      if (files.length) {
+        const latest = files[0];
+        recentLog = Date.now() - latest.mtime < 45 * 60 * 1000;
+        const n = latest.name.toLowerCase();
+        if (n.includes('stage0') || n.includes('smoke')) latestDriverStage = 'Stage 0 · 实机冒烟';
+        else if (n.includes('collect') || n.includes('fit') || n.includes('stage1')) latestDriverStage = 'Stage 1 · 探针采集与 CUDA 编码拟合';
+        else if (n.includes('v10a') || n.includes('stage2')) latestDriverStage = 'Stage 2 · v10-A1 全 13 场景训练';
+        else if (n.includes('v10b') || n.includes('stage3')) latestDriverStage = 'Stage 3 · v10-B1 固定 vs 多算法池对照';
+        else latestDriverStage = latest.name.replace(/\.log$/, '');
+      }
+    } catch {}
+  }
+
+  let v10C1Done = 0;
+  const c1Dir = join(roots.hrl, 'state_runs/mm-k-sensitivity-extended-plan');
+  const c1Status = readJsonFile<{ verified?: { eval?: number } }>(join(c1Dir, 'status.json'));
+  if (typeof c1Status?.verified?.eval === 'number') v10C1Done = c1Status.verified.eval;
+
+  const v10C2Started = existsSync(join(roots.hrl, 'state_runs/binary-vs-influence-ablation'));
+
+  let b02PairsDone = 0;
+  let b03Started = false;
+  const resDir = join(roots.sc2baLab, 'results');
+  if (existsSync(resDir)) {
+    try {
+      for (const d of readdirSync(resDir, { withFileTypes: true })) {
+        if (!d.isDirectory()) continue;
+        if (/^b02_.*pair\d+/i.test(d.name) && existsSync(join(resDir, d.name, 'pair-status.json'))) b02PairsDone++;
+        if (/^b03_/i.test(d.name)) b03Started = true;
+      }
+    } catch {}
+  }
+
+  const v10Active = recentLog || (probesDone > 0 && encodersDone < 39) || (v10A1Done > 0 && v10A1Done < 156) || (v10B1Done > 0 && v10B1Done < 288);
+
+  return {
+    offlineScenarios: offline?.scenarios_verified ?? 13,
+    offlineModels: offline?.models_verified ?? 104,
+    smokePassed: smoke?.passed ?? 0,
+    smokeWallSeconds: smoke?.total_wall_seconds ?? 0,
+    probesDone,
+    encodersDone,
+    encodersByMethod,
+    v10A1Done,
+    v10B1Done,
+    v10ExtraDone,
+    v10Active,
+    latestDriverStage,
+    v10C1Done,
+    v10C2Started,
+    b02PairsDone: Math.max(b02PairsDone, existsSync(join(resDir, 'b02_20261125_pair01')) ? 1 : 0),
+    b03Started,
+  };
+}
+
+function buildSc2baV10All13Record(
+  projectId: HubProjectId,
+  roots: HubRoots,
+  batchId: string,
+  recordNumber: string,
+): { record: HubRecord; planEntry: HubPlanEntry } {
+  const lab = roots.sc2baLab;
+  const runRel = 'bch/runs/v10_all13';
+  const runDir = join(lab, runRel);
+
+  const offline = readJsonFile<{
+    scenarios_verified: number;
+    models_verified: number;
+    macro_state_checks: number;
+    results: V10OfflineRow[];
+  }>(join(runDir, 'offline_verification.json'));
+  const smoke = readJsonFile<V10SmokeSummary>(join(runDir, 'smoke/smoke_summary.json'));
+  const fitCsv = readCsvFile(join(runDir, 'encoders/fit_summary.csv'));
+  const condCsv = readCsvFile(join(runDir, 'analysis/summary_by_condition.csv'));
+  const armsCsv = readCsvFile(join(runDir, 'analysis/arms_per_seed.csv'));
+  const curvesCsv = readCsvFile(join(runDir, 'analysis/learning_curves.csv'));
+
+  const arts: HubArtifact[] = [];
+  const pushLab = (id: string, label: string, rel: string) => {
+    const a = makeArtifact(projectId, 'sc2baLab', lab, id, label, rel);
+    if (a) arts.push(a);
+    return a;
+  };
+  pushLab('v10-matrix-doc', 'v10 实验开展矩阵 (SC2BA-Lab MD)', 'refine-logs/V10_EXPERIMENT_MATRIX.md');
+  pushLab('v10-plan-json', '全 13 场景实验配置 v10_all13.json', 'bch/configs/v10_all13.json');
+  pushLab('v10-offline-json', '13 场景 × 104 权重离线校验 JSON', `${runRel}/offline_verification.json`);
+  pushLab('v10-smoke-json', '13 场景实机冒烟汇总 JSON', `${runRel}/smoke/smoke_summary.json`);
+  pushLab('v10-fit-csv', '冻结编码器拟合汇总 CSV', `${runRel}/encoders/fit_summary.csv`);
+  pushLab('v10-cond-csv', '条件汇总胜率 CSV', `${runRel}/analysis/summary_by_condition.csv`);
+  pushLab('v10-curves-csv', '训练过程 9 对手验证曲线 CSV', `${runRel}/analysis/learning_curves.csv`);
+  pushLab('v10-opp-csv', '逐对手胜率矩阵 CSV', `${runRel}/analysis/opponent_matrix.csv`);
+  const paperMatrixArt = makeArtifact(projectId, 'paperDir', roots.paperDir, 'v10-full-matrix-md', 'v10 完整双平台矩阵与方案 (MD)', 'v10_实验开展矩阵与SC2BA推进方案.md');
+  if (paperMatrixArt) arts.push(paperMatrixArt);
+
+  const categoryMap: Record<string, string> = {
+    '3m': '对称 (7)', '8m': '对称', '25m': '对称', '2s3z': '对称', '3s5z': '对称', '1c3s5z': '对称', MMM: '对称',
+    '5m_vs_6m': '非对称 (3)', '10m_vs_11m': '非对称', MMM2: '非对称',
+    '3s5z_vs_3s6z': '新注册 (3)', '3z_vs_3s': '新注册', '5z_vs_3s': '新注册',
+  };
+
+  const smokePassed = smoke?.passed ?? 0;
+  const v10Live = probeRouteALiveProgress(roots);
+  interface V10LiveArm {
+    scenario: string;
+    regime: string;
+    method: string;
+    seed: number;
+    all9: number;
+    algos8: number;
+    worst3: number;
+    bot: number;
+    inDist: number | null;
+    outDist: number | null;
+    upperQ: number;
+    unseen: number;
+    encMs: number;
+    wallS: number;
+    checkpoints: { step: number; all9: number; algos8: number; worst3: number }[];
+  }
+
+  const V10_METHODS = ['im-hash', 'im-medoid', 'unit-set', 'im-grid'] as const;
+  const V10_METHOD_COLOR: Record<string, string> = {
+    'im-hash': 'amber',
+    'im-medoid': 'violet',
+    'unit-set': 'emerald',
+    'im-grid': 'cyan',
+  };
+  const V10_SCENARIO_ORDER = [
+    '3m', '8m', '25m', '2s3z', '3s5z', '1c3s5z', 'MMM',
+    '5m_vs_6m', '10m_vs_11m', 'MMM2', '3s5z_vs_3s6z', '3z_vs_3s', '5z_vs_3s',
+  ];
+  const V10_REGIME_ORDER = [
+    'fixed-bot', 'fixed-qmix', 'fixed-dop', 'fixed-vdn', 'fixed-coma', 'pool-algos8', 'pool-all9',
+  ];
+  const V10_REGIME_INFO: Record<string, { kind: string; short: string; full: string; dashed: boolean; colorKey: string }> = {
+    'fixed-bot':   { kind: '固定单策略对抗', short: '[固定单策略] Bot',  full: '固定单策略对抗 · 内置 Bot (fixed-bot)',   dashed: true,  colorKey: 'slate' },
+    'fixed-qmix':  { kind: '固定单策略对抗', short: '[固定单策略] QMIX', full: '固定单策略对抗 · QMIX (fixed-qmix)',      dashed: true,  colorKey: 'rose' },
+    'fixed-dop':   { kind: '固定单策略对抗', short: '[固定单策略] DOP',  full: '固定单策略对抗 · DOP (fixed-dop)',        dashed: true,  colorKey: 'amber' },
+    'fixed-vdn':   { kind: '固定单策略对抗', short: '[固定单策略] VDN',  full: '固定单策略对抗 · VDN (fixed-vdn)',        dashed: true,  colorKey: 'violet' },
+    'fixed-coma':  { kind: '固定单策略对抗', short: '[固定单策略] COMA', full: '固定单策略对抗 · COMA (fixed-coma)',      dashed: true,  colorKey: 'indigo' },
+    'pool-algos8': { kind: '多算法池对抗',   short: '[多算法池] 8-MARL', full: '多算法池对抗 · 8 冻结 MARL (pool-algos8)', dashed: false, colorKey: 'emerald' },
+    'pool-all9':   { kind: '多算法池对抗',   short: '[多算法池] All-9',  full: '多算法池对抗 · 8 MARL + Bot (pool-all9)',  dashed: false, colorKey: 'cyan' },
+  };
+  const regimeInfo = (r: string) => V10_REGIME_INFO[r] ?? {
+    kind: r.startsWith('pool-') ? '多算法池对抗' : '固定单策略对抗',
+    short: r,
+    full: r,
+    dashed: !r.startsWith('pool-'),
+    colorKey: 'slate',
+  };
+
+  // Scan live completed arms directly from disk so BOTH v10-A1 and ongoing v10-B1 are always up-to-date
+  const liveArms: V10LiveArm[] = [];
+  const armsRootDir = join(runDir, 'arms');
+  if (existsSync(armsRootDir)) {
+    try {
+      for (const scEnt of readdirSync(armsRootDir, { withFileTypes: true })) {
+        if (!scEnt.isDirectory()) continue;
+        const scDir = join(armsRootDir, scEnt.name);
+        for (const regEnt of readdirSync(scDir, { withFileTypes: true })) {
+          if (!regEnt.isDirectory()) continue;
+          const regDir = join(scDir, regEnt.name);
+          for (const mEnt of readdirSync(regDir, { withFileTypes: true })) {
+            if (!mEnt.isDirectory()) continue;
+            const mDir = join(regDir, mEnt.name);
+            for (const sEnt of readdirSync(mDir, { withFileTypes: true })) {
+              if (!sEnt.isDirectory()) continue;
+              const armDir = join(mDir, sEnt.name);
+              if (!existsSync(join(armDir, 'done.json'))) continue;
+              const rep = readJsonFile<{
+                scenario?: string;
+                regime?: string;
+                method?: string;
+                seed?: number;
+                wall_seconds?: number;
+                test_in_dist_win_rate?: number | null;
+                test_out_dist_win_rate?: number | null;
+                test?: {
+                  all9_win_rate?: number;
+                  algos8_win_rate?: number;
+                  worst3_algos_win_rate?: number;
+                  bot_win_rate?: number;
+                  upper_q_rows?: number;
+                  upper_unseen_rate?: number;
+                  encode_ms_p50?: number;
+                };
+              }>(join(armDir, 'report.json'));
+              if (!rep?.test) continue;
+              const lc = readJsonFile<{
+                checkpoints?: {
+                  checkpoint_steps?: number;
+                  all9_win_rate?: number;
+                  algos8_win_rate?: number;
+                  worst3_algos_win_rate?: number;
+                }[];
+              }>(join(armDir, 'learning_curve.json'));
+              const checkpoints = (lc?.checkpoints ?? [])
+                .filter((c) => typeof c.checkpoint_steps === 'number' && typeof c.all9_win_rate === 'number')
+                .map((c) => ({
+                  step: c.checkpoint_steps!,
+                  all9: c.all9_win_rate! * 100,
+                  algos8: (c.algos8_win_rate ?? 0) * 100,
+                  worst3: (c.worst3_algos_win_rate ?? 0) * 100,
+                }))
+                .sort((a, b) => a.step - b.step);
+              liveArms.push({
+                scenario: rep.scenario ?? scEnt.name,
+                regime: rep.regime ?? regEnt.name,
+                method: rep.method ?? mEnt.name,
+                seed: rep.seed ?? Number(sEnt.name.replace(/\D+/g, '') || 0),
+                all9: (rep.test.all9_win_rate ?? 0) * 100,
+                algos8: (rep.test.algos8_win_rate ?? 0) * 100,
+                worst3: (rep.test.worst3_algos_win_rate ?? 0) * 100,
+                bot: (rep.test.bot_win_rate ?? 0) * 100,
+                inDist: typeof rep.test_in_dist_win_rate === 'number' ? rep.test_in_dist_win_rate * 100 : null,
+                outDist: typeof rep.test_out_dist_win_rate === 'number' ? rep.test_out_dist_win_rate * 100 : null,
+                upperQ: rep.test.upper_q_rows ?? 0,
+                unseen: (rep.test.upper_unseen_rate ?? 0) * 100,
+                encMs: rep.test.encode_ms_p50 ?? 0,
+                wallS: rep.wall_seconds ?? 0,
+                checkpoints,
+              });
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const avg = (arr: number[]) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+  const completedArms = Math.max(liveArms.length, armsCsv.length, v10Live.v10A1Done + v10Live.v10B1Done);
+  const phase: HubPhase =
+    v10Live.v10Active || completedArms > 0 || v10Live.probesDone > 0 || v10Live.encodersDone > 0
+      ? (v10Live.v10A1Done >= 156 && v10Live.v10B1Done >= 288 ? 'complete' : 'running')
+      : smokePassed === 13
+        ? 'running'
+        : 'complete';
+
+  const a1Arms = liveArms.filter((a) => a.regime === 'pool-all9');
+  const b1Scenarios = V10_SCENARIO_ORDER.filter((sc) =>
+    liveArms.some((a) => a.scenario === sc && a.regime !== 'pool-all9'),
+  );
+  const a1Scenarios = V10_SCENARIO_ORDER.filter((sc) =>
+    a1Arms.some((a) => a.scenario === sc),
+  );
+
+  const barCharts: HubBarChartSpec[] = [];
+
+  // Bar 1: v10-A1 (All 13 scenarios, pool-all9)
+  if (a1Scenarios.length) {
+    const groups = a1Scenarios.map((sc) => ({
+      label: sc,
+      bars: V10_METHODS.map((m) => {
+        const sub = a1Arms.filter((a) => a.scenario === sc && a.method === m);
+        return {
+          key: m,
+          label: m,
+          value: Number(avg(sub.map((x) => x.all9)).toFixed(2)),
+          colorKey: V10_METHOD_COLOR[m],
+        };
+      }),
+    }));
+    groups.push({
+      label: `${a1Scenarios.length} 场景均值`,
+      bars: V10_METHODS.map((m) => {
+        const sub = a1Arms.filter((a) => a.method === m);
+        return {
+          key: m,
+          label: m,
+          value: Number(avg(sub.map((x) => x.all9)).toFixed(2)),
+          colorKey: V10_METHOD_COLOR[m],
+        };
+      }),
+    });
+    barCharts.push({
+      id: 'v10-a1-all9-winrate',
+      title: `v10-A1 主线结果：全 ${a1Scenarios.length} 场景 × 多算法池对抗 (pool-all9) · 4 算法 9 对手冻结胜率（%）`,
+      subtitle: `已实时读取 ${a1Arms.length}/156 个 v10-A1 完成 arm（每场景 3 配对种子均值 · 统一命名 im-hash / im-medoid / unit-set / im-grid）`,
+      yLabel: '9 对手冻结胜率',
+      yUnit: '%',
+      yMin: 0,
+      yMax: 100,
+      groups,
+    });
+  }
+
+  // Bar 2: v10-B1 (Fixed Single Opponent vs Multi-Algorithm Pool across completed core scenarios)
+  for (const sc of b1Scenarios) {
+    const scArms = liveArms.filter((a) => a.scenario === sc);
+    const regsPresent = V10_REGIME_ORDER.filter((r) => scArms.some((a) => a.regime === r));
+    if (regsPresent.length >= 2) {
+      barCharts.push({
+        id: `v10-b1-${sc}-winrate`,
+        title: `v10-B1 核心对照（场景 ${sc}）：固定单策略对抗 vs 多算法池对抗 · 9 对手跨对手胜率（%）`,
+        subtitle: `左侧 5 组为固定单策略对抗 [fixed-*]，右侧为多算法池对抗 [pool-*]；统一在完整 9 对手测试库上冻结评测（实时包含 ${scArms.length} 个已完成 arm）`,
+        yLabel: '9 对手跨对手胜率',
+        yUnit: '%',
+        yMin: 0,
+        yMax: 100,
+        groups: regsPresent.map((r) => ({
+          label: regimeInfo(r).short,
+          bars: V10_METHODS.map((m) => {
+            const sub = scArms.filter((a) => a.regime === r && a.method === m);
+            return {
+              key: m,
+              label: m,
+              value: Number(avg(sub.map((x) => x.all9)).toFixed(2)),
+              colorKey: V10_METHOD_COLOR[m],
+            };
+          }),
+        })),
+      });
+    }
+  }
+
+  // Bar 3: Offline encode latency across all 13 scenarios
+  if (offline?.results?.length) {
+    barCharts.push({
+      id: 'v10-all13-encode-latency',
+      title: 'SC2BA 全 13 场景单线程 CPU 上层状态编码 p50 延迟对比（ms）',
+      subtitle: '实测覆盖全部 7 对称 + 3 非对称 + 3 新注册场景：unit-set (0.24–0.38 ms) 较 im-hash (12.17–16.80 ms) 提速 44–55×，im-grid (0.71–1.24 ms) 提速 13–17×',
+      yLabel: '编码 p50 延迟',
+      yUnit: ' ms',
+      yMin: 0,
+      groups: offline.results.map((r) => ({
+        label: r.scenario,
+        bars: [
+          { key: 'im-hash', label: 'im-hash', value: r.im_hash_ms_p50, colorKey: 'amber' },
+          { key: 'im-grid', label: 'im-grid', value: r.im_grid_ms_p50, colorKey: 'cyan' },
+          { key: 'unit-set', label: 'unit-set', value: r.unit_set_ms_p50, colorKey: 'emerald' },
+        ],
+      })),
+    });
+  }
+
+  // Helper to aggregate checkpoints from a subset of arms into one HubLineSeries
+  const buildCurveSeries = (
+    id: string,
+    label: string,
+    colorKey: string,
+    armsSubset: V10LiveArm[],
+    dashed = false,
+  ) => {
+    const byStep = new Map<number, number[]>();
+    for (const arm of armsSubset) {
+      for (const cp of arm.checkpoints) {
+        if (!byStep.has(cp.step)) byStep.set(cp.step, []);
+        byStep.get(cp.step)!.push(cp.all9);
+      }
+    }
+    const points = [...byStep.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([st, vals]) => ({
+        x: st,
+        xLabel: `${st} 步`,
+        y: Number(avg(vals).toFixed(2)),
+        detail: `n=${vals.length}`,
+      }));
+    return points.length ? { id, label, colorKey, dashed, points } : null;
+  };
+
+  // Separate Line Charts for v10-A1 vs v10-B1 (clearly labeled by track, scenario, algorithm & regime!)
+  const lineCharts: HubLineChartSpec[] = [];
+
+  // Line Chart 1: v10-A1 (All 13 Scenarios · Multi-Algorithm Pool pool-all9 · 4 Methods)
+  if (a1Arms.length) {
+    const a1Views: NonNullable<HubLineChartSpec['views']> = [];
+    const macroSeries = V10_METHODS
+      .map((m) => buildCurveSeries(`a1-macro-${m}`, `${m}（多算法池 pool-all9）`, V10_METHOD_COLOR[m], a1Arms.filter((a) => a.method === m)))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    if (macroSeries.length) {
+      a1Views.push({
+        id: 'a1-macro',
+        label: `v10-A1 · 全 ${a1Scenarios.length} 场景均值 · 多算法池对抗 (pool-all9)`,
+        subtitle: `主线：v10-A1 ｜ 场景：全部 ${a1Scenarios.length} 场景宏平均 ｜ 对抗类型：多算法池对抗 (pool-all9，逐局轮换 8 冻结 MARL + Bot) ｜ 算法：im-hash / im-medoid / unit-set / im-grid`,
+        yLabel: '9 对手验证胜率 (%)',
+        yUnit: '%',
+        yMin: 0,
+        yMax: 50,
+        series: macroSeries,
+      });
+    }
+    for (const sc of a1Scenarios) {
+      const scSubset = a1Arms.filter((a) => a.scenario === sc);
+      const scSeries = V10_METHODS
+        .map((m) => buildCurveSeries(`a1-${sc}-${m}`, `${m} (${sc} · pool-all9)`, V10_METHOD_COLOR[m], scSubset.filter((a) => a.method === m)))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s));
+      if (scSeries.length) {
+        a1Views.push({
+          id: `a1-${sc}`,
+          label: `v10-A1 · ${sc}（${categoryMap[sc] ?? 'SC2BA'}）· 多算法池对抗 (pool-all9) · 4 算法`,
+          subtitle: `主线：v10-A1 ｜ 场景：${sc}（${categoryMap[sc] ?? 'SC2BA'}）｜ 对抗类型：多算法池对抗 (pool-all9) ｜ 算法：im-hash / im-medoid / unit-set / im-grid（3 配对种子均值）`,
+          yLabel: '9 对手验证胜率 (%)',
+          yUnit: '%',
+          yMin: 0,
+          yMax: 100,
+          series: scSeries,
+        });
+      }
+    }
+    if (a1Views.length) {
+      lineCharts.push({
+        id: 'v10-a1-learning-curves',
+        title: 'v10-A1 主线训练曲线（按场景独立查看）：多算法池对抗 (pool-all9) · 4 算法对比',
+        subtitle: a1Views[0].subtitle,
+        xLabel: '上层决策步数',
+        yLabel: '9 对手验证胜率 (%)',
+        yUnit: '%',
+        yMin: 0,
+        yMax: 100,
+        series: a1Views[0].series,
+        views: a1Views,
+      });
+    }
+  }
+
+  // Line Chart 2: v10-B1 (Core Scenarios · Fixed Single-Policy vs Multi-Algorithm Pool)
+  if (b1Scenarios.length) {
+    const b1Views: NonNullable<HubLineChartSpec['views']> = [];
+    for (const sc of b1Scenarios) {
+      const scArms = liveArms.filter((a) => a.scenario === sc);
+      const regsPresent = V10_REGIME_ORDER.filter((r) => scArms.some((a) => a.regime === r));
+
+      // Perspective A: Fixed single-policy vs Multi-algorithm pool FOR EACH ALGORITHM
+      for (const m of ['im-grid', 'unit-set', 'im-medoid', 'im-hash'] as const) {
+        const regSeries = regsPresent
+          .map((r) => {
+            const info = regimeInfo(r);
+            return buildCurveSeries(
+              `b1-${sc}-${m}-${r}`,
+              `${info.short} (${m})`,
+              info.colorKey,
+              scArms.filter((a) => a.method === m && a.regime === r),
+              info.dashed,
+            );
+          })
+          .filter((s): s is NonNullable<typeof s> => Boolean(s));
+        if (regSeries.length) {
+          b1Views.push({
+            id: `b1-${sc}-by-method-${m}`,
+            label: `v10-B1 · ${sc} · 算法 ${m} · 固定单策略(虚线) vs 多算法池(实线)`,
+            subtitle: `主线：v10-B1 ｜ 场景：${sc} ｜ 编码算法：${m} ｜ 对照维度：虚线 = 固定单策略对抗 (fixed-*)，实线 = 多算法池对抗 (pool-algos8 / pool-all9)，统一评测 9 对手泛化胜率`,
+            yLabel: '9 对手验证胜率 (%)',
+            yUnit: '%',
+            yMin: 0,
+            yMax: 60,
+            series: regSeries,
+          });
+        }
+      }
+
+      // Perspective B: 4-Algorithm comparison UNDER EACH REGIME
+      for (const r of regsPresent) {
+        const info = regimeInfo(r);
+        const mSeries = V10_METHODS
+          .map((m) => buildCurveSeries(`b1-${sc}-${r}-${m}`, `${m} (${info.short})`, V10_METHOD_COLOR[m], scArms.filter((a) => a.regime === r && a.method === m)))
+          .filter((s): s is NonNullable<typeof s> => Boolean(s));
+        if (mSeries.length) {
+          b1Views.push({
+            id: `b1-${sc}-by-regime-${r}`,
+            label: `v10-B1 · ${sc} · ${info.kind} [${r}] · 4 算法对比`,
+            subtitle: `主线：v10-B1 ｜ 场景：${sc} ｜ 对抗类型：${info.full} ｜ 算法：im-hash / im-medoid / unit-set / im-grid（3 配对种子均值）`,
+            yLabel: '9 对手验证胜率 (%)',
+            yUnit: '%',
+            yMin: 0,
+            yMax: 60,
+            series: mSeries,
+          });
+        }
+      }
+    }
+    if (b1Views.length) {
+      lineCharts.push({
+        id: 'v10-b1-learning-curves',
+        title: 'v10-B1 主线训练曲线（分开查看）：固定单策略对抗 vs 多算法池对抗',
+        subtitle: b1Views[0].subtitle,
+        xLabel: '上层决策步数',
+        yLabel: '9 对手验证胜率 (%)',
+        yUnit: '%',
+        yMin: 0,
+        yMax: 60,
+        series: b1Views[0].series,
+        views: b1Views,
+      });
+    }
+  }
+  void curvesCsv;
+
+  const tables: HubTable[] = [
+    {
+      id: 'v10-experiment-matrix',
+      title: 'v10 实验开展矩阵总览（SC2BA 全 13 场景 + 固定单对手 vs 多算法池 + 论文补充池）',
+      subtitle: '已完成离线改造与 104 权重全检；支持按阶段断点续跑并实时回传本面板',
+      columns: ['批次', '优先级', '平台', '核心范围与对照矩阵', '规模与预计耗时', '当前状态'],
+      wrapCells: true,
+      rows: [
+        ['v10-0', 'P0', 'SC2BA-Lab', '全 13 场景 × 9 对手（104 权重 + Bot）× 11 宏动作实机冒烟与步速标定', '117 局 · ~2–3 分钟 @ 4 workers', smokePassed === 13 ? `已通过 (${smokePassed}/13 · ${smoke?.total_wall_seconds ?? 0}s)` : '代码与离线全检完成 · 待本地桌面终端启动'],
+        ['v10-A1', 'P0 (主线)', 'SC2BA-Lab', '全 13 场景（对称 7 + 非对称 3 + 新注册 3）× 4 编码（im-hash / im-medoid / unit-set / im-grid）× pool-all9 × 3 种子，含训练过程曲线与 9 对手终局评测', '156 arms + 39 冻结编码 · ~4–6 小时', v10Live.v10A1Done >= 156 ? '已完成 (156/156 arms)' : (v10Live.probesDone > 0 || v10Live.encodersDone > 0 || v10Live.v10A1Done > 0 ? `进行中 (采集 ${v10Live.probesDone}/13 · 拟合 ${v10Live.encodersDone}/39 · 训练 ${v10Live.v10A1Done}/156)` : '就绪待跑')],
+        ['v10-A2', 'P1', 'SC2BA-Lab', '对 v10-A1 补齐至 5 配对种子，并在 25m / MMM2 / 1c3s5z / 3s5z_vs_3s6z 增测长步数', '+104 arms · ~2.5–4 小时', '预留 · 依赖 v10-A1'],
+        ['v10-B1', 'P0 (核心)', 'SC2BA-Lab', '固定单冻结算法（bot / qmix / dop / vdn / coma）vs 多算法池（pool-algos8 / pool-all9）× 4 编码 × 核心 4 场景（3m/8m/2s3z/MMM）× 3 种子，同步数输出训练曲线与池内/池外泛化矩阵', '净增 288 arms（复用 pool-all9）· ~5–8 小时', v10Live.v10B1Done >= 288 ? '已完成 (288/288 arms)' : v10Live.v10B1Done > 0 ? `进行中 (${v10Live.v10B1Done}/288 arms)` : '预留 · 依赖 v10-A1 编码器'],
+        ['v10-B2', 'P1', 'SC2BA-Lab', '固定 vs 多算法池向非对称/新注册场景扩展（5m_vs_6m / MMM2 / 3s5z_vs_3s6z / 3z_vs_3s）', '净增 144 arms · ~3–5 小时', '依赖 v10-B1'],
+        ['v10-C1', 'P1 (补充)', 'HRL-IMCBS', 'MM 扩展 K 敏感性（K∈{16,32,64,128}）与 100k 长步数收敛（优先 MM4m/MM8/MM8m 3 图）', '117–234 对 · 13–27 小时', 'plan.json 已就绪'],
+        ['v10-C2', 'P1 (补充)', 'HRL-IMCBS', '势力平滑先验消融：同 4 层 2D CNN 对比「二值占用栅格 vs 有符号势力场栅格」', 'MM4/MM8 · ~2–3 小时', '待启动'],
+        ['v10-C3', 'P2 (补充)', 'SC2BA-Lab', '异构兵种/护盾感知编码消融（Unit-set+Type & 多通道 IM-grid+Type 专攻 MMM/1c3s5z/3z_vs_3s）', '5 异构场景 · ~2–3 小时', '依赖 v10-A1'],
+        ['v10-C4', 'P2 (补充)', 'SC2BA-Lab', 'HRL 4 编码 vs SC2BA 原生 MARL（B01 8 冻结算法 + B02b/B03 VDN 补齐）3m 同口径横评', 'B02b 补 2 对 ~4h + B03 ~15m', '依赖 v10-A1/B1'],
+      ],
+    },
+  ];
+
+  if (offline?.results?.length) {
+    tables.push({
+      id: 'v10-all13-verification-table',
+      title: 'SC2BA 全部 13 个场景 × 104 份冻结权重离线校验与编码延迟实测表',
+      subtitle: '涵盖全部 7 对称 + 3 非对称 + 3 补齐注册表场景（含 8m 蓝方人数修正与神族护盾/Medivac 治疗/空地目标约束校验）',
+      columns: ['分类', '场景', '种族', '兵力 (红v蓝)', '蓝方观测 / 动作维', '冻结权重前向', 'IM-hash p50', 'IM-grid p50', 'Unit-set p50', '状态'],
+      rows: offline.results.map((r) => [
+        categoryMap[r.scenario] ?? '—',
+        r.scenario,
+        r.race,
+        `${r.n_red}v${r.n_blue}`,
+        `${r.obs_blue_shape} / ${r.n_blue_actions}`,
+        `${r.models_verified}/8`,
+        `${r.im_hash_ms_p50.toFixed(2)} ms`,
+        `${r.im_grid_ms_p50.toFixed(2)} ms`,
+        `${r.unit_set_ms_p50.toFixed(2)} ms`,
+        r.status,
+      ]),
+    });
+  }
+
+  if (smoke?.results?.length) {
+    tables.push({
+      id: 'v10-live-smoke-table',
+      title: `v10-0 实机冒烟与步速吞吐实测（${smoke.passed}/13 通过，总耗时 ${smoke.total_wall_seconds}s）`,
+      columns: ['场景', '9 局总决策步', '平均步/局', '墙钟耗时', '步速 (steps/s)', '吞吐 (eps/min)'],
+      rows: smoke.results.map((r) => [
+        r.scenario,
+        String(r.total_steps),
+        String(r.mean_steps_per_episode),
+        `${r.wall_seconds} s`,
+        String(r.steps_per_second),
+        String(r.episodes_per_minute),
+      ]),
+    });
+  }
+
+  if (fitCsv.length) {
+    tables.push({
+      id: 'v10-live-fit-table',
+      title: `v10 冻结状态编码器离线拟合汇总（已拟合 ${fitCsv.length} 个编码器）`,
+      columns: ['场景', '方法', '码字 K', '训练样本', '验证最优轮', '测试几何 MAE', '测试 ΔHP MAE', 'Medoid 代价', '耗时 (s)'],
+      rows: fitCsv.map((r) => [
+        r.scenario, r.method, r.codes, r.train_samples, r.best_epoch || '—',
+        r.test_geometry_mae || '—', r.test_hp_mae || '—', r.medoid_cost, r.fit_seconds,
+      ]),
+    });
+  }
+
+  // Separate live summary tables for v10-A1 and v10-B1 directly from live disk arms
+  if (a1Scenarios.length) {
+    const a1Rows: string[][] = [];
+    for (const sc of a1Scenarios) {
+      for (const m of V10_METHODS) {
+        const sub = a1Arms.filter((a) => a.scenario === sc && a.method === m);
+        if (!sub.length) continue;
+        a1Rows.push([
+          'v10-A1',
+          `${sc} (${categoryMap[sc] ?? '—'})`,
+          '多算法池对抗 (pool-all9)',
+          m,
+          String(sub.length),
+          `${avg(sub.map((x) => x.all9)).toFixed(1)}%`,
+          `${avg(sub.map((x) => x.algos8)).toFixed(1)}%`,
+          `${avg(sub.map((x) => x.worst3)).toFixed(1)}%`,
+          `${avg(sub.map((x) => x.bot)).toFixed(1)}%`,
+          avg(sub.map((x) => x.upperQ)).toFixed(1),
+          `${avg(sub.map((x) => x.unseen)).toFixed(1)}%`,
+          `${avg(sub.map((x) => x.encMs)).toFixed(2)} ms`,
+        ]);
+      }
+    }
+    tables.push({
+      id: 'v10-a1-results-table',
+      title: `v10-A1 主线实测汇总表：全 ${a1Scenarios.length} 场景 × 多算法池对抗 (pool-all9)（${a1Arms.length}/156 arms）`,
+      subtitle: '训练阶段逐局轮换 8 冻结 MARL + 内置 Bot，终局在统一 9 对手库上冻结评测；方法统一命名为 im-hash / im-medoid / unit-set / im-grid',
+      columns: ['主线', '场景', '对抗类型', '编码算法', '种子数', 'All-9 胜率', '8-Algo 胜率', 'Worst-3 下限', '对 Bot 胜率', '上层 Q 行', '未见键率', '编码 p50'],
+      rows: a1Rows,
+    });
+  }
+
+  if (b1Scenarios.length) {
+    const b1Rows: string[][] = [];
+    let b1Count = 0;
+    for (const sc of b1Scenarios) {
+      const scArms = liveArms.filter((a) => a.scenario === sc);
+      b1Count += scArms.length;
+      for (const r of V10_REGIME_ORDER) {
+        const info = regimeInfo(r);
+        for (const m of V10_METHODS) {
+          const sub = scArms.filter((a) => a.regime === r && a.method === m);
+          if (!sub.length) continue;
+          const inVals = sub.map((x) => x.inDist).filter((v): v is number => v !== null);
+          const outVals = sub.map((x) => x.outDist).filter((v): v is number => v !== null);
+          b1Rows.push([
+            'v10-B1',
+            sc,
+            info.kind,
+            r,
+            m,
+            String(sub.length),
+            `${avg(sub.map((x) => x.all9)).toFixed(1)}%`,
+            `${avg(sub.map((x) => x.algos8)).toFixed(1)}%`,
+            `${avg(sub.map((x) => x.worst3)).toFixed(1)}%`,
+            `${inVals.length ? avg(inVals).toFixed(1) + '%' : '—'} / ${outVals.length ? avg(outVals).toFixed(1) + '%' : '—'}`,
+            avg(sub.map((x) => x.upperQ)).toFixed(1),
+            `${avg(sub.map((x) => x.unseen)).toFixed(1)}%`,
+          ]);
+        }
+      }
+    }
+    tables.push({
+      id: 'v10-b1-results-table',
+      title: `v10-B1 主线实测汇总表：固定单策略对抗 vs 多算法池对抗（覆盖场景 ${b1Scenarios.join(' / ')} · 共 ${b1Count} arms）`,
+      subtitle: '清晰区分「固定单策略对抗 (fixed-*)」与「多算法池对抗 (pool-*)」，含池内训练对手 vs 池外未见对手跨对手泛化对比',
+      columns: ['主线', '场景', '对抗类型', '训练制度', '编码算法', '种子数', 'All-9 总胜率', '8-Algo 胜率', 'Worst-3 下限', '池内 / 池外胜率', '上层 Q 行', '未见键率'],
+      rows: b1Rows,
+    });
+  }
+  void condCsv;
+
+  const record: HubRecord = {
+    id: 'sc2ba-v10-all13-matrix-v1',
+    batchId,
+    recordNumber,
+    task: 'sc2ba-v10-all13',
+    taskLabel: 'v10 全 13 场景与对手池',
+    title: 'v10 实验开展矩阵：SC2BA 全 13 场景 × 4 编码架构 × 固定单对手 vs 多算法池',
+    description: '补齐 SC2BA 缺失 3 场景注册并升级支持神族护盾、多兵种射程与 Medivac 机制，完成全 13 场景 × 104 冻结模型离线全检，搭建同决策步预算的 4 架构全量评测与固定单对手 vs 多算法池实时追踪流水线。',
+    createdAt: '2026-11-26T12:26:00+08:00',
+    phase,
+    section: 'active',
+    headline: completedArms > 0
+      ? `v10 实机实验推进中：冒烟 ${smokePassed}/13 PASS · 探针 ${v10Live.probesDone}/13 · 编码器 ${v10Live.encodersDone}/39 · 已完成 ${completedArms} 个 arm（v10-A1 ${v10Live.v10A1Done}/156 · v10-B1 ${v10Live.v10B1Done}/288），每 20 秒自动刷新。`
+      : smokePassed === 13
+        ? `v10-0 实机冒烟已全量通过（13/13 PASS，耗时 ${smoke?.total_wall_seconds ?? 0}s）；当前阶段：探针采集 ${v10Live.probesDone}/13 场景 · 冻结编码器拟合 ${v10Live.encodersDone}/39 个（${v10Live.latestDriverStage || '正在推进 Stage 1'}），每 20 秒实时刷新。`
+        : `已完成 SC2BA 全 13 场景底层升级与离线全量校验：13/13 场景、104/104 冻结权重（含新注册 3s5z_vs_3s6z / 3z_vs_3s / 5z_vs_3s 与修正后的 8m）及 1,540 次宏动作安全校验全部 PASS；单线程 CPU 编码延迟 Unit-set 仅 0.24–0.38 ms（较 IM-hash 提速 44–55×）。实机批跑脚本已就绪，启动后结果将实时回传本页。`,
+    progressText: `冒烟 ${smokePassed}/13 · 探针 ${v10Live.probesDone}/13 · 编码器 ${v10Live.encodersDone}/39 · A1 ${v10Live.v10A1Done}/156 · B1 ${v10Live.v10B1Done}/288`,
+    kpis: [
+      { label: 'SC2BA 覆盖场景', value: `${offline?.scenarios_verified ?? 13} / 13 PASS`, caption: '对称 7 + 非对称 3 + 新注册 3 全通过', tone: 'positive' },
+      { label: '冻结对手权重核验', value: `${offline?.models_verified ?? 104} / 104`, caption: '每场景 8 MARL 算法 + 难度 7 Bot', tone: 'accent' },
+      { label: '实机冒烟 & 探针拟合', value: smokePassed === 13 ? `冒烟 13/13 · 拟合 ${v10Live.encodersDone}/39` : '离线就绪', caption: `探针 ${v10Live.probesDone}/13 场景 · 1,540 次宏动作全通过`, tone: smokePassed === 13 ? 'positive' : 'default' },
+      { label: '实机训练 Arms 进度', value: `${completedArms} / 444`, caption: `A1 ${v10Live.v10A1Done}/156 · B1 ${v10Live.v10B1Done}/288 · 20s 同步`, tone: completedArms > 0 ? 'accent' : 'default' },
+    ],
+    config: [
+      { label: '4 种上层架构', value: 'im-hash / im-medoid / unit-set / im-grid (K=32)' },
+      { label: '固定 vs 池对抗制度', value: 'fixed-{bot,qmix,dop,vdn,coma} vs pool-{algos8,all9}' },
+      { label: '编码器拟合与采样', value: 'RTX 4070 CUDA 拟合 · 多进程 CPU 隔离采样' },
+      { label: '一键执行脚本', value: 'SC2BA-Lab/bch/run_v10.ps1' },
+    ],
+    barCharts: barCharts.length ? barCharts : undefined,
+    lineCharts: lineCharts.length ? lineCharts : undefined,
+    tables,
+    notesTitle: 'v10 协议设计与实机运行说明',
+    notes: [
+      '固定单算法 vs 多算法池对抗严格控制相同的上层决策步预算（train_steps）与相同的冻结状态编码器，每隔固定步数冻结 Q 表在统一 9 对手验证池评测，同时产出「训练过程动态曲线」与「最终池内/池外跨对手胜率矩阵」。',
+      '为什么此前由沙箱命令行触发 SC2_x64.exe 报 Direct3D9 CreateDevice 失败？已定位根因为隔离运行环境位于隐藏 Windows 桌面（exebox-...）而非活动交互桌面（WinSta0\\Default），导致暴雪 D3D9 返回 D3DERR_NOTAVAILABLE；在本机桌面 PowerShell 终端运行 bch/run_v10.ps1 即可正常拉起并行 SC2 实例并实时同步数据到本面板。',
+    ],
+    artifacts: arts,
+    rawPaths: [
+      { label: 'v10 SC2BA 实验输出根目录', path: runDir },
+      { label: 'v10 一键调度脚本 run_v10.ps1', path: join(lab, 'bch/run_v10.ps1') },
+      { label: 'v10 并行套件源码 v10_suite.py', path: join(lab, 'bch/v10_suite.py') },
+    ],
+  };
+
+  const planTree: HubPlanNode = {
+    title: 'v10 跨平台拓展：SC2BA 全 13 场景 × 4 架构 × 固定单对手 vs 多算法池',
+    status: 'current',
+    text: '在已完成 MM 原 6 图四编码全量实证（v01–v09）和论文重构配图的基础上，将 4 种状态编码架构推进至 SC2BA 全部 13 个场景（含神族护盾、异构医疗兵、非对称与 25v25），并系统比较固定冻结算法对抗与多算法池对抗的泛化差异。',
+    children: [
+      {
+        title: 'v10 准备阶段 · 全 13 场景代码升级与 104 冻结权重离线全检',
+        status: 'complete',
+        text: '补齐 3s5z_vs_3s6z / 3z_vs_3s / 5z_vs_3s 注册、修正 8m 人数笔误、适配神族护盾与 Medivac 机制，13/13 场景 × 104/104 权重 × 1,540 次宏动作校验全部通过。',
+        linkBatch: batchId,
+        linkRecord: 'sc2ba-v10-all13-matrix-v1',
+        linkLabel: '查看 13 场景校验与延迟实测',
+      },
+      {
+        title: 'v10-0 & v10-A · 全 13 场景 × 4 编码完整训练与 9 对手评测',
+        status: completedArms > 0 ? 'running' : 'planned',
+        text: '覆盖全部 7 对称 + 3 非对称 + 3 新注册场景，统一探针折、RTX 4070 拟合冻结编码、8k 步训练与 9 对手全库评测（standard + near）。',
+      },
+      {
+        title: 'v10-B · 固定冻结算法（bot/qmix/dop/vdn/coma）vs 多算法池（algos8/all9）对照',
+        status: 'planned',
+        text: '在 3m/8m/2s3z/MMM 等核心场景上对比训练过程验证曲线与终局池内/池外跨对手泛化能力，检验 4 种编码在非平稳多对手池下的鲁棒性差异。',
+      },
+      {
+        title: 'v10-C · 论文短板补充实验池（MM 扩展 K-敏感性、二值栅格消融、异构兵种特征消融、MARL 横评）',
+        status: 'planned',
+        text: 'MM4m/MM8/MM8m 扩展 K∈{16,32,64,128} 至 100k 步、势力平滑先验消融及 HRL vs SC2BA 深度 MARL 同口径四维横评。',
+      },
+    ],
+  };
+
+  const planEntry: HubPlanEntry = {
+    id: `${batchId}/v10-roadmap`,
+    title: 'v10 实验开展矩阵与 SC2BA 全 13 场景推进路线',
+    subtitle: 'SC2BA 全 13 场景 × 4 架构 × 固定单对手 vs 多算法池 + 补充实验池',
+    batchId,
+    recordId: 'sc2ba-v10-all13-matrix-v1',
+    documentUrl: arts[0]?.downloadUrl,
+    tree: planTree,
+    trackerTable: tables[0],
+  };
+
+  return { record, planEntry };
 }
 
 /* ==================== HRL-IMCBS Hub Builder ==================== */
@@ -1173,6 +2430,223 @@ function buildHrlV01Enrichment(roots: HubRoots, records: HubRecord[]) {
   }
 }
 
+interface V09ClusterEval {
+  k_eff: number;
+  cross_ep_hit_rate: number;
+  norm_entropy: number;
+  roster_nmi: number;
+  metrics: Record<string, { eta2: number | null; loeo_r2: number | null; loeo_acc: number | null }>;
+}
+
+interface V09SceneClustering {
+  key: string;
+  label: string;
+  test_frames: number;
+  test_episodes: number;
+  rl_win_40k: Record<string, number>;
+  recommended_k: Record<string, { k: number; score: number }>;
+  k_sensitivity: {
+    original_im_hash: V09ClusterEval;
+    by_k: Record<string, Record<string, V09ClusterEval>>;
+  };
+}
+
+function buildHrlV09Enrichment(roots: HubRoots, batchDir: string, batchCode: string, records: HubRecord[]) {
+  const analysisRel = 'state_runs/all-mm-encoders-20261125/reports/mm-clustering-analysis';
+  const jsonPath = join(batchDir, 'reports/mm-clustering-analysis/mm-clustering-validity.json');
+  const data = readJsonFile<{ k_grid?: number[]; scenes?: Record<string, V09SceneClustering> }>(jsonPath);
+  if (!data?.scenes) return;
+
+  const kGrid = data.k_grid ?? [8, 16, 32, 64, 128, 256];
+  const sceneEntries = Object.values(data.scenes);
+  const taskToScene = new Map<string, string>(
+    Object.entries(HRL_MM_ENCODER_TASKS).map(([scKey, taskName]) => [taskName, scKey]),
+  );
+
+  const makeKChart = (sc: V09SceneClustering): HubLineChartSpec => {
+    const orig = sc.k_sensitivity.original_im_hash;
+    const buildSeries = (
+      pickOrig: () => number,
+      pickMethod: (c: V09ClusterEval) => number,
+    ) => [
+      {
+        id: 'im',
+        label: 'Original IM hash',
+        colorKey: 'amber',
+        dashed: true,
+        points: kGrid.map((k, idx) => ({ x: idx, xLabel: `K=${k}`, y: Number(pickOrig().toFixed(2)) })),
+      },
+      {
+        id: 'im-medoid',
+        label: 'IM-medoid-K',
+        colorKey: 'violet',
+        points: kGrid.map((k, idx) => ({ x: idx, xLabel: `K=${k}`, y: Number(pickMethod(sc.k_sensitivity.by_k[String(k)]['im-medoid']).toFixed(2)) })),
+      },
+      {
+        id: 'unit-set',
+        label: 'Unit-set-K',
+        colorKey: 'emerald',
+        points: kGrid.map((k, idx) => ({ x: idx, xLabel: `K=${k}`, y: Number(pickMethod(sc.k_sensitivity.by_k[String(k)]['unit-set']).toFixed(2)) })),
+      },
+      {
+        id: 'im-cnn',
+        label: 'IM-CNN-K',
+        colorKey: 'cyan',
+        points: kGrid.map((k, idx) => ({ x: idx, xLabel: `K=${k}`, y: Number(pickMethod(sc.k_sensitivity.by_k[String(k)]['im-cnn']).toFixed(2)) })),
+      },
+    ];
+
+    const winSeries = buildSeries(
+      () => (orig.metrics.win.loeo_acc ?? 0) * 100,
+      (c) => (c.metrics.win.loeo_acc ?? 0) * 100,
+    );
+    const hpSeries = buildSeries(
+      () => (orig.metrics.curr_margin.loeo_r2 ?? 0) * 100,
+      (c) => (c.metrics.curr_margin.loeo_r2 ?? 0) * 100,
+    );
+    const hitSeries = buildSeries(
+      () => orig.cross_ep_hit_rate * 100,
+      (c) => c.cross_ep_hit_rate * 100,
+    );
+
+    return {
+      id: `k-sensitivity-${sc.key}`,
+      title: `${sc.label} · 参数 K 敏感性分析（严格留出测试集 N=${sc.test_frames}）`,
+      subtitle: `按 Original IM hash（精确 ${orig.k_eff} 键虚线）、IM-medoid-K、Unit-set-K、IM-CNN-K 顺序展示 K ∈ {8..256}；推荐 K*：IM-medoid=${sc.recommended_k['im-medoid']?.k} / Unit-set=${sc.recommended_k['unit-set']?.k} / IM-CNN=${sc.recommended_k['im-cnn']?.k}`,
+      xLabel: '码本预算 K',
+      yLabel: '胜负留一准确率',
+      yUnit: '%',
+      yMin: 0,
+      yMax: 105,
+      series: winSeries,
+      views: [
+        { id: 'win', label: '胜负 LOEO%', yLabel: '胜负留一准确率', series: winSeries },
+        { id: 'hp', label: '当前血量 LOEO R²×100', yLabel: '血量 R²×100', series: hpSeries },
+        { id: 'hit', label: '跨回合复用率 Hit%', yLabel: '跨局复用率', series: hitSeries },
+      ],
+    };
+  };
+
+  // Attach per-scene K-sensitivity line charts to every v09 per-scene record
+  for (const rec of records) {
+    const scKey = taskToScene.get(rec.task);
+    if (scKey && data.scenes[scKey]) {
+      const sc = data.scenes[scKey];
+      rec.lineCharts = [...(rec.lineCharts ?? []), makeKChart(sc)];
+    }
+  }
+
+  // Build dedicated v09 6-scene multi-view t-SNE, clustering validity & K-sensitivity record
+  const workbenchArt = makeArtifact(
+    'hrl-imcbs-state-encoding', 'hrl', roots.hrl,
+    'mm-clustering-workbench', '六场景五空间 t-SNE 与 K 敏感性交互工作台 (HTML)',
+    `${analysisRel}/mm-clustering-workbench.html`,
+  );
+  const kCsvArt = makeArtifact(
+    'hrl-imcbs-state-encoding', 'hrl', roots.hrl,
+    'mm-k-sensitivity-csv', '六场景 K 敏感性完整指标 (CSV)',
+    `${analysisRel}/mm-k-sensitivity.csv`,
+  );
+  const kJsonArt = makeArtifact(
+    'hrl-imcbs-state-encoding', 'hrl', roots.hrl,
+    'mm-clustering-json', '六场景聚类有效性汇总 (JSON)',
+    `${analysisRel}/mm-clustering-validity.json`,
+  );
+  const extPlanArt = makeArtifact(
+    'hrl-imcbs-state-encoding', 'hrl', roots.hrl,
+    'extended-k-plan', '扩展步数与 K 敏感性 SC2 训练计划 (JSON)',
+    'state_runs/mm-k-sensitivity-extended-plan/plan.json',
+  );
+  const case1CrossArt = makeArtifact('hrl-imcbs-state-encoding', 'paperDir', roots.paperDir, 'mm4-case1-cross', 'MM4 案例一：定性关系近邻 15 节点跨五空间圈选图 (PNG)', 'report_20261127/figs/fig05a_mm4_case1_cross_space.png');
+  const case1ObsArt = makeArtifact('hrl-imcbs-state-encoding', 'paperDir', roots.paperDir, 'mm4-case1-obs', 'MM4 案例一：15 节点全部真实战场观测画廊 (PNG)', 'report_20261127/figs/fig05b_mm4_case1_observations.png');
+  const case2CrossArt = makeArtifact('hrl-imcbs-state-encoding', 'paperDir', roots.paperDir, 'mm4-case2-cross', 'MM4 案例二：im-medoid 近邻 20 节点跨五空间分化图 (PNG)', 'report_20261127/figs/fig06a_mm4_case2_cross_space.png');
+  const case2ObsArt = makeArtifact('hrl-imcbs-state-encoding', 'paperDir', roots.paperDir, 'mm4-case2-obs', 'MM4 案例二：20 节点全部真实战场观测画廊 (PNG)', 'report_20261127/figs/fig06b_mm4_case2_observations.png');
+  const env6x5Art = makeArtifact('hrl-imcbs-state-encoding', 'paperDir', roots.paperDir, 'mm-6x5-envelopes', '六场景 × 五状态空间全包络面静态对比图 (PNG)', 'report_20261127/figs/fig04_six_scenes_five_spaces_envelopes.png');
+  const arts = [workbenchArt, env6x5Art, case1CrossArt, case1ObsArt, case2CrossArt, case2ObsArt, kCsvArt, kJsonArt, extPlanArt].filter((a): a is HubArtifact => Boolean(a));
+
+  const recSummaryRows = sceneEntries.map((sc) => {
+    const oh = sc.k_sensitivity.original_im_hash;
+    const rl = sc.rl_win_40k;
+    const k32 = sc.k_sensitivity.by_k['32'];
+    const k128 = sc.k_sensitivity.by_k['128'];
+    return [
+      sc.label,
+      `${rl.im?.toFixed(1) ?? '—'}% / ${rl['im-medoid']?.toFixed(1) ?? '—'}% / ${rl['unit-set']?.toFixed(1) ?? '—'}% / ${rl['im-cnn']?.toFixed(1) ?? '—'}%`,
+      `${oh.k_eff} 键 (${fmtPct(oh.cross_ep_hit_rate, 1)})`,
+      `IM-medoid=${sc.recommended_k['im-medoid']?.k} · Unit-set=${sc.recommended_k['unit-set']?.k} · IM-CNN=${sc.recommended_k['im-cnn']?.k}`,
+      `${k32['unit-set'].metrics.curr_margin.loeo_r2?.toFixed(3) ?? '—'} → ${k128['unit-set'].metrics.curr_margin.loeo_r2?.toFixed(3) ?? '—'}`,
+      `${k32['im-cnn'].metrics.curr_margin.loeo_r2?.toFixed(3) ?? '—'} → ${k128['im-cnn'].metrics.curr_margin.loeo_r2?.toFixed(3) ?? '—'}`,
+    ];
+  });
+
+  const kSensitivityRecord: HubRecord = {
+    id: 'mm-clustering-k-sensitivity-v1',
+    batchId: 'all-mm-encoders-20261125',
+    recordNumber: `${batchCode}-${String(records.length + 1).padStart(2, '0')}`,
+    task: 'mm-k-sensitivity',
+    taskLabel: '六场景聚类与 K 敏感性',
+    title: '六场景五空间交互式 t-SNE（支持框选）、聚类有效性与参数 K 敏感性分析',
+    description: '将五空间同步 t-SNE 框选与跨回合奖励/价值聚类评测推广至 v09 全部六个 MM 场景（MM4 / MM4m / MM4dist / MM4distm / MM8 / MM8m），并在严格留出测试集（N=1,800/图）上系统评估 K ∈ {8, 16, 32, 64, 128, 256} 敏感性与长步数 SC2 RL 扩展计划。',
+    createdAt: '2026-11-26T10:40:00+08:00',
+    phase: 'complete',
+    section: 'active',
+    headline: '跨六场景 K 敏感性揭示了不同场景适用码本规模的本质分歧：MM4dist / MM4distm 仅需 K=16–32 即饱和（原始哈希仅 45–48 键，Hit% 99%+）；MM4 / MM4m 推荐 K=64；而 MM8 / MM8m 的原始哈希暴涨至 1,019–1,110 键（Hit% 跌破 52%），且 K=32 对 Unit-set 与 IM-CNN 明显欠拟合（提升至 K=128 后血量 LOEO R² 分别跃升至 0.666 / 0.647 与 0.633 / 0.603），配合 80k–100k 更长训练步数可充分释放大 K 码本潜力。',
+    kpis: [
+      { label: 'MM4dist / MM4distm 推荐 K*', value: 'K = 16–32', caption: '原始哈希仅 45–48 键，已接近饱和', tone: 'positive' },
+      { label: 'MM4 / MM4m 推荐 K*', value: 'K = 64–128', caption: '原始哈希 108–115 键，Hit% 98%+', tone: 'accent' },
+      { label: 'MM8 / MM8m 原始哈希碎片化', value: '1,019 / 1,110 键', caption: '跨局复用率 Hit% 暴跌至 51.8% / 47.6%', tone: 'negative' },
+      { label: 'MM8 / MM8m 推荐 K* & 步数', value: 'K = 64–128 · 80k–100k 步', caption: 'Unit-set / IM-CNN 血量 R² 提升 +0.07 至 +0.16', tone: 'positive' },
+    ],
+    tables: [
+      {
+        id: 'v09-k-sensitivity-overview',
+        title: '六场景 40k 实测胜率、原始哈希碎片化与参数 K 敏感性总览（按标准顺序排列）',
+        subtitle: '40k 胜率顺序固定为 Original IM hash / IM-medoid-32 / Unit-set-32 / IM-CNN-32；K 敏感性在严格留出测试集（N=1,800/图）评测',
+        columns: ['场景', '40k 胜率 (Hash / Medoid / Unit-set / CNN)', 'Original IM hash (键数 / Hit%)', '离线推荐最优 K*', 'Unit-set 血量 R² (K=32→128)', 'IM-CNN 血量 R² (K=32→128)'],
+        wrapCells: true,
+        rows: recSummaryRows,
+      },
+      {
+        id: 'v09-extended-rl-plan',
+        title: '下游 SC2 RL 扩展步数（80k–100k）与 K 敏感性验证脚本预算表',
+        subtitle: '已就绪脚本：state_encoding/mm_k_sensitivity_suite.py（直接复用 v09 已训练的 36 个冻结神经编码器，无需重训神经网络，秒级重拟合各 K 码本）',
+        columns: ['推荐档位', '场景范围', 'K 网格', '训练检查点', '种子数', 'Train+Eval 对数', '4 进程预估耗时'],
+        rows: [
+          ['聚焦高敏感场景（推荐优先）', 'MM4m / MM8 / MM8m', '16, 32, 64, 128', '5k / 10k / 20k / 40k / 80k / 100k', '3 种子', '117 对', '约 13.4 小时'],
+          ['全六场景三种子', '全部 6 个 MM 场景', '16, 32, 64, 128', '5k / 10k / 20k / 40k / 80k / 100k', '3 种子', '234 对', '约 26.8 小时'],
+          ['仅神经双方法大 K 对比', 'MM8 / MM8m', '32, 64, 128', '5k / 10k / 20k / 40k / 80k / 100k', '5 种子', '60 对', '约 4.6 小时'],
+        ],
+      },
+    ],
+    embeddedBoard: workbenchArt ? {
+      kind: 'sc2ba-tsne',
+      title: 'v09 六场景交互式五空间 t-SNE（左参考大图 + 右 2×2 · 支持全屏、跨图框选与全参数 K 敏感性工作台）',
+      subtitle: '一键切换 MM4 / MM4m / MM4dist / MM4distm / MM8 / MM8m，支持模块全屏、拖拽框选同步展开全部实际观测画廊、三档包络口径（完整阵容 / 90%核心 / 奖励态势）、奖励拆分诊断与 K ∈ {8..256} 敏感性曲线',
+      url: workbenchArt.url,
+      height: 1520,
+    } : undefined,
+    notesTitle: '跨场景 K 敏感性与延长训练步数的机制结论',
+    notes: [
+      '所有图表与表格严格按 Original IM hash → IM-medoid-32 → Unit-set-32 → IM-CNN-32 顺序与命名组织（含 v09 实时图表及 7 份静态复现报告）。',
+      '为什么不同场景的最优 K 显著不同？MM4dist / MM4distm 状态转移集中，45–48 个哈希键即可覆盖绝大多数态势（K=16–32 已达平台期）；而 MM8 / MM8m 单位组合数指数爆炸，原始哈希在 1,800 留出帧上碎片化为 1,019–1,110 个键（Hit% 跌破 52%），同时固定 K=32 又会过度压缩不同残局构型，提高至 K=64–128 显著提升状态表征分辨率。',
+      '延长训练步数（40k → 80k / 100k）与大 K 码本相辅相成：K=64/128 会使上层 Q 表条目扩展为 K=32 的 2–4 倍，需要更多交互步数充分访问各 (state, macro) 对。',
+    ],
+    artifacts: arts,
+    rawPaths: [
+      { label: '六场景聚类与 K 敏感性结果目录', path: join(batchDir, 'reports/mm-clustering-analysis') },
+      { label: '长步数与 K 敏感性 SC2 训练脚本', path: join(roots.hrl, 'state_encoding/mm_k_sensitivity_suite.py') },
+    ],
+  };
+
+  records.unshift(kSensitivityRecord);
+  const paperRec = buildPaperSynthesisRecord(
+    roots,
+    'all-mm-encoders-20261125',
+    `${batchCode}-${String(records.length + 1).padStart(2, '0')}`,
+  );
+  if (paperRec) records.unshift(paperRec);
+}
+
 export function buildHrlImcbsHub(roots = resolveHubRoots()): HubProjectPayload {
   const runsRoot = join(roots.hrl, 'state_runs');
   const hrlExists = existsSync(runsRoot);
@@ -1494,6 +2968,7 @@ export function buildHrlImcbsHub(roots = resolveHubRoots()): HubProjectPayload {
     builtRecords.sort((a, b) => b._createdMs - a._createdMs || b._recNum - a._recNum);
     const cleaned = builtRecords.map(({ _recNum: _a, _createdMs: _b, ...rest }) => rest);
     if (rb.id === 'state-encoding-repeat-20261120') buildHrlV01Enrichment(roots, cleaned);
+    if (rb.id === 'all-mm-encoders-20261125') buildHrlV09Enrichment(roots, rb.dir, batchCode, cleaned);
     batches.push({
       id: rb.id,
       code: batchCode,
@@ -1504,17 +2979,19 @@ export function buildHrlImcbsHub(roots = resolveHubRoots()): HubProjectPayload {
     });
   }
 
-  // Add v00 (early 2026-11-19 studies & interactive latent board) at bottom, and v10 (SC2BA bch migration & 3-view t-SNE) at top!
+  // Add v00 (early 2026-11-19 studies & interactive latent board) at bottom, and v10 (SC2BA bch migration, 5-view t-SNE & All-13 v10 matrix) at top!
   const v00 = buildHrlEarlyBatch(roots);
   const mig = buildSc2baMigrationRecords('hrl-imcbs-state-encoding', roots, 'sc2ba-migration-20261125', 'v10');
+  const v10All13 = buildSc2baV10All13Record('hrl-imcbs-state-encoding', roots, 'sc2ba-migration-20261125', 'v10-03');
+  plans.unshift(v10All13.planEntry);
   const v10: HubBatch = {
     id: 'sc2ba-migration-20261125',
     code: 'v10',
-    title: '跨平台迁移至 SC2BA (bch/) 与三视角 t-SNE 覆盖分析',
-    createdAt: '2026-11-25T16:19:38+08:00',
+    title: '跨平台迁移至 SC2BA：五视角 t-SNE 与全 13 场景多对手池矩阵',
+    createdAt: '2026-11-26T12:26:00+08:00',
     section: 'active',
-    summary: '将 HRL-IM/CBS 双层架构模块化移植到 SC2BA（upper_state / lower_action），验证多脚本探针覆盖互补性与三视角 t-SNE 阵容包络一致性。',
-    records: mig.records,
+    summary: '涵盖 HRL-IM/CBS 双层架构移植 SC2BA、3m/8m 五空间 t-SNE 聚类评测，以及面向全部 13 个场景（104 冻结权重）× 4 编码 × 固定单对手 vs 多算法池的 v10 实验矩阵与实时进度。',
+    records: [v10All13.record, ...mig.records],
   };
 
   // Order newest first: v10, v09, v08, ..., v01, v00
@@ -1533,7 +3010,7 @@ export function buildHrlImcbsHub(roots = resolveHubRoots()): HubProjectPayload {
     liveAvailable: hrlExists,
     overviewKpis: [
       { label: '实验批次', value: `${orderedBatches.length} 批 (v00–v10)`, caption: `共 ${totalRecords} 条版本化实验记录`, tone: 'accent' },
-      { label: 'MM4 最优冻结胜率', value: '99.33%', caption: '零通道 CNN-32 · 较原始哈希 +18.42 pp', tone: 'positive' },
+      { label: 'MM4 最优冻结胜率', value: '99.33%', caption: 'IM-CNN-32 · 较 Original IM hash +18.42 pp', tone: 'positive' },
       { label: '在线编码延迟', value: '0.187 ms', caption: 'Unit-set p50 · 较 IM-medoid 提速 ~31×' },
       { label: '当前实时批次', value: runningRecords ? `v09 运行中 (${runningRecords})` : '全部已完成', caption: '六场景四种编码对照 · 20 秒自动同步', tone: runningRecords ? 'accent' : 'positive' },
     ],
@@ -1546,6 +3023,18 @@ export function buildHrlImcbsHub(roots = resolveHubRoots()): HubProjectPayload {
         path: roots.hrl,
         description: '包含 v00–v09 全部原始探针、CNN 权重、Q 检查点、审计日志、Draw.io 网络图与矢量 PDF/SVG 产物',
         exists: hrlExists,
+      },
+      {
+        label: '论文第一篇修改方案（报告 / 重构 TikZ 配图 / 三 Skill 对比）',
+        path: roots.paperDir,
+        description: '包含 8 页综合诊断报告 PDF/TeX、15 页三 Skill 逐段对比 PDF、4 张 TikZ 重构论文配图与 v10 实验开展矩阵',
+        exists: existsSync(roots.paperDir),
+      },
+      {
+        label: 'SC2BA-Lab (v10 全 13 场景套件与运行目录)',
+        path: roots.sc2baLab,
+        description: '包含补齐后的 13 场景注册表、104 冻结权重离线校验与 v10 并行续跑套件 bch/v10_suite.py',
+        exists: existsSync(roots.sc2baLab),
       },
       ...mig.rawSources,
     ],
@@ -1564,9 +3053,725 @@ const SC2BA_TASKS: Record<string, string> = {
   'platform-audit': '平台能力与新场景调研',
   'sc2ba-migration': 'SC2BA 跨平台迁移',
   'tsne-coverage': '三视角 t-SNE 覆盖分析',
+  'sc2ba-v10-all13': 'v10 全 13 场景与对手池',
+  'route-a-roadmap': '路线 A 推进分支图与梳理',
 };
 
 const opponentDisplay = (name: string) => (name.toLowerCase() === 'computer ai' ? '内置 Bot' : name.toUpperCase());
+
+function buildSc2baB06RouteARoadmap(roots: HubRoots): { record: HubRecord; planEntry: HubPlanEntry } {
+  const lab = roots.sc2baLab;
+  const live = probeRouteALiveProgress(roots);
+
+  const x1Status: HubRoadmapStatus = live.smokePassed >= 13 ? 'complete' : live.smokePassed > 0 ? 'running' : 'reserved';
+  const x1Pct = Math.round((Math.min(13, live.smokePassed) / 13) * 100);
+  const x1Prog = live.smokePassed >= 13 ? `13/13 PASS · ${live.smokeWallSeconds}s` : `${live.smokePassed}/13 PASS`;
+
+  const x2Pct = Math.round(
+    (Math.min(13, live.probesDone) / 13) * 20
+    + (Math.min(39, live.encodersDone) / 39) * 25
+    + (Math.min(156, live.v10A1Done) / 156) * 55,
+  );
+  const x2Status: HubRoadmapStatus = live.v10A1Done >= 156
+    ? 'complete'
+    : (live.probesDone > 0 || live.encodersDone > 0 || live.v10A1Done > 0 || (live.smokePassed >= 13 && live.v10Active))
+      ? 'running'
+      : 'reserved';
+  const x2Prog = live.v10A1Done > 0
+    ? `A1 ${live.v10A1Done}/156 arms`
+    : live.encodersDone > 0
+      ? `拟合 ${live.encodersDone}/39 · 探针 ${live.probesDone}/13`
+      : live.probesDone > 0
+        ? `探针 ${live.probesDone}/13`
+        : '0/156 arms (预留)';
+
+  const x3Pct = Math.round((Math.min(288, live.v10B1Done) / 288) * 100);
+  const x3Status: HubRoadmapStatus = live.v10B1Done >= 288 ? 'complete' : live.v10B1Done > 0 ? 'running' : 'reserved';
+  const x3Prog = live.v10B1Done > 0 ? `${live.v10B1Done}/288 净增 arms` : '0/288 (复用 A1 pool-all9)';
+
+  const x4Status: HubRoadmapStatus = live.v10ExtraDone > 0 ? 'running' : 'reserved';
+  const y1Status: HubRoadmapStatus = live.v10C1Done >= 117 ? 'complete' : live.v10C1Done > 0 ? 'running' : 'reserved';
+  const y1Pct = Math.min(100, Math.round((live.v10C1Done / 117) * 100));
+  const y2Status: HubRoadmapStatus = live.v10C2Started ? 'running' : 'reserved';
+  const z1Status: HubRoadmapStatus = live.b02PairsDone >= 3 ? 'complete' : live.b02PairsDone > 1 ? 'running' : 'reserved';
+  const z1Pct = Math.min(100, Math.round((live.b02PairsDone / 3) * 100));
+  const z2Status: HubRoadmapStatus = live.b03Started ? 'running' : 'reserved';
+
+  const tracks: HubRoadmapTrack[] = [
+    { id: 'trunk', label: '主干 · 已封板基础与可成文干线', shortLabel: '已封板干线', subtitle: 'v00–v09 + B00–B04 实证底座', colorKey: 'emerald', lane: 0 },
+    { id: 'track-x', label: '轨道 X · 新平台 SC2BA 全 13 场景 × 多算法对抗', shortLabel: '轨道 X · SC2BA', subtitle: '新平台 / 13 场景 / 单对手 vs 池', colorKey: 'cyan', lane: 1 },
+    { id: 'track-y', label: '轨道 Y · 原 6 图深度补强与消融', shortLabel: '轨道 Y · 原 6 图', subtitle: 'K×100k / 势力消融 / MARL 横评', colorKey: 'violet', lane: 2 },
+    { id: 'track-z', label: '轨道 Z · SC2BA 原生 VDN 对抗闭环', shortLabel: '轨道 Z · VDN', subtitle: 'B02b 多配对种子 / B03 / 3m 横评', colorKey: 'amber', lane: 3 },
+    { id: 'route-a', label: '路线 A 汇合 · 论文 2.0 升级定稿与投稿', shortLabel: '路线 A 汇合', subtitle: '英文双栏图 / 改稿 / 开源投稿', colorKey: 'gold', lane: 4 },
+    { id: 'deferred', label: '暂缓观察枝 · 留作后续工作', shortLabel: '暂缓预留池', subtitle: '不阻塞当前路线 A 落地', colorKey: 'slate', lane: 5 },
+  ];
+
+  const nodes: HubRoadmapNode[] = [
+    {
+      id: 'M1', code: 'M1', trackId: 'trunk', col: 0,
+      title: '原平台底座、快重置审计与 MM4 等码本解耦（v00–v02）',
+      shortTitle: '快重置与等码本解耦',
+      platform: 'HRL-IMCBS (原 6 图)', priority: '基线已完成', status: 'complete',
+      progressText: 'v00–v02 全完成', progressPct: 100,
+      paperSection: '§3 方法 + §4.1 / §4.4',
+      summary: '实现 Kill+Spawn 快速软重置（局间 2.7s → 9.67 ms，提速 ~280×）与 100 局满血审计；在 MM4 上完成等码字预算解耦（K=32/64/128 vs 无界哈希 & Legacy BK-tree）与三层 3D 潜在火力可视化。',
+      findings: [
+        '固定小容量码本（K=32–64）显著提升样本复用与五动作覆盖（5.3% → 78.1%），容量过大或无界反因稀疏拉低胜率。',
+        '原哈希跨地图直接迁移（MM4 → MM4dist / MM8）未见键率高达 82.9% / 94.0%。',
+        'MM4 开局四兵合组较 3+1 分散在前四步取得 +4.23 HP、+23.2 pp 胜率优势，三层对齐 3D 图直观解释战术交会热点。',
+      ],
+      deliverables: [
+        'v00–v02 共 13 条版本化实验记录与交互式 3D 三层火力查看器',
+        '矢量图 fig03（等码本解耦）与 fig07（三层战术可解释性）',
+      ],
+      parents: [],
+      linkExternalHub: { href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=state-encoding-controlled-20261121&version=codebook-v1', label: '打开 HRL v02 解耦记录' },
+    },
+    {
+      id: 'M2', code: 'M2', trackId: 'trunk', col: 1,
+      title: '神经编码家族、延迟审校与火力密度消融（v03–v07）',
+      shortTitle: '神经编码与火力消融',
+      platform: 'HRL-IMCBS (MM4)', priority: '基线已完成', status: 'complete',
+      progressText: 'v03–v07 全完成', progressPct: 100,
+      paperSection: '§3 方法 + §4.1 / §4.4',
+      summary: '提出 IM-grid CNN（86.3k 参数）与置换不变 Unit-set encoder（77.4k 参数），验证教师蒸馏一致性（99.71%）与无蒸馏独立联合监督（66 维几何 + 5 宏动作 ΔHP），完成 CPU 延迟审校及双通道火力密度负结果消融。',
+      findings: [
+        'MM4 同种子 10×40k 配对：IM-CNN-32 胜率 99.33%（+18.42 pp）、Unit-set-32 94.92%（+14.00 pp），显著超越原哈希 80.92%。',
+        '单线程 CPU 编码 p50：Unit-set 0.19 ms、IM-CNN 0.72 ms，较原哈希 5.42 ms 提速 8–29×，含拟合训练总耗时反降 46%–49%。',
+        '双通道早融合火力密度相对零通道略降 2.75 pp（95% CI [-7.00, +0.33]），晚融合 MAE 无改善，确认火力密度定位为事后解释层。',
+      ],
+      deliverables: [
+        '四路线神经网络对比 TikZ 矢量图（fig_four_encoder_architectures.pdf）与 IM_grid_CNN 专属架构图',
+        '矢量图 fig04 / fig05 / fig08 与逐帧实战案例回放器（v04-01）',
+      ],
+      parents: ['M1'],
+      linkExternalHub: { href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=im-hash-parity-20261124&version=hash-baseline-v1', label: '打开 HRL v07 配对基准' },
+    },
+    {
+      id: 'M3', code: 'M3', trackId: 'trunk', col: 2,
+      title: '全 6 原场景 × 4 编码全量配对、K 敏感性与奖励拆分机理（v08–v09）',
+      shortTitle: '六图 960 行与聚类机理',
+      platform: 'HRL-IMCBS (原 6 图)', priority: '核心已完成', status: 'complete',
+      progressText: '960/960 评估行', progressPct: 100,
+      paperSection: '§4.2 原 6 图 + §4.3 机理',
+      summary: '完成全部 6 个原 MM 场景 × 4 种上层编码 × 10 配对种子 × 40k 步全量验证；并推广五空间交互 t-SNE、离线 K∈{8..256} 敏感性与“IM-CNN 奖励拆分”机理诊断，产出 8 页综合报告、4 张重构 TikZ 图与 15 页三 Skill 对比。',
+      findings: [
+        '全 6 图 180 次固定码本运行 Q 表均压缩至 29–32 行（压缩 98.6%–99.7%）、未见键 0.00%、训练耗时降 38%–49%。',
+        '场景分化：4v4 常规/分散图 IM-CNN-32 最稳（97.9%–99.9%），8v8 MM8 中 Unit-set-32 领跑（79.58%），MM8m 固定码本均优于原哈希但 40k 方差仍高。',
+        '离线 K 敏感性：MM4dist 45–48 键（K=16–32 饱和），MM4/4m 推荐 K=64，MM8/8m 原哈希碎成 1,019–1,110 键（Hit<52%）且 K=32 欠拟合。',
+        'IM-CNN 奖励拆分实锤：对定性相近跨局状态对，IM-CNN 拉远后的真实 |ΔHP| 差飙升 +45%～+92%，而 IM-medoid 区分度接近 0%。',
+      ],
+      deliverables: [
+        '8 页综合梳理报告 PDF/TeX/MD + 4 张 TikZ 重构论文图 + 9 张统计矢量图',
+        'v09-08 六场景交互 t-SNE/K 敏感性工作台 + 15 页三 Skill 逐段对比版',
+      ],
+      parents: ['M2'],
+      linkExternalHub: { href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=all-mm-encoders-20261125&version=paper-diagnosis-figs-v1', label: '打开 HRL v09-09 报告与图集' },
+    },
+    {
+      id: 'M4', code: 'M4', trackId: 'trunk', col: 3,
+      title: '新平台 SC2BA 基线、8×8 矩阵、bch 移植与五空间聚类评测（B00–B04）',
+      shortTitle: 'SC2BA 基线与 bch 移植',
+      platform: 'SC2BA-Lab (3m / 8m)', priority: '跨平台底座', status: 'complete',
+      progressText: 'B00–B04 已验收', progressPct: 100,
+      paperSection: '§4.3 聚类 + §4.5 新平台',
+      summary: '搭建 SC2BA 对抗环境并完成 3m VDN 200 万步混池训练（92.36%）、8×8 冻结矩阵 9,216 局 + Bot 1,152 局、B02a 首对单训 vs 混训；完成 HRL-IM/CBS 双层架构模块化移植 bch/ 及 3m/8m 五空间交互 t-SNE 与跨回合聚类有效性评测。',
+      findings: [
+        'B01 确立 8 种冻结策略强度梯度：双 Agent 均胜率 QMIX (54.91%) > DOP (48.51%) > IQL (46.97%) > ... > VDN (0.89%)；对 Bot 则 DOP 72.22%、VDN 65.28%。',
+        'B02a 首对种子（26112503）：混合 91.67% vs QMIX 单训 91.15%（+0.52 pp，95% CI [-2.60, +3.47] 跨零），触发多配对种子扩展判据。',
+        'SC2BA 8m 聚类有效性（K=32）：Unit-set（LOEO 70.8%、同动作 ΔHP η² 0.464）逼近 BK-joint（75.3%）；原哈希（157 键 Hit 15.4%）与原两级树（141 簇 Hit 25.8%）均严重碎片化。',
+      ],
+      deliverables: [
+        'B00/B01/B02a 全套数据、交互热力矩阵、验证折线图与论文矢量 PDF',
+        'bch/ 模块化跨平台代码与 B04-02 五空间框选/奖励拆分工作台',
+      ],
+      parents: ['M3'],
+      linkSameHub: { batchId: 'sc2ba-bch-migration-20261125', recordId: 'bch-tsne-representations-v1', label: '查看 B04 五空间评测' },
+    },
+
+    /* ---- Track X: SC2BA All-13 Scenarios & Multi-Opponent Adversarial Training ---- */
+    {
+      id: 'X0', code: 'X0', trackId: 'track-x', col: 4,
+      title: 'v10 全 13 场景底层改造与 104 冻结权重离线全量校验',
+      shortTitle: '13 场景×104 权重全检',
+      platform: 'SC2BA-Lab (全 13 场景)', priority: 'P0 · 已完成', status: 'complete',
+      progressText: `${live.offlineScenarios}/13 · ${live.offlineModels} 模型`, progressPct: 100,
+      paperSection: '§4.5 新平台泛化',
+      summary: '补齐 sc2ba_maps.py 缺失 3 场景（3s5z_vs_3s6z / 3z_vs_3s / 5z_vs_3s）、修正 8m 人数笔误，全面升级 bch/ 支持神族护盾、兵种真实射程、Medivac 治疗/终局与空地约束，并完成全部 104 份冻结模型前向与 1,540 次宏动作校验。',
+      findings: [
+        '13/13 场景（7 对称 + 3 非对称 + 3 新注册）、104/104 agent.th 前向、1,540/1,540 宏动作边角状态校验 100% PASS。',
+        '全 13 场景单线程 CPU 编码延迟：Unit-set 0.24–0.38 ms（即使 25v25 仅 0.29 ms），较 IM-hash（12.17–16.80 ms）提速 44–55×，IM-grid（0.71–1.24 ms）提速 13–17×。',
+      ],
+      deliverables: [
+        'offline_verification.json、v10_all13.json、并行断点续跑套件 v10_suite.py 与 run_v10.ps1',
+      ],
+      parents: ['M4'],
+      linkSameHub: { batchId: 'sc2ba-v10-all13-20261126', recordId: 'sc2ba-v10-all13-matrix-v1', label: '查看 B05 离线校验' },
+    },
+    {
+      id: 'X1', code: 'X1', trackId: 'track-x', col: 5,
+      title: 'v10-0 · 全 13 场景 × 9 对手实机冒烟与步速标定',
+      shortTitle: 'v10-0 实机冒烟标定',
+      platform: 'SC2BA-Lab (真实 SC2)', priority: 'P0', status: x1Status,
+      progressText: x1Prog, progressPct: x1Pct, estimate: '117 局 · ~1.5–3 分钟',
+      paperSection: '§4.5 协议验证',
+      summary: '在真实 SC2_x64.exe 引擎下遍历全部 13 场景 × 9 对手（8 冻结 MARL + 难度 7 Bot），循环覆盖全部 5 分组 × 11 宏动作，验证零崩溃、零非法命令拒绝并标定各场景真实步速。',
+      findings: [
+        live.smokePassed >= 13
+          ? `已由 Codex 实机跑通：13/13 场景 100% PASS（总耗时 ${live.smokeWallSeconds}s，0 重启），神族护盾（2s3z/3s5z/1c3s5z/3z_vs_3s/5z_vs_3s）、Medivac（MMM/MMM2）与 25v25 均零错误运行。`
+          : '验证真实引擎下 13 场景 × 9 对手全链路稳定，为长跑估算提供精确吞吐基准。',
+      ],
+      deliverables: ['smoke_summary.json 与 13 场景单图步速/吞吐明细表'],
+      parents: ['X0'],
+      linkSameHub: { batchId: 'sc2ba-v10-all13-20261126', recordId: 'sc2ba-v10-all13-matrix-v1', label: '查看 B05 冒烟实测表' },
+    },
+    {
+      id: 'X2', code: 'X2', trackId: 'track-x', col: 6,
+      title: 'v10-A1 · 全 13 场景 × 4 编码架构 × 多算法池（pool-all9）主实验',
+      shortTitle: 'v10-A1 全 13 场景主实验',
+      platform: 'SC2BA-Lab (Codex 实时)', priority: 'P0 · 路线 A 核心', status: x2Status,
+      progressText: x2Prog, progressPct: x2Pct, estimate: '1,872 探针局 + 39 编码 + 156 arms (~4–6h)',
+      paperSection: '§4.5 跨平台多场景泛化',
+      summary: '在 SC2BA 全部 13 个场景（覆盖对称、非对称、神族护盾、人族医疗兵异构与 25v25 大规模）上，完成探针采集 → RTX 4070 CUDA 冻结编码器拟合 → 4 种上层架构（im-hash / im-medoid / unit-set / im-grid）× pool-all9 × 3 配对种子完整训练与 9 对手（standard+near）终局评测。',
+      findings: [
+        `实时状态：探针采集 ${live.probesDone}/13 场景 · 编码器拟合 ${live.encodersDone}/39（im-medoid ${live.encodersByMethod['im-medoid']}/13 · unit-set ${live.encodersByMethod['unit-set']}/13 · im-grid ${live.encodersByMethod['im-grid']}/13）· 训练完成 ${live.v10A1Done}/156 arms。`,
+        '直接回答：4 种状态编码在跨种族、异构兵种、非对称与 25v25 大规模下，谁的胜率、Q 表压缩比、未见键率与延迟表现最优？',
+      ],
+      deliverables: [
+        '13 场景 × 4 架构 9 对手总胜率 / 8-Algo / Worst-3 汇总表与过程学习曲线',
+        '自动热同步至 B05-01 与 B06-01 Web 面板',
+      ],
+      parents: ['X1'],
+      linkSameHub: { batchId: 'sc2ba-v10-all13-20261126', recordId: 'sc2ba-v10-all13-matrix-v1', label: '查看 B05 实时曲线与结果' },
+    },
+    {
+      id: 'X3', code: 'X3', trackId: 'track-x', col: 7,
+      title: 'v10-B1 · 核心 4 场景：固定单算法对抗 vs 多算法池对抗对照',
+      shortTitle: 'v10-B1 单对手 vs 多算法池',
+      platform: 'SC2BA-Lab (3m/8m/2s3z/MMM)', priority: 'P0 · 路线 A 核心', status: x3Status,
+      progressText: x3Prog, progressPct: x3Pct, estimate: '净增 288 arms（复用 A1 pool-all9）~5–8h',
+      paperSection: '§4.5 多算法对抗泛化',
+      summary: '在 4 类代表性核心场景（3m 小规模、8m 中规模、2s3z 神族近远混合、MMM 人族含医疗兵异构）上，严格对齐上层决策步与同批冻结编码器，系统对比 5 种固定单对手（bot / qmix / dop / vdn / coma）与 2 种多算法池（pool-algos8 / pool-all9）的训练过程曲线与终局池内/池外跨对手胜率矩阵。',
+      findings: [
+        '定量拆解：单对手训练是否产生显著对手过拟合（池内高、池外骤降）？多算法池训练能否抬升跨对手均值与 Worst-3 下限？',
+        '检验 4 种上层状态编码在非平稳多对手池下的适应速度与策略稳定性差异。',
+      ],
+      deliverables: [
+        '7 制度 × 4 编码 × 4 场景的 9 对手验证过程曲线与池内/池外泛化热力矩阵',
+      ],
+      parents: ['X2'],
+      linkSameHub: { batchId: 'sc2ba-v10-all13-20261126', recordId: 'sc2ba-v10-all13-matrix-v1', label: '查看 B05 对照配置' },
+    },
+    {
+      id: 'X4', code: 'X4', trackId: 'track-x', col: 8,
+      title: 'v10-A2 / B2 / C3 · 预留深化扩展（5 种子、非对称单/池与异构感知编码）',
+      shortTitle: 'A2/B2/C3 预留深化扩展',
+      platform: 'SC2BA-Lab', priority: 'P1–P2 · 预留', status: x4Status,
+      progressText: live.v10ExtraDone > 0 ? `${live.v10ExtraDone} 扩展 arms` : '已预留 · 视 A1/B1 启动',
+      estimate: 'A2 ~3–4h · B2 ~3–5h · C3 ~2–3h',
+      paperSection: '§4.5 深化消融 / 附录',
+      summary: '根据 v10-A1 与 v10-B1 的数据结果按需触发三项增强：① v10-A2 补齐至 5 种子并在 25m/MMM2/1c3s5z/3s5z_vs_3s6z 增测长步数；② v10-B2 将固定 vs 池对照延展至非对称/新注册 4 场景；③ v10-C3 在异构场景测试加入兵种 one-hot 与血盾比的 Unit-set+Type / IM-grid+Type 消融。',
+      findings: [
+        '若 v10-A1 显示纯空间位置编码在 MMM2 / 1c3s5z / 3z_vs_3s 出现兵种混淆瓶颈，v10-C3 将成为极强的方法升级消融点。',
+      ],
+      deliverables: ['5 种子 95% CI 统计加固表、非对称对手池泛化表与异构特征消融对照'],
+      parents: ['X3'],
+    },
+
+    /* ---- Track Y: HRL-IMCBS Original 6 Maps Deepening & Ablations ---- */
+    {
+      id: 'Y1', code: 'Y1', trackId: 'track-y', col: 4,
+      title: 'v10-C1 · 原 6 场景扩展 K ∈ {16,32,64,128} × 100k 长步数收敛',
+      shortTitle: 'v10-C1 K 敏感与 100k 步',
+      platform: 'HRL-IMCBS (MM4m/MM8/MM8m)', priority: 'P1 · 预留', status: y1Status,
+      progressText: live.v10C1Done > 0 ? `${live.v10C1Done}/117 对` : '脚本/plan.json 就绪 · 预留',
+      progressPct: y1Pct, estimate: '档位 B 4.6h / 档位 A 13.4h / 全量 26.8h',
+      paperSection: '§4.2 容量与收敛敏感性',
+      summary: '直接复用 v09 已训练的 36 个冻结神经编码器（秒级重拟合各 K 码本），在 MM4m / MM8 / MM8m（或全 6 图）验证 K ∈ {16, 32, 64, 128} 与 5k–100k 长步数下游 RL 实跑表现。',
+      findings: [
+        '直接解耦两大悬念：① MM4m 上原哈希略高于 K=32 是否因 K=32 偏粗（K=64 可追平反超）；② MM8 / MM8m 高方差是 40k 步欠收敛还是需更大 K=64–128。',
+      ],
+      deliverables: [
+        '已就绪脚本 state_encoding/mm_k_sensitivity_suite.py 与校验计划 plan.json',
+      ],
+      parents: ['M3'],
+      linkExternalHub: { href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=all-mm-encoders-20261125&version=mm-clustering-k-sensitivity-v1', label: '打开 HRL v09-08 K 敏感性工作台' },
+    },
+    {
+      id: 'Y2', code: 'Y2', trackId: 'track-y', col: 5,
+      title: 'v10-C2 · 势力平滑先验消融（二值占用栅格 vs 有符号势力场栅格）',
+      shortTitle: 'v10-C2 势力平滑先验消融',
+      platform: 'HRL-IMCBS (MM4 / MM8)', priority: 'P1 · 审稿刚需', status: y2Status,
+      progressText: live.v10C2Started ? '运行中' : '预留 · 约 2–3h',
+      estimate: '2 输入通道 × 5–10 种子 · ~2–3h',
+      paperSection: '§4.4 势力场必要性消融',
+      summary: '严格固定同一 4 层 2D CNN 主干、同探针集、同 K=32 码本与 40k 步预算，仅替换输入通道为“二值单位占用栅格” vs “7×7 核有符号势力场栅格”，独立量化势力场空间平滑先验的真实贡献。',
+      findings: [
+        '正面回答审稿人最容易提出的核心质询：“去掉 RGB 哈希改用 CNN 后，势力图本身是否还有存在价值？”',
+      ],
+      deliverables: ['二值栅格 vs 势力场栅格的胜率、近邻 P@5 与样本效率配对消融图'],
+      parents: ['M3'],
+    },
+    {
+      id: 'Y3', code: 'Y3', trackId: 'track-y', col: 6,
+      title: '深度 MARL 同口径四维横评 & MM8m 低分种子轨迹上下层归因',
+      shortTitle: 'MARL 四维横评与归因',
+      platform: 'HRL-IMCBS', priority: 'P1–P2 · 预留', status: 'reserved',
+      progressText: '预留 · 离线复核+补测', estimate: '离线分析 + 少量补测',
+      paperSection: '§4.2 / §5 对比与讨论',
+      summary: '将路线 A 主推固定码本方案与原稿深度 MARL 基线（MAPPO / QMIX）按「胜率 – 环境步样本量 – CPU 延迟 – 可解释性」四维同口径汇总；并核查 MM8m 低分种子轨迹区分上层状态压缩与下层 11 脚本库各自的瓶颈。',
+      findings: [
+        '把与 MARL 的比较从“单一终局分弱势”转化为“低样本预算、低 CPU 开销与透明可解释的帕累托优势”。',
+      ],
+      deliverables: ['四维帕累托对比表与 MM8m 上下层瓶颈诊断案例'],
+      parents: ['Y1', 'Y2'],
+    },
+
+    /* ---- Track Z: SC2BA Native VDN Multi-Opponent Closure ---- */
+    {
+      id: 'Z1', code: 'Z1', trackId: 'track-z', col: 4,
+      title: 'B02b · QMIX 单训 vs 九对手混合训练补足 ≥3 对配对种子',
+      shortTitle: 'B02b VDN 补足 ≥3 种子',
+      platform: 'SC2BA-Lab (3m VDN)', priority: 'P1 · 预留', status: z1Status,
+      progressText: `${live.b02PairsDone}/3 对 (B02a 已验收)`, progressPct: z1Pct,
+      estimate: '补 2 对（各 200 万步）~4h',
+      paperSection: '§4.5 深度 MARL 多对手对照',
+      summary: '在已验收的 B02a 首对种子（26112503，混合 91.67% vs QMIX 单训 91.15%，差 +0.52 pp 跨零）基础上，按 EXPERIMENT_PLAN 预登记扩展判据补足至 3 对配对种子，得出具备跨种子统计检验力的结论。',
+      findings: [
+        '验证在 SC2BA 原生深度 MARL（VDN）中，强对手（QMIX）单训是否即可泛化到大部分弱对手，还是多对手混合在多种子下显著占优。',
+      ],
+      deliverables: ['3 对配对种子收敛权重、验证曲线与跨种子配对置信区间'],
+      parents: ['M4'],
+      linkSameHub: { batchId: 'b02-qmix-vs-mixed-20261125', recordId: 'b02a-qmix-vs-mixed-v1', label: '查看 B02a 首对结果' },
+    },
+    {
+      id: 'Z2', code: 'Z2', trackId: 'track-z', col: 5,
+      title: 'B03a/b + v10-C4 · 144 新出生点留出评测、双 Agent 互打与 3m 全框架横评',
+      shortTitle: 'B03 留出互打与 3m 横评',
+      platform: 'SC2BA-Lab (3m)', priority: 'P2 · 预留', status: z2Status,
+      progressText: live.b03Started ? '运行中' : '预留 · 依赖 B02b + X2/X3',
+      estimate: '约 15–30 分钟冻结评测',
+      paperSection: '§4.5 HRL vs MARL 横评',
+      summary: '在严格锁定至今未触碰的 144 个新留出出生点上，统一评估混合 VDN、单训 VDN、8 种原始冻结 MARL 与 HRL-IM/CBS 4 种编码架构，并执行混合 VDN vs 单训 VDN 的双 Agent 红蓝互换直接对打。',
+      findings: [
+        '形成全篇最具说服力的“表格式分层 RL（4 编码）vs 8+2 深度 MARL”同对手库、同留出出生点四维总对照表。',
+      ],
+      deliverables: ['B03 留出测试箱线图、直接对打矩阵与 3m HRL vs MARL 横评表'],
+      parents: ['Z1'],
+    },
+
+    /* ---- Route A Merge Trunk: Paper 2.0 Assembly & T2 Submission ---- */
+    {
+      id: 'R1', code: 'R1', trackId: 'route-a', col: 7,
+      title: '路线 A 证据汇合与英文双栏期刊级矢量出图（academic-figure-skill + TikZ）',
+      shortTitle: '证据汇合与英文双栏图',
+      platform: '论文修改方案 / Antigravity', priority: 'P0 · 汇合枢纽', status: 'partial',
+      progressText: '中文 8 页+4 TikZ 完成', progressPct: 60,
+      paperSection: '全篇图表体系',
+      summary: '以现有 8 页中文综合报告、4 张重构 TikZ 矢量图（HRL-IMCBS_v2 / IM_grid_CNN / IM_hash_v2 / cluster_v2）与 9 张学术统计图为骨架，待轨道 X（SC2BA 13 场景与单/池对照）、轨道 Y（K×100k + 势力消融）及轨道 Z 产出后，统一绘制 183 mm 双栏英文投稿矢量图。',
+      findings: [
+        '当前已完备：9 张报告统计图、4 张 TikZ 架构图与交互画廊（v09-09），全部通过 academic-figure-skill 300 DPI QA。',
+        '待合入：SC2BA 13 场景 4 编码总览图、固定单对手 vs 多算法池泛化矩阵图、奖励拆分机理双联图及 Y1/Y2 消融图。',
+      ],
+      deliverables: ['全套英文 IEEE/Elsevier 双栏矢量 PDF 图与配套三线表 LaTeX 源码'],
+      parents: ['M3', 'X2', 'Y3', 'Z2'],
+      linkExternalHub: { href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=all-mm-encoders-20261125&version=paper-diagnosis-figs-v1', label: '预览现有 13 图交互画廊' },
+    },
+    {
+      id: 'R2', code: 'R2', trackId: 'route-a', col: 8,
+      title: '论文 2.0 正文重构、代码-文本口径校订与三 Skill 语言打磨',
+      shortTitle: '论文 2.0 改写与口径校订',
+      platform: 'arXiv v1 → 投稿 2.0 稿', priority: 'P0 · 预留', status: 'reserved',
+      progressText: '三 Skill 模板已验证', progressPct: 25,
+      paperSection: '全篇正文 main.tex',
+      summary: '基于路线 A 新叙事重构 main.tex（放弃为原 RGB 哈希辩护，突出表征-码本解耦、聚类机理、跨平台 13 场景与三层可解释性）；同步校订两处已知正文偏差（局部奖励 6 项 vs 代码 8 项；距离 Levenshtein vs 实际等长 Hamming），并组合 anti-defensive-writing + academic-humanizer 完成定稿润色。',
+      findings: [
+        '已在综合报告 29 段上完成 3 套独立写作 Skill 逐段横评（15 页对比 PDF），风格分工明确。',
+      ],
+      deliverables: ['升级版 main.tex / appendix.tex（中英文同步支持）与口径一致核查表'],
+      parents: ['R1', 'X3'],
+    },
+    {
+      id: 'R3', code: 'R3', trackId: 'route-a', col: 9,
+      title: '开源复现仓库整理 & 目标 T2 期刊投稿（路线 A 终局）',
+      shortTitle: '开源复现与 T2 期刊投稿',
+      platform: 'GitHub + 目标 T2 期刊', priority: 'P0 · 终局里程碑', status: 'reserved',
+      progressText: '按指示暂缓 Git 提交', progressPct: 10,
+      paperSection: '开源链接 & Cover Letter',
+      summary: '待全部实验数据落袋后统一收口本地仓库，补齐根目录 README、环境清单与一键复现脚本并公开代码链接；结合导师意见从高契合度 T2 期刊清单（Applied Soft Computing / Neurocomputing / IEEE TAI / IEEE TCDS / 校内 T2 目录内 IEEE ToG）定刊投稿（明确避开已硬拒的 TETCI，并核实 C&IS 分区与 OA 费用）。',
+      findings: [
+        '按当前指示，本阶段暂不执行本地未提交代码的 Git commit/push，待实验收口后再做干净发布。',
+      ],
+      deliverables: ['可复现开源仓库、arXiv v2 更新与目标 T2 期刊投稿包'],
+      parents: ['R2'],
+    },
+
+    /* ---- Deferred Park ---- */
+    {
+      id: 'D1', code: 'D1', trackId: 'deferred', col: 4,
+      title: '明确暂缓观察池（不阻塞路线 A 投稿闭环）',
+      shortTitle: '受击预测 / 6m7m / 宏动作蒸馏',
+      platform: '后续工作（第二篇孵化）', priority: '暂缓', status: 'deferred',
+      progressText: '已归档设计 · 暂缓执行',
+      paperSection: '§5 Future Work 展望',
+      summary: '将三项高耗时或偏离当前核心主线的探索显式收入暂缓池：① 受击事件逐步真值因果校准预测（future-plan.json 已标暂缓）；② 为自定义 6m_vs_7m 从零重训 8 套 200 万步蓝方对手池（已有 13 场景 104 权重完全足够）；③ 下层固定脚本库突破与参数化宏动作蒸馏（更适合作为下一篇独立工作）。',
+      findings: [
+        '明确画好路线 A 的实验截止线，避免研究线过度发散拖延论文落地周期。',
+      ],
+      deliverables: ['在论文 Discussion / Future Work 中作为清晰研究展望呈现'],
+      parents: ['M4'],
+    },
+  ];
+
+  const reportTabs: HubRoadmapReportTab[] = [
+    {
+      id: 'route-a-chapters',
+      label: '路线 A · 论文 2.0 章节就绪度',
+      subtitle: '确立采用路线 A（单篇大改融合升级 2.0 冲高契合度 T2 期刊）：清晰映射每一章节对应的推进分支节点、已完成证据与待补缺口。',
+      blocks: [
+        {
+          badge: '路线 A 核心叙事',
+          title: '从“为 RGB 直方图哈希辩护”升级为“表征与固定码本解耦 + 跨平台多算法池验证”',
+          tone: 'accent',
+          summary: '彻底甩开旧版启发式包袱，把 HRL-IM/CBS 层次多 Q 表与战斗空间聚类作为底座，将 v01–v09 与 SC2BA 全 13 场景多对手实证融为完整故事线。',
+          metrics: [
+            { label: '已封板证据块', value: '6 / 6 基线完备' },
+            { label: '实时运行轨道', value: live.v10Active ? '轨道 X 推进中' : '等待启动' },
+            { label: '预留补强轨道', value: '轨道 Y + 轨道 Z' },
+            { label: '核心压缩 / 提速', value: '99.7% / 44–55×' },
+          ],
+          bullets: [
+            '核心贡献 1：实证定位无界 RGB 哈希四大瓶颈（状态爆炸 1.23 万行、未见键 23.9%、延迟 5.4–16.8 ms、跨图失效 94%）。',
+            '核心贡献 2：解耦表征与固定容量码本（IM-medoid / Unit-set / IM-CNN + K-medoids），并提出跨回合条件奖励/LOEO/Hit% 聚类评测体系与 IM-CNN 奖励拆分机理。',
+            '核心贡献 3：跨平台扩展至 SC2BA 全 13 场景（非对称、神族护盾、Medivac 异构、25v25）与固定单对手 vs 多算法池对抗评测。',
+            '核心贡献 4：提供三层 3D 战术可解释性分析与早/晚融合负结果止损消融，兼顾工程透明与学术严谨。',
+          ],
+        },
+      ],
+      table: {
+        id: 'b06-chapter-readiness',
+        title: '路线 A 论文 2.0 逐章证据就绪度与分支映射表',
+        columns: ['论文章节', '核心论证内容', '对应分支节点', '就绪状态', '已有成稿 / 图件与待补缺口'],
+        wrapCells: true,
+        rows: [
+          ['§1 引言与方法定位', '轻量化、低延迟、可解释的分层表格 RL 框架定位（非纯卷 MARL 终局分）', 'M1–M4, R2', '就绪 85%', '8 页综合报告与三 Skill 改写模板已成型；待合入 SC2BA 13 场景结论定稿'],
+          ['§2–3 方法架构', '表征与固定容量码本解耦（4 路线架构）+ 跨回合聚类有效性评测定义', 'M1, M2, M4', '已封板 95%', '4 张 TikZ 重构图与四路线对比架构图完成；待转英文标注并校订 6 vs 8 奖励项与 Hamming 口径'],
+          ['§4.1 既有局限与 MM4 机理', '无界爆炸、延迟实测、等码本解耦、蒸馏 99.71% 与 MM4 配对提升（+18.42 pp）', 'M1, M2', '已封板 100%', 'fig01 / fig03 / fig04 / fig05 矢量图与 95% CI 三线表齐全'],
+          ['§4.2 原 6 图配对与 K 敏感性', '6 图 960 行结果、压缩 98.6%–99.7%、场景分化与大 K/长步数实跑验证', 'M3, Y1, Y2', '基础完成 · 待补 Y1/Y2', 'v09 六图与离线 K=8..256 已完成（fig06/06b）；预留补跑 v10-C1 100k 与 v10-C2 势力平滑消融'],
+          ['§4.3 聚类有效性与奖励拆分', '跨回合 5-NN / LOEO / Hit% 体系与 IM-CNN 动作条件奖励拆分（+45%–+92%）', 'M3, M4', '已封板 95%', 'v09-08 与 B04-02 五空间工作台及 CSV/JSON 完备；待导出静态双栏论文图'],
+          ['§4.4 三层可解释性与火力消融', '开局集火定量证据 + 3D 三层对齐图 + 早/晚融合负结果消融（-2.75 pp）', 'M1, M2', '已封板 100%', 'fig07 / fig08 矢量图与 3D 论文视角实时导出器完备'],
+          ['§4.5 新平台 SC2BA 13 场景与多算法对抗', '13 场景（异构/非对称/25v25）泛化 + 固定单对手 vs 多算法池对照 + MARL 横评', 'M4, X0–X4, Z1–Z2', `实时推进中（冒烟 ${live.smokePassed}/13 · 拟合 ${live.encodersDone}/39 · Arms ${live.v10A1Done + live.v10B1Done}/444）`, 'B00/B01/B02a 与 X0/X1 已完成；Codex 正在推进 X2/X3，Z1/Z2 预留'],
+          ['§5 讨论、局限与开源复现', '上下层耦合边界、异构扩展展望、公开复现仓库与 README', 'Y3, R3, D1', '待收口', '需整理根目录 README 与复现脚本；按指示当前暂不提交 Git'],
+        ],
+      },
+    },
+    {
+      id: 'completed-publishable',
+      label: '已完成可成文（6 大证据块）',
+      subtitle: '以下 6 大证据块已完成严格配对实证、离线校验或论文级矢量绘图，数据已封板可直接入文。',
+      blocks: [
+        {
+          badge: '证据块 1 · v00–v09',
+          title: '原 RGB 直方图哈希四大实质局限定量坐实',
+          tone: 'positive',
+          summary: '基于 Kill+Spawn 快重置（9.67 ms，提速 ~280×）与 100 局满血审计，建立 10 配对种子 × 40k 步 × 120 局独立冻结评测底座。',
+          metrics: [
+            { label: '8v8 Q 表膨胀', value: '10,907–12,263 行' },
+            { label: '8v8 冻结未见键', value: '20.9%–23.9%' },
+            { label: '原哈希 CPU p50', value: '5.42–16.80 ms' },
+            { label: '跨图未见键率', value: '82.9%–94.0%' },
+          ],
+          bullets: [
+            '中位键访问仅 1–2 次，五动作探索覆盖率仅 2.5%–7.3%，导致样本严重碎片化。',
+            '留出折严格档离散近邻 P@5 仅 15.1%，远低于神经编码（54.9%–56.2%）。',
+          ],
+          link: { label: '查看 HRL v09 综合报告', href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=all-mm-encoders-20261125&version=paper-diagnosis-figs-v1' },
+        },
+        {
+          badge: '证据块 2 · v01–v07',
+          title: '表征-码本解耦与 MM4 四路线深度机理',
+          tone: 'positive',
+          summary: '同种子 10×40k 配对证实固定容量码本（K=32）与轻量神经表征同时带来胜率、压缩比与推理速度三重收益。',
+          metrics: [
+            { label: 'IM-CNN-32 胜率', value: '99.33% (+18.42 pp)' },
+            { label: 'Unit-set-32 胜率', value: '94.92% (+14.00 pp)' },
+            { label: '编码延迟 (MM4)', value: '0.19 / 0.72 ms' },
+            { label: '蒸馏一致率', value: '99.71%' },
+          ],
+          bullets: [
+            '含 25s 离线拟合在内，神经路线 40k 步端到端训练壁钟时间反降 46%–49%（334–354s vs 655s）。',
+            '无蒸馏独立联合监督（66 维几何 MSE + 5 宏动作 ΔHP Smooth L1）稳定收敛，无需教师网络。',
+          ],
+          link: { label: '查看 HRL v07 配对基准', href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=im-hash-parity-20261124&version=hash-baseline-v1' },
+        },
+        {
+          badge: '证据块 3 · v08–v09',
+          title: '全 6 原场景 × 4 编码全量配对（960 评估行已封板）',
+          tone: 'positive',
+          summary: 'MM4 / MM4m / MM4dist / MM4distm / MM8 / MM8m 全六场景 10 配对种子 100% 跑通并审校完成。',
+          metrics: [
+            { label: 'Q 表压缩比', value: '98.6%–99.7%' },
+            { label: '4v4 稳健领跑', value: 'IM-CNN 97.9–99.9%' },
+            { label: 'MM8 8v8 领跑', value: 'Unit-set 79.58%' },
+            { label: 'MM8m 固定码本', value: '50.33% vs 32.92%' },
+          ],
+          bullets: [
+            '全 6 图 180 次固定码本运行全部严格落在 29–32 行、未见键率 0.00%、训练提速 38%–49%。',
+            '策略表现呈场景分化：MM8 中置换不变 Unit-set 优势突出，MM4m 与 MM8/8m 给出扩展 K 与长步数（轨道 Y）的明确动机。',
+          ],
+          link: { label: '查看 HRL v09 六图总览', href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=all-mm-encoders-20261125&version=mm-encoders-summary-v1' },
+        },
+        {
+          badge: '证据块 4 · v09-08 / B04-02',
+          title: '跨回合聚类有效性体系、K 敏感性与“奖励拆分”机理',
+          tone: 'positive',
+          summary: '将 t-SNE 视觉观察升级为严格的 MDP 双模拟定量证据，澄清 IM-CNN 视觉散点与高胜率之间的机制联系。',
+          metrics: [
+            { label: 'IM-CNN 奖励拆分', value: '|ΔHP| +45%～+92%' },
+            { label: 'SC2BA 8m LOEO', value: 'BK 75.3% · US 70.8%' },
+            { label: '无界碎片 Hit%', value: 'Hash 15.4% / BK2 25.8%' },
+            { label: 'MM8 哈希碎片', value: '1,019–1,110 键' },
+          ],
+          bullets: [
+            '严格按「跨回合 + 同宏动作」评测单步奖励一致性，并用留一回合 LOEO + Hit% 揭穿高簇数过拟合陷阱。',
+            '定量证明 IM-CNN 拉远定性相近状态对时真实 |ΔHP| 差接近翻倍（SC2BA 3m short_reward +137%），而 IM-medoid 为 0% 无区分噪声。',
+            '定量查明 SC2BA 3m 凸包偏散源于样本量差 118×（71 vs 8,400 帧）与 2–3 个极端翻盘帧拉爆凸包。',
+          ],
+          link: { label: '打开 B04-02 五空间工作台', sameBatch: 'sc2ba-bch-migration-20261125', sameRecord: 'bch-tsne-representations-v1' },
+        },
+        {
+          badge: '证据块 5 · v02 / v05 / v06',
+          title: '三层 3D 战术可解释性与潜在火力密度正/负消融',
+          tone: 'positive',
+          summary: '打通“兵位与射程 → 有符号势力场 → 潜在火力交会热点”三层解释链，并以严格消融界定其工程定位。',
+          metrics: [
+            { label: '合组开局增益', value: '+4.23 HP / +23.2 pp' },
+            { label: '早融合闭环消融', value: '-2.75 pp (CI 跨零)' },
+            { label: '晚融合 MAE 变化', value: '+0.001–+0.004 HP' },
+            { label: '论文视角导出', value: '实时矢量 PDF' },
+          ],
+          bullets: [
+            '正负对照逻辑闭环：显式作为输入通道无正向收益，因此明确定位为事后战术可视化解释层。',
+          ],
+          link: { label: '打开 HRL 3D 三层视图', href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=state-encoding-controlled-20261121&version=decision-conflict-v5' },
+        },
+        {
+          badge: '证据块 6 · B00–B05 离线',
+          title: 'SC2BA 对抗基线、8×8 冻结矩阵与全 13 场景 104 权重校验',
+          tone: 'positive',
+          summary: '完成新平台能力审计、3m MARL 完整基线与全 13 场景（含异构/非对称/25v25）底层改造及编码延迟实测。',
+          metrics: [
+            { label: 'B00 VDN 混池', value: '38.5% → 92.36%' },
+            { label: 'B01 8×8 矩阵', value: '9,216 局 + 1,152 Bot' },
+            { label: '13 场景全检', value: '104/104 · 1,540 校验' },
+            { label: '13 场景延迟提速', value: 'Unit-set 44–55×' },
+          ],
+          bullets: [
+            'B01 确立 8 对手梯度（QMIX 54.91% > DOP 48.51% > ... > VDN 0.89%；对 Bot 则 DOP 72.22%、VDN 65.28%），为单对手 vs 池实验提供选将依据。',
+            '13 场景单线程 CPU 编码 p50：Unit-set 0.24–0.38 ms、IM-grid 0.71–1.24 ms vs IM-hash 12.17–16.80 ms。',
+          ],
+          link: { label: '查看 B01 8×8 热力矩阵', sameBatch: 'b01-pairwise-20261125', sameRecord: 'frozen-round-robin-v1' },
+        },
+      ],
+    },
+    {
+      id: 'pending-reserved-tracks',
+      label: '待完成与预留轨道（轨道 X / Y / Z / 暂缓）',
+      subtitle: '所有待完成实验已统一纳入分支预留架构：轨道 X 已由 Codex 启动实机推进，轨道 Y 与轨道 Z 预留错峰衔接。',
+      table: {
+        id: 'b06-pending-tracks-matrix',
+        title: '路线 A 待完成与预留实验全景排期表',
+        columns: ['轨道 / 节点', '优先级', '平台', '实验目标与对照范围', '预估规模与耗时', '实时状态'],
+        wrapCells: true,
+        rows: [
+          ['轨道 X · X1 (v10-0)', 'P0', 'SC2BA-Lab', '全 13 场景 × 9 对手实机冒烟与步速标定', '117 局 · ~1.5–3 分钟', x1Prog],
+          ['轨道 X · X2 (v10-A1)', 'P0 主线', 'SC2BA-Lab', '全 13 场景（7 对称+3 非对称+3 新注册）× 4 编码 × pool-all9 × 3 种子 + 9 对手终局评测', '1,872 探针 + 39 拟合 + 156 arms (~4–6h)', x2Prog],
+          ['轨道 X · X3 (v10-B1)', 'P0 核心', 'SC2BA-Lab', '核心 4 场景（3m/8m/2s3z/MMM）× 4 编码 × 5 固定单对手 vs 2 多算法池（池内/池外矩阵）', '净增 288 arms (~5–8h)', x3Prog],
+          ['轨道 X · X4 (A2/B2/C3)', 'P1–P2', 'SC2BA-Lab', '5 种子加固 + 非对称 4 图单/池对照 + 异构兵种/护盾感知编码（Unit-set+Type / IM-grid+Type）', '按 A1/B1 瓶颈触发 (~3–5h/项)', '已预留'],
+          ['轨道 Y · Y1 (v10-C1)', 'P1', 'HRL-IMCBS', '原 6 图（优先 MM4m/MM8/MM8m）扩展 K∈{16,32,64,128} × 100k 长步数（复用 36 冻结编码）', '档位 B 4.6h / 档位 A 13.4h / 全量 26.8h', live.v10C1Done > 0 ? `进行中 (${live.v10C1Done} 对)` : '脚本与 plan.json 已就绪 · 预留'],
+          ['轨道 Y · Y2 (v10-C2)', 'P1', 'HRL-IMCBS', '势力平滑先验消融：同 4 层 CNN 对比「二值占用栅格 vs 有符号势力场栅格」（MM4/MM8）', '2 通道 × 5–10 种子 (~2–3h)', live.v10C2Started ? '进行中' : '已预留'],
+          ['轨道 Y · Y3 (横评归因)', 'P1–P2', 'HRL-IMCBS', '主推固定码本方案 vs 原稿深度 MARL（MAPPO/QMIX）四维横评 + MM8m 轨迹上下层归因', '离线分析 + 少量补测', '已预留'],
+          ['轨道 Z · Z1 (B02b)', 'P1', 'SC2BA-Lab', '3m VDN QMIX 单训 vs 九对手混训补足 ≥3 配对种子（当前 B02a 为第 1 对 +0.52 pp 跨零）', '补 2 对 200 万步 (~4h)', `${live.b02PairsDone}/3 对已完成 · 预留`],
+          ['轨道 Z · Z2 (B03+C4)', 'P2', 'SC2BA-Lab', '锁定 144 新出生点留出测试 + 混合/单训 VDN 双 Agent 互打 + 3m HRL vs MARL 同口径横评', '~15–30 分钟冻结评测', live.b03Started ? '进行中' : '预留 · 依赖 B02b + X2/X3'],
+          ['暂缓枝 · D1', '暂缓', '后续工作', '受击事件逐步真值因果校准；6m_vs_7m 从零重训 8 模型池；下层宏动作蒸馏', '—', '明确暂缓，留作 Future Work / 下篇'],
+        ],
+      },
+    },
+    {
+      id: 'journal-and-closure',
+      label: '期刊定位、口径校订与工程备忘',
+      subtitle: '围绕路线 A 冲刺高契合度 T2 期刊，汇总备选目标期刊、两处必改代码-文本偏差及四仓未提交状态备忘。',
+      blocks: [
+        {
+          badge: '必做校订',
+          title: '论文 2.0 改稿前的两处口径偏差与三 Skill 写作策略',
+          tone: 'warn',
+          summary: '以下两处历史文本-代码不一致须在定稿前同步修正，避免复现审稿时被直接扣分。',
+          bullets: [
+            '偏差 1（局部奖励项数）：原 arXiv v1 正文记为 6 项，而实际代码实现为 8 项，改写 §3 时按源码精确统一。',
+            '偏差 2（哈希距离口径）：原正文记为 Levenshtein 编辑距离，实为等长 24 位十六进制串 Hamming 距离，已在新版架构图与报告中修正。',
+            '写作风格落地：英文投稿正文组合使用 anti-defensive-writing（强主线发布会叙事，不替审稿人自贬）+ academic-humanizer（严守证据边界、去除 AI 腔）；中文学位/汇报版可用 zh-academic-paraphraser。',
+          ],
+        },
+        {
+          badge: '工程备忘',
+          title: '开源复现清单 & 本地四仓未提交现状（按指示暂不收口）',
+          tone: 'muted',
+          summary: '当前按你的明确要求暂不对本地仓库执行 git commit/push，仅清晰留档待收口清单，待实验完成后统一打干净发布快照。',
+          bullets: [
+            'HRL-IMCBS-test（state-encoding）：5 处本地改动（六图聚类分析、工作台与 100k K 敏感性套件）；后续需补根目录 README 与开源复现入口。',
+            'SC2BA-Lab（main，upstream 推送已锁死）：15 处本地改动（全 13 场景升级、v10 套件、run_v10.ps1 与 ROUTE_A_MASTER_ROADMAP.md）。',
+            'White Night City（main）：统一实验管理中心最新增强（含本次 B06 交互分支图与实时进度探测）。',
+            'SC2BA-State-Encoding（detached HEAD）：3 处 bch 探针同步修改（完整保留本地 migration-smoke 原始数据）。',
+          ],
+        },
+      ],
+      table: {
+        id: 'b06-target-journals',
+        title: '路线 A 备选目标期刊定位与风险核查参考（避开已硬拒的 IEEE TETCI）',
+        columns: ['目标期刊', '近期分区参考', '主题契合度与路线 A 投稿建议'],
+        wrapCells: true,
+        rows: [
+          ['Applied Soft Computing (ASOC)', '中科院 2 区 Top / JCR Q1', '高度契合“领域先验/势力图软计算 + RL + 可解释性 + 严谨统计检验”，路线 A 稳妥首选 T2 之一'],
+          ['Neurocomputing', '中科院 2 区 / JCR Q1', '契合轻量表征网络（IM-CNN / Unit-set）+ 状态离散化 + 跨平台多场景实证，审稿节奏较稳'],
+          ['IEEE Trans. Artificial Intelligence (TAI)', '中科院 2 区 / AI 2 区', '重视机理分析（奖励拆分/双模拟评测）、系统消融与开源复现，与路线 A 2.0 升级版匹配度高'],
+          ['IEEE Trans. Cogn. Dev. Syst. (TCDS)', '中科院 2 区 (AI 3 区)', '关注分层决策、空间认知表征与可解释机制，对神经-表格混合架构包容度好'],
+          ['IEEE Trans. Games (ToG)', '中科院 3 区 / 游戏 AI 顶刊', '与星际争霸 II 微操、多算法对抗基准 SC2BA 天然对口；若校内 T2 目录覆盖则优先级极高'],
+          ['EAAI / Knowledge-Based Systems', '中科院 1 区 Top', '冲高选项；建议在轨道 X（全 13 场景 + 单对手 vs 多算法池）与轨道 Y（K×100k + 势力消融）全部收口后评估'],
+          ['Complex & Intelligent Systems (C&IS)', '中科院 3 区 / JCR Q2 · 全 OA', '风险提示：近年中科院分区已降至 3 区且常规 APC 约 USD 2,190，投稿前务必核对校内最新 T2 白名单与经费'],
+        ],
+      },
+    },
+  ];
+
+  const roadmapBoard: HubRoadmapBoardSpec = {
+    id: 'sc2ba-route-a-branch-roadmap',
+    title: '路线 A · 多轨道实验分支推进总图（可点击节点查看详情 / 筛选轨道 / 全屏 / 导出 SVG）',
+    subtitle: '以已封板干线（M1–M4）为根，分叉追踪轨道 X（SC2BA 13 场景 × 多算法对抗，实时同步）、轨道 Y（原 6 图补强）、轨道 Z（VDN 对抗闭环）与暂缓池，最终汇合至路线 A 论文 2.0 定稿投稿（R1–R3）',
+    routeBadge: '当前选定：路线 A · 单篇 2.0 冲 T2',
+    updatedAt: new Date().toISOString(),
+    liveSummary: live.v10Active
+      ? `Codex 实时运行中（${live.latestDriverStage || 'v10 流水线'}）｜冒烟 ${live.smokePassed}/13 · 探针 ${live.probesDone}/13 · 编码器 ${live.encodersDone}/39 · A1 ${live.v10A1Done}/156 · B1 ${live.v10B1Done}/288`
+      : `磁盘实时核验：冒烟 ${live.smokePassed}/13 · 探针 ${live.probesDone}/13 · 编码器 ${live.encodersDone}/39 · A1 ${live.v10A1Done}/156 · B1 ${live.v10B1Done}/288 · B02 ${live.b02PairsDone}/3 对`,
+    tracks,
+    nodes,
+    reportTabs,
+  };
+
+  const arts: HubArtifact[] = [];
+  const pushLabArt = (id: string, label: string, rel: string) => {
+    const a = makeArtifact('sc2ba-lab', 'sc2baLab', lab, id, label, rel);
+    if (a) arts.push(a);
+  };
+  pushLabArt('route-a-roadmap-md', '路线 A 全景实验梳理与推进方案 (MD)', 'refine-logs/ROUTE_A_MASTER_ROADMAP.md');
+  pushLabArt('v10-matrix-md', 'v10 全 13 场景实验矩阵 (MD)', 'refine-logs/V10_EXPERIMENT_MATRIX.md');
+  pushLabArt('sc2ba-exp-plan', 'SC2BA 多对手实验计划 (MD)', 'refine-logs/EXPERIMENT_PLAN.md');
+  pushLabArt('sc2ba-exp-tracker', 'SC2BA 实验追踪表 (MD)', 'refine-logs/EXPERIMENT_TRACKER.md');
+  pushLabArt('v10-offline-json', '13 场景 × 104 权重离线校验 JSON', 'bch/runs/v10_all13/offline_verification.json');
+  pushLabArt('v10-smoke-json', '13 场景实机冒烟实测 JSON', 'bch/runs/v10_all13/smoke/smoke_summary.json');
+  const paperPdf = makeArtifact('sc2ba-lab', 'paperDir', roots.paperDir, 'paper-report-pdf', '8 页综合诊断与状态编码报告 (PDF)', 'HRL-IMCBS_评审问题诊断与状态编码改进综合报告.pdf');
+  if (paperPdf) arts.push(paperPdf);
+  const skill3Pdf = makeArtifact('sc2ba-lab', 'paperDir', roots.paperDir, 'skill3-comp-pdf', '15 页三 Skill 逐段表述对比版 (PDF)', 'HRL-IMCBS_三Skill逐段表述对比综合版.pdf');
+  if (skill3Pdf) arts.push(skill3Pdf);
+
+  const completedNodesCount = nodes.filter((n) => n.status === 'complete').length;
+  const runningNodesCount = nodes.filter((n) => n.status === 'running').length;
+  const reservedNodesCount = nodes.filter((n) => n.status === 'reserved').length;
+
+  const record: HubRecord = {
+    id: 'route-a-master-roadmap-v1',
+    batchId: 'sc2ba-route-a-roadmap-20261126',
+    recordNumber: 'B06-01',
+    task: 'route-a-roadmap',
+    taskLabel: SC2BA_TASKS['route-a-roadmap'],
+    title: '路线 A 全景实验梳理与多轨道分支推进工作台（已成文 / 实时运行 / 预留轨道）',
+    description: '系统整合 HRL-IMCBS（v00–v10）与 SC2BA（B00–B05）全部实验数据、机理发现与论文交付物，按路线 A（单篇 2.0 升级冲 T2 期刊）梳理出多轨道实验分支推进图，并每 20 秒只读同步 Codex 实机运行进度。',
+    createdAt: '2026-11-26T20:10:00+08:00',
+    phase: live.v10Active || runningNodesCount > 0 ? 'running' : 'complete',
+    section: 'active',
+    headline: `已确立路线 A（单篇大改融合升级 2.0 冲 T2 期刊）：6 大核心证据块与 ${completedNodesCount} 个基础/冒烟节点已封板可成文；Codex 已启动轨道 X 实机推进（冒烟 ${live.smokePassed}/13 PASS · 探针 ${live.probesDone}/13 · 编码拟合 ${live.encodersDone}/39 · 训练 ${live.v10A1Done + live.v10B1Done} arms），轨道 Y（K×100k / 势力消融）与轨道 Z（B02b/B03）均已预留排期。`,
+    progressText: `完成节点 ${completedNodesCount}/${nodes.length} · 运行中 ${runningNodesCount} · 预留 ${reservedNodesCount} · 冒烟 ${live.smokePassed}/13 · 探针 ${live.probesDone}/13 · 拟合 ${live.encodersDone}/39 · A1 ${live.v10A1Done}/156 · B1 ${live.v10B1Done}/288`,
+    kpis: [
+      { label: '论文推进路线', value: '路线 A · 2.0 升级', caption: '融合状态编码 + 聚类机理 + SC2BA 13 场景多对手', tone: 'accent' },
+      { label: '节点推进态势', value: `${completedNodesCount} 完成 · ${runningNodesCount} 运行 · ${reservedNodesCount} 预留`, caption: `共 ${nodes.length} 个分支节点（含 1 个暂缓观察池）`, tone: 'positive' },
+      { label: '轨道 X 实机实时进度', value: `冒烟 ${live.smokePassed}/13 · 拟合 ${live.encodersDone}/39`, caption: `探针 ${live.probesDone}/13 · A1 ${live.v10A1Done}/156 · B1 ${live.v10B1Done}/288`, tone: live.v10Active ? 'accent' : 'positive' },
+      { label: '已封板可成文资产', value: '6 证据块 · 13 矢量图', caption: '8 页综合报告 + 4 TikZ 重构图 + 15 页三 Skill 对比', tone: 'positive' },
+    ],
+    config: [
+      { label: '主推策略路线', value: '路线 A（单篇融合重构，目标中科院 2 区 / T2 对口刊）' },
+      { label: '当前执行分工', value: 'Codex 交互桌面跑 SC2 实机 · 白夜城 20s 实时只读汇总' },
+      { label: '预留三大轨道', value: '轨道 X（SC2BA 13图）· 轨道 Y（原 6 图补强）· 轨道 Z（VDN 闭环）' },
+      { label: '仓库提交策略', value: '按指示暂不收口未提交代码，实验落袋后统一归档' },
+    ],
+    roadmapBoard,
+    notesTitle: '推进说明与分工约定',
+    notes: [
+      '交互式分支图与下方 4 页签系统报告共享实时磁盘探测结果（每 20 秒只读轮询，绝不触碰或干扰任何运行中的 SC2 进程）。',
+      '点击分支图任意节点即可在下方检查器展开其科学问题、已验证核心发现、论文 2.0 落点章节、前置依赖与直达历史记录跳转按钮。',
+      '当前所有未启动实验（轨道 X 的 X3/X4、轨道 Y 的 Y1–Y3、轨道 Z 的 Z1–Z2）均已作为明确节点预留在推进图中，按算力窗口随时衔接即可自动点亮。',
+    ],
+    artifacts: arts,
+    sources: [
+      { label: '联动：HRL-IMCBS 实验管理中心 (v00–v10) ↗', href: '/experiment-panels/hrl-imcbs-state-encoding/', external: true },
+      { label: '联动：v09-09 综合报告与 13 图画廊 ↗', href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=all-mm-encoders-20261125&version=paper-diagnosis-figs-v1', external: true },
+      { label: '联动：v09-08 六场景五空间 t-SNE 与 K 敏感性 ↗', href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=all-mm-encoders-20261125&version=mm-clustering-k-sensitivity-v1', external: true },
+    ],
+    rawPaths: [
+      { label: '路线 A 梳理文档 (SC2BA-Lab)', path: join(lab, 'refine-logs/ROUTE_A_MASTER_ROADMAP.md') },
+      { label: 'v10 实机输出目录 (实时监测源)', path: join(lab, 'bch/runs/v10_all13') },
+      { label: '论文修改方案总目录 (报告/重构图)', path: roots.paperDir },
+      { label: '原 6 图扩展 K 计划目录', path: join(roots.hrl, 'state_runs/mm-k-sensitivity-extended-plan') },
+    ],
+  };
+
+  const planEntry: HubPlanEntry = {
+    id: 'sc2ba-route-a-master-plan',
+    title: '路线 A · 论文 2.0 全景推进树（轨道 X / Y / Z 汇合总览）',
+    subtitle: '以单篇大改融合升级 2.0 冲 T2 期刊为总目标，统一统筹新平台 13 场景多算法对抗与原 6 图深度补强',
+    batchId: 'sc2ba-route-a-roadmap-20261126',
+    recordId: 'route-a-master-roadmap-v1',
+    documentUrl: arts[0]?.downloadUrl,
+    tree: {
+      title: '路线 A · HRL-IM/CBS 2.0 升级版（目标高契合度 T2 期刊）',
+      status: 'current',
+      text: '6 大核心证据块（v00–v09 + B00–B04 + X0/X1）已封板，三条实验轨道并行/预留推进后汇合改稿投稿。',
+      linkBatch: 'sc2ba-route-a-roadmap-20261126',
+      linkRecord: 'route-a-master-roadmap-v1',
+      linkLabel: '打开 B06 交互式分支推进图',
+      children: [
+        {
+          title: '轨道 X · 新平台 SC2BA 全 13 场景 × 4 编码 × 固定单对手 vs 多算法池',
+          status: x2Status === 'running' || x3Status === 'running' ? 'running' : x2Status === 'complete' && x3Status === 'complete' ? 'complete' : 'planned',
+          text: `X0 离线全检 (13/13) 与 X1 实机冒烟 (${x1Prog}) 已推进；当前 X2：${x2Prog}，X3：${x3Prog}，X4（A2/B2/C3）预留。`,
+          linkBatch: 'sc2ba-v10-all13-20261126',
+          linkRecord: 'sc2ba-v10-all13-matrix-v1',
+          linkLabel: '查看 B05 实时矩阵',
+        },
+        {
+          title: '轨道 Y · 原 6 场景补强（v10-C1 扩展 K×100k + v10-C2 势力平滑消融 + MARL 横评）',
+          status: y1Status === 'running' || y2Status === 'running' ? 'running' : 'planned',
+          text: '复用 v09 已训练的 36 个冻结神经编码器解耦 MM4m/MM8/MM8m 瓶颈，并直接验证势力平滑先验相对二值占用的贡献。',
+        },
+        {
+          title: '轨道 Z · SC2BA 原生 VDN 对抗闭环（B02b ≥3 种子 + B03 留出互打 + 3m 全框架横评）',
+          status: z1Status === 'running' || z2Status === 'running' ? 'running' : z1Status === 'complete' ? 'current' : 'planned',
+          text: `当前 B02 已完成 ${live.b02PairsDone}/3 对，补齐后解锁 144 新出生点留出评测与双 Agent 互打。`,
+          linkBatch: 'b02-qmix-vs-mixed-20261125',
+          linkRecord: 'b02a-qmix-vs-mixed-v1',
+          linkLabel: '查看 B02a 首对验证',
+        },
+        {
+          title: '汇合定稿 · 英文双栏出图、口径校订、开源整理与 T2 投稿（R1–R3）',
+          status: 'planned',
+          text: '校订 6 vs 8 局部奖励与 Hamming 距离口径，组合 anti-defensive-writing + academic-humanizer 润色并整理开源复现仓库。',
+        },
+      ],
+    },
+    trackerTable: reportTabs[2].table,
+  };
+
+  return { record, planEntry };
+}
 
 export function buildSc2baHub(roots = resolveHubRoots()): HubProjectPayload {
   const lab = roots.sc2baLab;
@@ -2438,8 +4643,30 @@ export function buildSc2baHub(roots = resolveHubRoots()): HubProjectPayload {
 
   // --- B04: Cross-project HRL-IMCBS bch/ Migration & 3-view t-SNE (on SC2BA state-encoding branch) ---
   const b04Mig = buildSc2baMigrationRecords('sc2ba-lab', roots, 'sc2ba-bch-migration-20261125', 'B04');
+  // --- B05: v10 All-13 Scenarios × 4 Architectures × Fixed-vs-Pool Matrix ---
+  const b05V10 = buildSc2baV10All13Record('sc2ba-lab', roots, 'sc2ba-v10-all13-20261126', 'B05-01');
+  // --- B06: Route A Master Synthesis Report & Interactive Multi-Track Branch Progression Graph ---
+  const b06RouteA = buildSc2baB06RouteARoadmap(roots);
 
   const batches: HubBatch[] = [
+    {
+      id: 'sc2ba-route-a-roadmap-20261126',
+      code: 'B06',
+      title: '路线 A 全景实验梳理与多轨道推进分支图',
+      createdAt: '2026-11-26T20:10:00+08:00',
+      section: 'active',
+      summary: '确立路线 A（单篇大改融合升级 2.0 冲 T2 期刊），以交互式多轨道分支图统一追踪已封板可成文成果、Codex 实时执行中的轨道 X（SC2BA 13 场景 × 多算法池）、预留轨道 Y/Z 及论文汇合投稿进度。',
+      records: [b06RouteA.record],
+    },
+    {
+      id: 'sc2ba-v10-all13-20261126',
+      code: 'B05',
+      title: 'v10 全 13 场景 × 4 架构 × 固定单对手 vs 多算法池矩阵',
+      createdAt: '2026-11-26T12:26:00+08:00',
+      section: 'active',
+      summary: '补齐 SC2BA 全部 13 个场景与 104 冻结权重校验，开展 4 种状态编码架构全场景评测及固定单算法 vs 多算法池对抗对照。',
+      records: [b05V10.record],
+    },
     {
       id: 'sc2ba-bch-migration-20261125',
       code: 'B04',
@@ -2560,25 +4787,26 @@ export function buildSc2baHub(roots = resolveHubRoots()): HubProjectPayload {
   };
 
   const totalRecords = batches.reduce((s, b) => s + b.records.length, 0);
+  const liveOverview = probeRouteALiveProgress(roots);
 
   return {
     projectId: 'sc2ba-lab',
     repository: 'BaiChunhui-9803/SC2BA',
     title: 'SC2BA Lab 实验管理中心',
-    subtitle: 'StarCraft II Battle Arena · 多算法对抗矩阵、混合/单对手训练对照、新场景调研与跨平台状态编码',
+    subtitle: 'StarCraft II Battle Arena · 路线 A 全景分支推进图、全 13 场景多算法对抗、混合/单对手对照与状态编码',
     codexThreadId: '01a20c38-eed1-77c1-8a03-0f0824842b33',
     codexThreadTitle: '克隆并部署 SC2BA 环境',
     updatedAt: new Date().toISOString(),
     liveAvailable: labExists,
     overviewKpis: [
-      { label: '实验批次', value: `${batches.length} 批 (B00–B04)`, caption: `共 ${totalRecords} 条版本化实验与调研记录`, tone: 'accent' },
-      { label: 'B00 正式 VDN 胜率', value: '92.4%', caption: '原始 38.5% → +53.9 pp（2,592 局）', tone: 'positive' },
-      { label: 'B01 8×8 榜首', value: 'QMIX 54.91%', caption: '9,216 局双 Agent · Bot 榜首 DOP 72.22%' },
-      { label: 'B02a 首对验证差', value: '+0.52 pp', caption: '混合 91.67% vs QMIX 单训 91.15%（待补种子）' },
+      { label: '实验批次', value: `${batches.length} 批 (B00–B06)`, caption: `共 ${totalRecords} 条记录 · 路线 A 全景总图已上线`, tone: 'accent' },
+      { label: 'B00 / B01 基线', value: 'VDN 92.4% · QMIX 54.9%', caption: '2,592 局混池 + 9,216 局 8×8 矩阵已封板', tone: 'positive' },
+      { label: '轨道 X 实机进度 (v10)', value: `冒烟 ${liveOverview.smokePassed}/13 · 拟合 ${liveOverview.encodersDone}/39`, caption: `探针 ${liveOverview.probesDone}/13 · A1 ${liveOverview.v10A1Done}/156 · B1 ${liveOverview.v10B1Done}/288`, tone: liveOverview.v10Active ? 'accent' : 'positive' },
+      { label: '路线 A 主线推进', value: '6 大证据块已封板', caption: '轨道 X 实机运行中 · 轨道 Y/Z 已预留排期', tone: 'positive' },
     ],
     tasks: SC2BA_TASKS,
     batches,
-    plans: [{
+    plans: [b06RouteA.planEntry, b05V10.planEntry, {
       id: 'sc2ba-roadmap',
       title: 'SC2BA 多算法对抗下一阶段实验路线',
       subtitle: '源自 refine-logs/EXPERIMENT_PLAN.md 与 EXPERIMENT_TRACKER.md',

@@ -9,6 +9,8 @@ import { experimentRecordProject, experimentRecordRange, experimentRecords, grou
   type ExperimentRecord, type ExperimentRecordGroup, type ExperimentRecordTab } from '../data/experiment-groups';
 import { experimentGroupEditor, experimentRegistration, projectPicker, serverPreferencePicker } from './experiment-console-editor';
 import { experimentServerControls } from './experiment-server-ui';
+import { createDistributedBoard } from './experiment-distributed-ui';
+import type { GpuHoldRecord } from './experiment-distributed-store';
 import { jobTaskType, jobTitle, supportsTaskType } from '../data/experiment-task-types';
 import { experimentTimeline } from './experiment-timeline-ui';
 import { agencyScene, sceneHash } from '../data/interiors';
@@ -92,7 +94,13 @@ function timeList(times: ExperimentTimes, archivedAt?: string | null) {
   return list;
 }
 
-function resourcesView(snapshot: ExperimentSnapshot, server: ExperimentServer) {
+function resourcesView(
+  snapshot: ExperimentSnapshot,
+  server: ExperimentServer,
+  holds: readonly GpuHoldRecord[],
+  onHold: (serverId: string, gpuIndex: number) => void,
+  onRelease: (serverId: string, gpuIndex: number) => void,
+) {
   const { cpu, memory, disk, gpus, availableGpus, lastAvailableGpus, gpuTone, checkedAt } = snapshot.resources;
   const live = snapshot.connection === 'online';
   const sampledTone = (tone: ResourceTone) => live ? tone : 'unknown';
@@ -112,19 +120,38 @@ function resourcesView(snapshot: ExperimentSnapshot, server: ExperimentServer) {
   const devices = element('div', 'experiment-gpus');
   for (const gpu of gpus) {
     const card = element('article', 'experiment-device');
-    const tone = sampledTone(gpu.tone);
+    const activeHold = holds.find((h) => h.server_id === server.id && h.gpu_index === gpu.index && (h.status === 'requested' || h.status === 'active'));
+    const looksIdle = gpu.tone === 'green' || (gpu.usedMiB !== null && gpu.usedMiB < 500 && (gpu.utilization ?? 0) <= 10);
+    const tone = activeHold ? 'yellow' : sampledTone(gpu.tone);
     card.dataset.tone = tone;
     if (live && gpu.owners.length) card.dataset.assigned = '';
+    if (activeHold) card.dataset.held = 'true';
     const top = element('div', 'experiment-row-heading');
-    const state = tone === 'unknown' ? gpu.utilization === null ? 'Unconfirmed' : 'Sampled' : tone === 'green' ? 'Idle' : 'Occupied';
+    const state = activeHold
+      ? (activeHold.status === 'active' ? `已预占 · ${activeHold.remaining_min}m` : `预占登记 · ${activeHold.remaining_min}m`)
+      : tone === 'unknown' ? (gpu.utilization === null ? 'Unconfirmed' : 'Sampled') : tone === 'green' ? 'Idle' : 'Occupied';
     top.append(element('h4', '', 'GPU ' + gpu.index), element('span', 'experiment-badge', state));
     card.append(top);
     if (gpu.owners.length) card.append(element('p', 'experiment-owner', (live ? '' : 'At last check · ') + gpu.owners.join(' · ')));
-    const memory = gpu.usedMiB === null ? '—' : number(gpu.usedMiB) + ' / ' + number(gpu.totalMiB ?? 0) + ' MiB';
+    if (activeHold) {
+      card.append(element('p', 'experiment-hold-meta',
+        (activeHold.remote_pid ? `PID ${activeHold.remote_pid} · ` : '待远端执行占位 · ')
+        + `TTL 剩余 ${activeHold.remaining_min} 分钟 · 启动前自动释放`));
+    }
+    const memoryText = gpu.usedMiB === null ? '—' : number(gpu.usedMiB) + ' / ' + number(gpu.totalMiB ?? 0) + ' MiB';
     card.append(element('p', '', 'Compute ' + percent(gpu.utilization)));
     meter(card, 'Compute utilization on GPU ' + gpu.index, gpu.utilization);
-    card.append(element('p', '', 'VRAM ' + memory));
+    card.append(element('p', '', 'VRAM ' + memoryText));
     meter(card, 'Memory occupancy on GPU ' + gpu.index, ratio(gpu.usedMiB, gpu.totalMiB));
+    const gpuControls = element('div', 'experiment-gpu-controls');
+    if (activeHold) {
+      gpuControls.append(button('取消占用 (Release)', () => onRelease(server.id, gpu.index), 'experiment-gpu-release'));
+    } else if (looksIdle) {
+      gpuControls.append(button('预占此卡 (60m Hold)', () => onHold(server.id, gpu.index), 'experiment-gpu-hold'));
+    } else {
+      gpuControls.append(element('span', 'experiment-gpu-busy-note', '已被占用'));
+    }
+    card.append(gpuControls);
     devices.append(card);
   }
   const sampled = !live || cpu.tone === 'unknown' || memory.tone === 'unknown' || disk.tone === 'unknown'
@@ -238,6 +265,21 @@ export function mountExperimentConsole(room: HTMLElement) {
     return saved;
   });
   panel.append(...serverControls.views);
+  let activeHolds: GpuHoldRecord[] = [];
+  const distributedBoard = createDistributedBoard(lifetime.signal, (nextHolds) => {
+    activeHolds = nextHolds;
+    const server = currentServer();
+    if (server?.snapshot) {
+      resources.replaceChildren(...resourcesView(
+        server.snapshot,
+        server,
+        activeHolds,
+        (sid, idx) => void distributedBoard.holdGpu(sid, idx),
+        (sid, idx) => void distributedBoard.releaseGpu(sid, idx),
+      ));
+    }
+  });
+  panel.querySelectorAll('.experiment-section')[0]?.after(distributedBoard.view);
   const agency = element('a', 'text-link', 'Agency ↗');
   agency.href = '/' + sceneHash(agencyScene);
 
@@ -686,7 +728,13 @@ export function mountExperimentConsole(room: HTMLElement) {
       controls();
       return;
     }
-    resources.replaceChildren(...resourcesView(snapshot, server));
+    resources.replaceChildren(...resourcesView(
+      snapshot,
+      server,
+      activeHolds,
+      (sid, idx) => void distributedBoard.holdGpu(sid, idx),
+      (sid, idx) => void distributedBoard.releaseGpu(sid, idx),
+    ));
     const { connection, observedAt, issue, scheduler: control } = snapshot;
     const policy = server.refresh ?? next.refresh;
     const summary = element('div', 'experiment-scheduler-summary');
@@ -749,7 +797,10 @@ export function mountExperimentConsole(room: HTMLElement) {
     } finally { busy = false; controls(); }
   }
 
-  check.addEventListener('click', () => void load('manual'));
+  check.addEventListener('click', () => {
+    void load('manual');
+    void distributedBoard.refresh();
+  });
   addServer.addEventListener('click', () => serverControls.edit(undefined, !!board?.passwordStorage, board?.openSshIdentities ?? []));
   editServer.addEventListener('click', () => serverControls.edit(currentServer(), !!board?.passwordStorage, board?.openSshIdentities ?? []));
   passwordButton.addEventListener('click', () => { const server = currentServer(); if (server?.setup?.hasPassword) void serverControls.reveal(server); });
@@ -829,5 +880,6 @@ export function mountExperimentConsole(room: HTMLElement) {
     queueDialog.close();
     groupEditor.view.close();
     serverControls.close();
+    distributedBoard.destroy();
   };
 }

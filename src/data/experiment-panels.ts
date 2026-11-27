@@ -13,18 +13,18 @@ export const experimentPanels: readonly ExperimentPanel[] = [
     id: 'hrl-imcbs-state-encoding',
     repository: 'BaiChunhui-9803/HRL-IMCBS',
     title: 'HRL-IMCBS 实验管理中心',
-    publishedOn: '2026-11-25',
+    publishedOn: '2026-11-26',
     kind: 'hub',
-    description: '统一整合 HRL-IMCBS 全系列实验批次（v00–v10）：快速重置与 100 局审计、交互式三空间潜空间对照、v01–v09 全量编码对照与实时进度、潜在火力密度三维图层、交战案例逐帧回放与 SC2BA bch/ 三视角 t-SNE 迁移分析。',
+    description: '统一整合 HRL-IMCBS 全系列实验批次（v00–v10）：快速重置审计、三空间潜空间、v01–v09 六场景四编码全量对照与 K 敏感性、论文重构配图与三 Skill 润色对比、SC2BA bch/ 五空间 t-SNE 及 v10 全 13 场景多算法池矩阵。',
   },
   {
     id: 'sc2ba-lab',
     repository: 'BaiChunhui-9803/SC2BA',
     title: 'SC2BA Lab 实验管理中心',
-    publishedOn: '2026-11-25',
+    publishedOn: '2026-11-26',
     kind: 'hub',
     aliases: ['project-site'],
-    description: '统一整合 SC2BA Lab 全部实验与平台调研（B00–B04）：环境部署与 252 局 VDN 初探、200 万步混合对抗正式训练与自助法箱线图、8×8 冻结策略两两矩阵与内置 Bot 补测、B02a QMIX 对照、6m_vs_7m 与 104 份权重清查及 bch/ 三视角 t-SNE。',
+    description: '统一整合 SC2BA Lab 全部实验与平台调研（B00–B05）：VDN 200 万步混池正式训练、8×8 冻结矩阵与 Bot 补测、B02a QMIX 对照、104 份权重清查、bch/ 五空间 t-SNE，以及 v10 全 13 场景 × 4 架构 × 固定单对手 vs 多算法池对照。',
   },
 ];
 

@@ -35,8 +35,12 @@ export const manuscript: CityPlace = {
   category: 'Paper writing', icon: 'notes', accent: '#c7af83',
   summary: 'Develop the reasoning behind a paper.',
   introduction: 'Connect research motivations, challenges, scientific questions, and supporting evidence.',
-  cards: [{ label: 'RESEARCH PLANNING', title: 'Research Roadmaps', text: 'Open the writing room to work on research diagrams.',
-    href: '/#manuscript/planning/roadmaps', linkText: 'Open Research Roadmaps' }],
+  cards: [
+    { label: 'RESEARCH PLANNING', title: 'Research Roadmaps', text: 'Open the writing room to work on research diagrams.',
+      href: '/#manuscript/planning/roadmaps', linkText: 'Open Research Roadmaps' },
+    { label: 'DRAFT POLISHING', title: 'Polish Workbench', text: 'Compare multi-skill paragraph rewrites, mount linked repositories and panels, and compile local TeX without an LLM.',
+      href: '/#manuscript/polishing/workbench', linkText: 'Open Polish Workbench' },
+  ],
 };
 
 export const places: CityPlace[] = [

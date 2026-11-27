@@ -1,0 +1,1389 @@
+import '../styles/report-polish.css';
+import { agentConversationHref, agentLabel, type AgentProvider } from '../data/agents';
+import { experimentPanelPath } from '../data/experiment-panels';
+import { experimentProjectHref } from '../data/experiment-project-links';
+import { panelScene, polishWorkbenchScene, roadmapScene, sceneHash } from '../data/interiors';
+import type {
+  PolishAttachment,
+  PolishPlatformCatalog,
+  PolishReviewStatus,
+  PolishSlotSource,
+  PolishSlotState,
+  PolishSourceId,
+  PolishWorkbenchPayload,
+} from './report-polish-store';
+
+const API_URL = '/studio/experiment-hub.json';
+const COLLAPSE_DONE_STORAGE_KEY = 'wnc-polish-collapse-done';
+
+const KNOWN_SHORT_LABELS: Record<string, string> = {
+  original: '原文',
+  'zh-academic-paraphraser': '通俗降重',
+  'anti-defensive-writing': '去防御叙事',
+  'academic-humanizer': '学术自然度',
+};
+
+const REVIEW_STATUS_META: Record<PolishReviewStatus, { label: string; icon: string }> = {
+  pending: { label: '待处理', icon: '○' },
+  editing: { label: '正在处理', icon: '●' },
+  done: { label: '已完成', icon: '✓' },
+};
+
+const REF_MAP: Record<string, string> = {
+  'fig:arch': '1',
+  'fig:six_scenes': '2',
+  'tab:six_scenes': '1',
+  'tab:latency': '2',
+  'fig:metric_schema': '3',
+  'fig:6x5_envelopes': '4',
+  'fig:case1_cross': '5',
+  'fig:case1_obs': '6',
+  'fig:case2_cross': '7',
+  'fig:case2_obs': '8',
+  'fig:b01_matrix': '9',
+  'fig:v10_results': '10',
+  'tab:v10_summary': '3',
+};
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderTexPreviewHtml(tex: string): string {
+  let s = escapeHtml(tex ?? '');
+  s = s.replace(/\\textbf\{\\color\{cGreen\}([^{}]*)\}/g, '<strong style="color:var(--pw-ok)">$1</strong>');
+  s = s.replace(/\\textbf\{\\color\{cRed\}([^{}]*)\}/g, '<strong style="color:var(--pw-warn)">$1</strong>');
+  s = s.replace(/\\textbf\{\\color\{[^}]*\}([^{}]*)\}/g, '<strong>$1</strong>');
+  for (let i = 0; i < 3; i++) {
+    s = s.replace(/\\textbf\{([^{}]*)\}/g, '<strong>$1</strong>');
+  }
+  s = s.replace(/\\textit\{([^{}]*)\}/g, '<em>$1</em>');
+  s = s.replace(/\\mname\{([^{}]*)\}/g, '<code>$1</code>');
+  s = s.replace(/\\texttt\{([^{}]*)\}/g, '<code>$1</code>');
+  s = s.replace(/\\%/g, '%').replace(/\\_/g, '_').replace(/\\#/g, '#');
+  s = s.replace(/~/g, ' ').replace(/--/g, '–');
+  s = s
+    .replace(/\$\\times\$/g, '×')
+    .replace(/\$\\to\$/g, '→')
+    .replace(/\$&lt;\$/g, '&lt;')
+    .replace(/\$&gt;\$/g, '&gt;')
+    .replace(/\$\\gg\$/g, '≫')
+    .replace(/\$-\$/g, '−');
+  s = s.replace(/\\ref\{([^}]+)\}/g, (_, k: string) => REF_MAP[k] ?? k);
+  s = s.replace(/\$([^$]+)\$/g, '<code>$1</code>');
+  return s;
+}
+
+function plainText(tex: string): string {
+  const div = document.createElement('div');
+  div.innerHTML = renderTexPreviewHtml(tex);
+  return (div.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function plainCharCount(tex: string): number {
+  return plainText(tex).replace(/\s+/g, '').length;
+}
+
+function lintLatexSlot(tex: string): string[] {
+  const issues: string[] = [];
+  if (/\n\s*\n/.test(tex)) issues.push('包含空行（单段槽位不应含空行）');
+  let depth = 0;
+  for (let i = 0; i < tex.length; i++) {
+    if (tex[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (tex[i] === '{') depth++;
+    else if (tex[i] === '}') depth--;
+    if (depth < 0) {
+      issues.push('花括号 } 多余');
+      break;
+    }
+  }
+  if (depth > 0) issues.push(`缺少 ${depth} 个闭合花括号 }`);
+  if (/(^|[^\\])%/.test(tex)) issues.push('存在未转义 %（请写作 \\%）');
+  if (/(^|[^\\])#/.test(tex)) issues.push('存在未转义 #（请写作 \\#）');
+  return issues;
+}
+
+function attachmentHref(att: PolishAttachment): string {
+  if (att.href) return att.href;
+  if (att.kind === 'repository' && att.repository) {
+    return experimentProjectHref({ repository: att.repository, panel: null }, false);
+  }
+  if (att.kind === 'panel') {
+    if (att.panel && att.panel !== 'project-site') return experimentPanelPath(att.panel);
+    if (att.repository) return experimentProjectHref({ repository: att.repository, panel: att.panel ?? null }, true);
+  }
+  if (att.kind === 'conversation' && att.conversation) {
+    return agentConversationHref(att.conversation, att.provider ?? 'codex');
+  }
+  return '#';
+}
+
+function attachmentKindLabel(kind: PolishAttachment['kind']): string {
+  if (kind === 'repository') return 'Git / 项目';
+  if (kind === 'panel') return '实验 Panel';
+  if (kind === 'conversation') return 'Agent 会话';
+  return '关联链接';
+}
+
+function buildLlmTaskPrompt(payload: PolishWorkbenchPayload): string {
+  const mounted = payload.attachments.length
+    ? payload.attachments.map((a) => `- [${attachmentKindLabel(a.kind)}] ${a.label}${a.repository ? ` (${a.repository})` : ''}${a.panel ? ` [panel:${a.panel}]` : ''}${a.note ? ` — ${a.note}` : ''}`).join('\n')
+    : '- （暂未挂载关联项目）';
+  const slotSample = payload.slots.length
+    ? `当前已有 ${payload.slots.length} 个段落槽位（${payload.slots[0].id}..${payload.slots[payload.slots.length - 1].id}），源文件位于：${payload.workbench_dir}\\slots_source.json`
+    : `当前项目尚无原文槽位，请先通过 slots_source.json 或接口 action="ingest-slots" 写入待润色段落数组。`;
+  return `请作为外部大模型润色任务，为白夜城 Manuscript 润色定稿工作台中的稿件项目「${payload.title}」(projectId="${payload.project_id}") 产出润色变体：
+
+1. 关联上下文（已挂载项目 / Git / 实验 Panel）：
+${mounted}
+
+2. 原文槽位来源：
+${slotSample}
+
+3. 输出落地方式（二选一，平台自身不直接调用大模型）：
+   - 方式 A（直接写本地文件）：写入 ${payload.workbench_dir}\\variants\\<skill_id>.json
+   - 方式 B（推送本地 HTTP 接口）：POST http://127.0.0.1:4321/studio/experiment-hub.json
+     JSON Body 格式：
+     {
+       "action": "ingest-variant",
+       "projectId": "${payload.project_id}",
+       "skill_id": "your-skill-id",
+       "skill_name": "润色风格名称",
+       "summary": "本次润色策略摘要",
+       "provider": "codex",
+       "slots": {
+         "P01": { "tex": "润色后的单段 LaTeX 正文（不含空行与外层 \\item）", "note": "改写要点" }
+       }
+     }
+
+4. 约束：严禁改动任何数值、百分比、实验结论或 \\ref{...} / \\mname{...} 标记；确保花括号与数学 $ 符号配平，% 与 # 已转义。`;
+}
+
+export interface MountPolishOptions {
+  embeddedInCity?: boolean;
+  initialPayload?: PolishWorkbenchPayload;
+  initialProjectId?: string;
+}
+
+class ReportPolishWorkbenchController {
+  private host: HTMLElement;
+  private embeddedInCity: boolean;
+  private payload: PolishWorkbenchPayload | null = null;
+  private draft: Record<string, PolishSlotState> = {};
+  private catalog: PolishPlatformCatalog | null = null;
+  private dirty = false;
+  private activeSection = 'ALL';
+  private activeReviewFilter: 'ALL' | PolishReviewStatus = 'ALL';
+  private onlyEdited = false;
+  private collapseDone = false;
+  private collapsedOverrides = new Map<string, boolean>();
+  private localTheme: 'dark' | 'light';
+  private openDrawer: 'none' | 'new-project' | 'mount' | 'llm-api' = 'none';
+  private ingestMode: 'variant' | 'slots' = 'variant';
+  private statusTone: 'idle' | 'ok' | 'err' = 'idle';
+  private statusText = '已就绪：待处理段落点击卡片可直接选用；正在处理/已完成段落需点击「点此选用」才会替换编辑框，点击「确认本段完成」将自动保存入库。';
+  private lastCompileLog = '';
+  private busy = false;
+  private destroyed = false;
+  private toastEl: HTMLElement | null = null;
+  private toastTimer: number | null = null;
+
+  constructor(host: HTMLElement, options: MountPolishOptions) {
+    this.host = host;
+    this.embeddedInCity = Boolean(options.embeddedInCity);
+    try {
+      this.collapseDone = localStorage.getItem(COLLAPSE_DONE_STORAGE_KEY) === '1';
+    } catch {}
+    if (this.embeddedInCity) {
+      let saved: string | null = null;
+      try { saved = localStorage.getItem('wnc-polish-city-theme'); } catch {}
+      this.localTheme = saved === 'light' ? 'light' : 'dark';
+    } else {
+      this.localTheme = document.documentElement.dataset.panelTheme === 'light' ? 'light' : 'dark';
+    }
+    if (options.initialPayload) {
+      this.hydrateDraft(options.initialPayload);
+      this.render();
+      void this.refreshLive(options.initialProjectId ?? options.initialPayload.project_id);
+    } else {
+      this.host.innerHTML = '<div class="pw-shell pw-embedded"><div class="pw-status-banner">正在加载 Manuscript 润色定稿工作台…</div></div>';
+      const queryProject = new URLSearchParams(location.search).get('project') ?? options.initialProjectId;
+      void this.refreshLive(queryProject ?? undefined);
+    }
+  }
+
+  destroy() {
+    this.destroyed = true;
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    this.toastEl?.remove();
+    this.toastEl = null;
+    this.host.replaceChildren();
+  }
+
+  private currentTheme(): 'dark' | 'light' {
+    return this.embeddedInCity
+      ? this.localTheme
+      : (document.documentElement.dataset.panelTheme === 'light' ? 'light' : 'dark');
+  }
+
+  private showTopNotice(message: string, tone: 'idle' | 'ok' | 'err' = 'ok', durationMs = 4500) {
+    if (this.destroyed || typeof document === 'undefined') return;
+    if (!this.toastEl || !this.toastEl.isConnected) {
+      document.querySelectorAll('.pw-top-toast').forEach((el) => el.remove());
+      const el = document.createElement('div');
+      el.className = 'pw-top-toast';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+      document.body.append(el);
+      this.toastEl = el;
+    }
+    const el = this.toastEl;
+    el.dataset.tone = tone;
+    el.dataset.pwTheme = this.currentTheme();
+    el.innerHTML = `<span class="pw-top-toast-msg">${escapeHtml(message)}</span><button type="button" class="pw-top-toast-close" aria-label="关闭提示">×</button>`;
+    el.querySelector('.pw-top-toast-close')?.addEventListener('click', () => {
+      el.classList.remove('is-visible');
+    });
+    el.classList.add('is-visible');
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    if (durationMs > 0) {
+      this.toastTimer = window.setTimeout(() => {
+        el.classList.remove('is-visible');
+      }, durationMs);
+    }
+  }
+
+  private shortLabel(src: string): string {
+    if (KNOWN_SHORT_LABELS[src]) return KNOWN_SHORT_LABELS[src];
+    const pack = this.payload?.variants[src];
+    return pack?.skill_name?.split('(')[0]?.trim().slice(0, 14) || src;
+  }
+
+  private variantStyleKey(src: string, idx: number): string {
+    if (src === 'original') return 'original';
+    if (src === 'zh-academic-paraphraser' || src === 'anti-defensive-writing' || src === 'academic-humanizer') return src;
+    const palette = ['zh-academic-paraphraser', 'anti-defensive-writing', 'academic-humanizer'];
+    return palette[idx % palette.length];
+  }
+
+  private allSources(): PolishSourceId[] {
+    if (!this.payload) return ['original'];
+    return ['original', ...this.payload.variant_order];
+  }
+
+  private isSlotCollapsed(slotId: string): boolean {
+    if (this.collapsedOverrides.has(slotId)) return Boolean(this.collapsedOverrides.get(slotId));
+    return this.collapseDone && this.draft[slotId]?.review_status === 'done';
+  }
+
+  private hydrateDraft(data: PolishWorkbenchPayload) {
+    this.payload = data;
+    this.draft = {};
+    for (const s of data.slots) {
+      const st = data.state[s.id];
+      this.draft[s.id] = st
+        ? {
+            ...st,
+            review_status: st.review_status === 'editing' || st.review_status === 'done' ? st.review_status : 'pending',
+          }
+        : {
+            slot_id: s.id,
+            selected_source: 'original',
+            custom_edited: false,
+            review_status: 'pending',
+            final_tex: s.original_tex,
+            updated_at: new Date().toISOString(),
+          };
+    }
+    this.dirty = false;
+    if (data.slots.length === 0 && this.openDrawer === 'none') {
+      this.openDrawer = 'llm-api';
+    }
+  }
+
+  private async refreshLive(projectId?: string) {
+    try {
+      const url = projectId
+        ? `${API_URL}?action=report-polish&project=${encodeURIComponent(projectId)}`
+        : `${API_URL}?action=report-polish`;
+      const resp = await fetch(url, { cache: 'no-store' });
+      if (!resp.ok) {
+        const err = (await resp.json().catch(() => ({}))) as { error?: string };
+        if (!this.payload && !this.destroyed) {
+          this.host.innerHTML = `<div class="pw-shell pw-embedded"><div class="pw-status-banner" data-tone="err">${escapeHtml(err.error || '润色工作台加载失败。')}</div></div>`;
+        }
+        return;
+      }
+      const fresh = (await resp.json()) as PolishWorkbenchPayload;
+      if (this.destroyed) return;
+      if (!this.dirty || fresh.project_id !== this.payload?.project_id) {
+        this.activeSection = 'ALL';
+        this.activeReviewFilter = 'ALL';
+        this.onlyEdited = false;
+        this.collapsedOverrides.clear();
+        this.hydrateDraft(fresh);
+        this.render();
+      }
+    } catch {
+      if (!this.payload && !this.destroyed) {
+        this.host.innerHTML = '<div class="pw-shell pw-embedded"><div class="pw-status-banner" data-tone="err">无法连接本地工作台接口，请确认本地预览服务已运行。</div></div>';
+      }
+    }
+  }
+
+  private async ensureCatalog() {
+    if (this.catalog) return;
+    try {
+      const resp = await fetch(`${API_URL}?action=polish-catalog`, { cache: 'no-store' });
+      if (!resp.ok) return;
+      this.catalog = (await resp.json()) as PolishPlatformCatalog;
+      if (!this.destroyed) this.render();
+    } catch {}
+  }
+
+  private getSourceTex(slot: PolishSlotSource, src: PolishSourceId): string {
+    if (src === 'original') return slot.original_tex;
+    return this.payload?.variants[src]?.slots?.[slot.id]?.tex || slot.original_tex;
+  }
+
+  private selectSource(slot: PolishSlotSource, src: PolishSourceId) {
+    const tex = this.getSourceTex(slot, src);
+    this.draft[slot.id] = {
+      slot_id: slot.id,
+      selected_source: src,
+      custom_edited: false,
+      review_status: 'editing',
+      final_tex: tex,
+      updated_at: new Date().toISOString(),
+    };
+    this.collapsedOverrides.set(slot.id, false);
+    this.dirty = true;
+    this.render();
+  }
+
+  private setReviewStatus(slotId: string, nextStatus: PolishReviewStatus) {
+    const st = this.draft[slotId];
+    if (!st) return;
+    st.review_status = nextStatus;
+    st.updated_at = new Date().toISOString();
+    this.dirty = true;
+    if (nextStatus === 'done') {
+      void this.confirmSlotDone(slotId);
+      return;
+    }
+    if (nextStatus === 'editing') {
+      this.collapsedOverrides.set(slotId, false);
+      this.statusTone = 'idle';
+      this.statusText = `段落 ${slotId} 已切回「正在处理」，编辑状态下点击卡片文本不会覆盖编辑框。`;
+      this.showTopNotice(`段落 ${slotId} 已取消完成并切回「正在处理」`, 'idle', 3200);
+    } else {
+      this.collapsedOverrides.set(slotId, false);
+      this.statusTone = 'idle';
+      this.statusText = `段落 ${slotId} 已退回「待处理」，现在可直接点击任意变体卡片快速套用。`;
+      this.showTopNotice(`段落 ${slotId} 已退回「待处理」`, 'idle', 3200);
+    }
+    this.render();
+  }
+
+  private async confirmSlotDone(slotId: string) {
+    const st = this.draft[slotId];
+    if (!st || this.busy) return;
+    if (lintLatexSlot(st.final_tex).length > 0) {
+      this.showTopNotice(`段落 ${slotId} 存在 LaTeX 语法提示，请修正后再确认完成。`, 'err', 4500);
+      return;
+    }
+    st.review_status = 'done';
+    st.updated_at = new Date().toISOString();
+    this.collapsedOverrides.delete(slotId);
+    this.dirty = true;
+    const revInput = this.host.querySelector<HTMLInputElement>('#pw-rev-name')?.value.trim() ?? '';
+    const revisionName = revInput || `确认完成 ${slotId}`;
+    await this.postAction(
+      { action: 'save-draft', slots: this.draft, revisionName, confirmSlotId: slotId },
+      `正在确认段落 ${slotId} 并自动保存入库…`,
+    );
+  }
+
+  private applyAll(src: PolishSourceId) {
+    if (!this.payload) return;
+    if (src !== 'original' && !this.payload.variants[src]?.available) {
+      this.statusTone = 'err';
+      this.statusText = `「${this.shortLabel(src)}」尚无外部大模型写入数据，暂不可一键应用。`;
+      this.render();
+      return;
+    }
+    const hasProgress = Object.values(this.draft).some((d) => d.custom_edited || d.review_status !== 'pending');
+    if (hasProgress && !window.confirm(`当前存在已编辑或已确认的段落，确定将全部 ${this.payload.slots.length} 段重置为「${this.shortLabel(src)}」并设为「正在处理」吗？`)) {
+      return;
+    }
+    for (const s of this.payload.slots) {
+      this.draft[s.id] = {
+        slot_id: s.id,
+        selected_source: src,
+        custom_edited: false,
+        review_status: 'editing',
+        final_tex: this.getSourceTex(s, src),
+        updated_at: new Date().toISOString(),
+      };
+    }
+    this.collapsedOverrides.clear();
+    this.dirty = true;
+    this.statusTone = 'ok';
+    this.statusText = `已将全部 ${this.payload.slots.length} 段切换为「${this.shortLabel(src)}」（状态：正在处理，尚未保存入库）。`;
+    this.render();
+  }
+
+  private updateLiveCounters() {
+    if (!this.payload) return;
+    let pending = 0;
+    let editing = 0;
+    let done = 0;
+    let customNow = 0;
+    for (const s of this.payload.slots) {
+      const st = this.draft[s.id];
+      if (!st) continue;
+      if (st.review_status === 'done') done++;
+      else if (st.review_status === 'editing') editing++;
+      else pending++;
+      if (st.custom_edited) customNow++;
+    }
+    const setTxt = (sel: string, txt: string) => {
+      const el = this.host.querySelector<HTMLElement>(sel);
+      if (el) el.textContent = txt;
+    };
+    setTxt('#pw-stat-done', String(done));
+    setTxt('#pw-stat-editing', String(editing));
+    setTxt('#pw-stat-pending', String(pending));
+    setTxt('#pw-pill-done', `已完成 (${done})`);
+    setTxt('#pw-pill-editing', `正在处理 (${editing})`);
+    setTxt('#pw-pill-pending', `待处理 (${pending})`);
+    setTxt('#pw-only-edited', `仅看自定义编辑 (${customNow})`);
+    setTxt('#pw-custom-count', String(customNow));
+    const saveBtn = this.host.querySelector<HTMLButtonElement>('#pw-save-btn');
+    if (saveBtn && this.dirty && !saveBtn.textContent?.includes('*')) {
+      saveBtn.textContent = '保存入库（SQLite + .tex） *';
+    }
+  }
+
+  private async postAction(body: Record<string, unknown>, busyLabel: string) {
+    if (this.busy) return;
+    const confirmSlotId = typeof body.confirmSlotId === 'string' ? body.confirmSlotId : '';
+    const requestBody = { ...body };
+    delete requestBody.confirmSlotId;
+    this.busy = true;
+    this.statusTone = 'idle';
+    this.statusText = busyLabel;
+    this.showTopNotice(busyLabel, 'idle', 0);
+    this.render();
+    try {
+      const resp = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: this.payload?.project_id, ...requestBody }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        log?: string;
+        revisionId?: number;
+        syncedCount?: number;
+        slotCount?: number;
+        skillId?: string;
+        ingestedSlots?: number;
+        payload?: PolishWorkbenchPayload;
+      };
+      if (this.destroyed) return;
+      if (data.payload) this.hydrateDraft(data.payload);
+      if (data.log) this.lastCompileLog = data.log;
+      if (!resp.ok || data.ok === false) {
+        this.statusTone = 'err';
+        this.statusText = data.error || '操作失败，请检查提示或编译日志。';
+        this.showTopNotice(`⚠ ${this.statusText}`, 'err', 6000);
+      } else if (body.action === 'create-project') {
+        this.openDrawer = 'llm-api';
+        this.statusTone = 'ok';
+        this.statusText = `已创建稿件槽位项目「${this.payload?.title}」，现在可挂载项目/面板并等待外部大模型任务导入槽位与润色 JSON。`;
+        this.showTopNotice(`✓ 已创建项目「${this.payload?.title}」`, 'ok', 4200);
+      } else if (body.action === 'update-attachments') {
+        this.statusTone = 'ok';
+        this.statusText = `已更新项目挂载关联（当前挂载 ${this.payload?.attachments.length ?? 0} 项）。`;
+        this.showTopNotice(`✓ ${this.statusText}`, 'ok', 3600);
+      } else if (body.action === 'ingest-slots') {
+        this.openDrawer = 'none';
+        this.statusTone = 'ok';
+        this.statusText = `已接入 ${data.slotCount ?? 0} 个原文段落槽位，可继续导入多个大模型 Skill 润色变体。`;
+        this.showTopNotice(`✓ ${this.statusText}`, 'ok', 4200);
+      } else if (body.action === 'ingest-variant') {
+        this.openDrawer = 'none';
+        this.statusTone = 'ok';
+        this.statusText = `已接入外部大模型润色变体「${data.skillId}」（覆盖 ${data.ingestedSlots ?? 0} 段），已同步加入对比列。`;
+        this.showTopNotice(`✓ ${this.statusText}`, 'ok', 4200);
+      } else if (body.action === 'save-draft') {
+        this.statusTone = 'ok';
+        this.statusText = confirmSlotId
+          ? `段落 ${confirmSlotId} 已确认完成并自动保存入库（版本 #${data.revisionId ?? '—'} · SQLite + .tex 已同步）。`
+          : `已保存入 SQLite 版本库（版本 #${data.revisionId ?? '—'}），包含各段处理状态与定稿正文，已同步更新本地 .tex（零大模型）。`;
+        this.showTopNotice(
+          confirmSlotId
+            ? `✓ 段落 ${confirmSlotId} 已确认完成并自动保存（快照 #${data.revisionId ?? '—'} · SQLite + .tex）`
+            : `✓ 已保存入库（快照 #${data.revisionId ?? '—'} · SQLite + .tex）`,
+          'ok',
+          4500,
+        );
+      } else if (body.action === 'compile-pdf') {
+        this.statusTone = 'ok';
+        this.statusText = `零大模型本地 XeLaTeX 编译成功！定稿 PDF（${this.payload?.output_pdf_size_kb ?? 0} KB）与 .tex 均已刷新。`;
+        this.showTopNotice(`✓ 本地 PDF 编译成功（${this.payload?.output_pdf_size_kb ?? 0} KB）`, 'ok', 5000);
+      } else if (body.action === 'restore-revision') {
+        this.statusTone = 'ok';
+        this.statusText = `已从 SQLite 恢复历史版本 #${body.revisionId} 并重建本地定稿 .tex。`;
+        this.showTopNotice(`✓ 已恢复历史版本 #${body.revisionId}`, 'ok', 4200);
+      } else if (body.action === 'sync-from-tex') {
+        this.statusTone = 'ok';
+        this.statusText = `已从本地定稿 .tex 反向同步完成（检出 ${data.syncedCount ?? 0} 处本地手动修改并写入 SQLite）。`;
+        this.showTopNotice(`✓ 已从本地 .tex 同步（检出 ${data.syncedCount ?? 0} 处改动）`, 'ok', 4200);
+      }
+    } catch (err) {
+      if (this.destroyed) return;
+      this.statusTone = 'err';
+      this.statusText = `请求失败：${err instanceof Error ? err.message : String(err)}`;
+      this.showTopNotice(`⚠ ${this.statusText}`, 'err', 6000);
+    } finally {
+      if (!this.destroyed) {
+        this.busy = false;
+        this.render();
+      }
+    }
+  }
+
+  private renderDrawer(): string {
+    if (!this.payload || this.openDrawer === 'none') return '';
+
+    if (this.openDrawer === 'new-project') {
+      return `
+        <section class="pw-drawer">
+          <div class="pw-drawer-head">
+            <strong>新建润色定稿项目（预留零模型槽位与大模型输入接口）</strong>
+            <button type="button" class="pw-btn" data-close-drawer>收起</button>
+          </div>
+          <form id="pw-new-project-form" class="pw-form-grid">
+            <label>稿件标题 *<input name="title" class="pw-input" required maxlength="120" placeholder="如：IEEE ToG 初稿润色与定稿" /></label>
+            <label>项目 ID（可选，自动生成）<input name="id" class="pw-input" maxlength="64" pattern="[a-z0-9][a-z0-9_\\-]{1,63}" placeholder="如：ieee-tog-draft-v1" /></label>
+            <label>本地稿件目录（可选绝对路径，留空自动创建于 local-content）<input name="report_dir" class="pw-input" placeholder="如：E:\\Binich\\...\\paper_v2" /></label>
+            <label>定稿 .tex 文件名（可选）<input name="final_tex_name" class="pw-input" placeholder="如：manuscript_final.tex" /></label>
+            <label style="grid-column:1/-1;">项目说明<input name="description" class="pw-input" maxlength="400" placeholder="说明目标期刊/汇报场合与拟接入的润色 Skill 列表" /></label>
+            <div style="grid-column:1/-1;display:flex;gap:8px;align-items:center;">
+              <button type="submit" class="pw-btn pw-btn-primary" ${this.busy ? 'disabled' : ''}>创建并切换至新项目</button>
+              <span class="pw-muted-note">创建后可挂载平台已有 Git 项目 / 实验 Panel，再由外部大模型任务写入槽位与润色 JSON。</span>
+            </div>
+          </form>
+        </section>`;
+    }
+
+    if (this.openDrawer === 'mount') {
+      const repos = this.catalog?.projects ?? [];
+      const convs = this.catalog?.conversations ?? [];
+      const panelOptions = repos.flatMap((p) =>
+        p.panels.map((pn) => ({ repo: p.repository, repoTitle: p.title, id: pn.id, title: pn.title })),
+      );
+      return `
+        <section class="pw-drawer">
+          <div class="pw-drawer-head">
+            <strong>挂载平台资源（已有项目 · Git 仓库 · 实验 Panel · Agent 会话）</strong>
+            <button type="button" class="pw-btn" data-close-drawer>收起</button>
+          </div>
+          <div class="pw-mount-list">
+            ${this.payload.attachments.length
+              ? this.payload.attachments.map((att) => `
+                <div class="pw-mount-item">
+                  <span><span class="pw-badge">${attachmentKindLabel(att.kind)}</span> <strong>${escapeHtml(att.label)}</strong>${att.note ? ` <span class="pw-muted-note">— ${escapeHtml(att.note)}</span>` : ''}</span>
+                  <button type="button" class="pw-btn" data-remove-att="${escapeHtml(att.id)}">移除</button>
+                </div>`).join('')
+              : '<p class="pw-muted-note">尚未挂载任何平台资源，请从下方选择已有项目、实验 Panel 或 Agent 会话进行挂载。</p>'}
+          </div>
+          <form id="pw-mount-form" class="pw-form-grid">
+            <label>挂载类型
+              <select name="kind" id="pw-mount-kind" class="pw-select">
+                <option value="repository">Git 仓库 / 实验项目</option>
+                <option value="panel">实验管理 Panel</option>
+                <option value="conversation">Agent 会话（Codex / Antigravity）</option>
+                <option value="link">自定义链接 / 路径</option>
+              </select>
+            </label>
+            <label data-mount-field="repository">选择平台已有项目 / Git
+              <select name="repository" class="pw-select">
+                ${repos.length
+                  ? repos.map((r) => `<option value="${escapeHtml(r.repository)}">${escapeHtml(r.title)} (${escapeHtml(r.repository)})</option>`).join('')
+                  : '<option value="">正在读取平台项目目录…</option>'}
+              </select>
+            </label>
+            <label data-mount-field="panel" hidden>选择已有实验 Panel
+              <select name="panel" class="pw-select">
+                ${panelOptions.length
+                  ? panelOptions.map((p) => `<option value="${escapeHtml(p.repo)}|${escapeHtml(p.id)}|${escapeHtml(p.title)}">${escapeHtml(p.title)} (${escapeHtml(p.repoTitle)})</option>`).join('')
+                  : '<option value="">暂无可挂载实验 Panel</option>'}
+              </select>
+            </label>
+            <label data-mount-field="conversation" hidden>选择外部大模型任务会话
+              <select name="conversation" class="pw-select">
+                ${convs.length
+                  ? convs.slice(0, 60).map((c) => `<option value="${escapeHtml(c.provider ?? 'codex')}|${escapeHtml(c.id)}|${escapeHtml(c.title)}">[${agentLabel(c.provider ?? 'codex')}] ${escapeHtml(c.title)}</option>`).join('')
+                  : '<option value="">暂无已索引会话</option>'}
+              </select>
+            </label>
+            <label data-mount-field="link" hidden>自定义标签<input name="custom_label" class="pw-input" placeholder="如：审稿意见 PDF / 路线图" /></label>
+            <label data-mount-field="link" hidden>URL 或白夜城路由<input name="custom_href" class="pw-input" placeholder="如：/#manuscript/planning/roadmaps" /></label>
+            <label>备注说明（可选）<input name="note" class="pw-input" maxlength="200" placeholder="说明该挂载资源对当前稿件的支撑关系" /></label>
+            <div style="display:flex;align-items:end;">
+              <button type="submit" class="pw-btn pw-btn-primary" ${this.busy ? 'disabled' : ''}>+ 添加挂载</button>
+            </div>
+          </form>
+        </section>`;
+    }
+
+    const promptText = buildLlmTaskPrompt(this.payload);
+    const sampleVariantJson = JSON.stringify({
+      skill_id: 'custom-polish-v1',
+      skill_name: '外部大模型润色示例',
+      summary: '由外部 Codex / Antigravity 任务产出的逐段润色结果',
+      provider: 'codex',
+      slots: {
+        [this.payload.slots[0]?.id || 'P01']: {
+          tex: '替换为润色后的单段 LaTeX 正文…',
+          note: '简述本段改写意图',
+        },
+      },
+    }, null, 2);
+    const sampleSlotsJson = JSON.stringify({
+      title: this.payload.title,
+      slots: [
+        { id: 'P01', section: '1. 引言', label: '研究背景与问题', original_tex: '在此填入原文段落 LaTeX 内容…' },
+      ],
+    }, null, 2);
+
+    return `
+      <section class="pw-drawer">
+        <div class="pw-drawer-head">
+          <strong>外部大模型任务对接接口（平台不直接调用大模型，专注接收、对比、精修与零模型编译）</strong>
+          <button type="button" class="pw-btn" data-close-drawer>收起</button>
+        </div>
+        <div class="pw-api-grid">
+          <div class="pw-api-card">
+            <div class="pw-editor-label">
+              <span>1) 发给外部大模型（Codex / Antigravity）的标准任务提示词</span>
+              <button type="button" class="pw-btn" id="pw-copy-prompt">复制提示词</button>
+            </div>
+            <pre class="pw-code-box" id="pw-llm-prompt">${escapeHtml(promptText)}</pre>
+            <p class="pw-muted-note">
+              本地文件接口：<code>${escapeHtml(this.payload.workbench_dir)}\\variants\\&lt;skill_id&gt;.json</code> ｜
+              HTTP 接口：<code>POST /studio/experiment-hub.json</code>（<code>action: "ingest-slots"</code> / <code>"ingest-variant"</code>）
+            </p>
+          </div>
+          <div class="pw-api-card">
+            <div class="pw-editor-label">
+              <span>2) 手动导入大模型产出的 JSON（文件或粘贴）</span>
+              <span style="display:flex;gap:6px;">
+                <button type="button" class="pw-pill" data-ingest-mode="variant" aria-pressed="${String(this.ingestMode === 'variant')}">导入润色变体</button>
+                <button type="button" class="pw-pill" data-ingest-mode="slots" aria-pressed="${String(this.ingestMode === 'slots')}">导入原文槽位</button>
+              </span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="file" id="pw-json-file" accept=".json,application/json" class="pw-input" style="flex:1;min-width:180px;" />
+              <button type="button" class="pw-btn" id="pw-fill-sample">填入模板示例</button>
+            </div>
+            <textarea id="pw-ingest-json" class="pw-textarea" spellcheck="false" style="min-height:130px;" placeholder="${escapeHtml(this.ingestMode === 'variant' ? sampleVariantJson : sampleSlotsJson)}"></textarea>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span class="pw-muted-note">${this.ingestMode === 'variant' ? '导入后自动注册为新的对比卡片列，支持任意自定义 skill_id。' : '导入原文槽位后即可分发给多个润色 Skill 并开始对比。'}</span>
+              <button type="button" class="pw-btn pw-btn-primary" id="pw-ingest-submit" ${this.busy ? 'disabled' : ''}>导入至当前项目</button>
+            </div>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  private render() {
+    if (!this.payload) return;
+    const payload = this.payload;
+    const sources = this.allSources();
+    const sections = ['ALL', ...new Set(payload.slots.map((s) => s.section))];
+    const counts = new Map<string, number>(sources.map((s) => [s, 0]));
+    let customCount = 0;
+    let lintErrors = 0;
+    let pendingCount = 0;
+    let editingCount = 0;
+    let doneCount = 0;
+    for (const s of payload.slots) {
+      const st = this.draft[s.id];
+      if (!st) continue;
+      counts.set(st.selected_source, (counts.get(st.selected_source) ?? 0) + 1);
+      if (st.custom_edited) customCount++;
+      if (lintLatexSlot(st.final_tex).length > 0) lintErrors++;
+      if (st.review_status === 'done') doneCount++;
+      else if (st.review_status === 'editing') editingCount++;
+      else pendingCount++;
+    }
+
+    const visibleSlots = payload.slots.filter((s) => {
+      const st = this.draft[s.id];
+      if (this.activeSection !== 'ALL' && s.section !== this.activeSection) return false;
+      if (this.activeReviewFilter !== 'ALL' && st?.review_status !== this.activeReviewFilter) return false;
+      if (this.onlyEdited && !st?.custom_edited) return false;
+      return true;
+    });
+
+    const revNameInput = this.host.querySelector<HTMLInputElement>('#pw-rev-name');
+    const savedRevName = revNameInput?.value ?? '';
+    const revSelect = this.host.querySelector<HTMLSelectElement>('#pw-rev-select');
+    const savedRevSel = revSelect?.value ?? '';
+    const scrollEl = this.host.closest<HTMLElement>('.interior-content');
+    const savedScrollTop = scrollEl ? scrollEl.scrollTop : window.scrollY;
+
+    const theme = this.currentTheme();
+    const standaloneHref = `/experiment-panels/report-polish-workbench/?project=${encodeURIComponent(payload.project_id)}`;
+    const colsCount = Math.max(2, Math.min(4, sources.length));
+
+    this.host.innerHTML = `
+      <div class="pw-shell ${this.embeddedInCity ? 'pw-embedded' : 'pw-standalone'}" data-pw-theme="${theme}">
+        <header class="pw-topbar">
+          <div class="pw-topbar-inner">
+            <div class="pw-row">
+              <div class="pw-project-bar">
+                <select id="pw-project-select" class="pw-select pw-project-select" aria-label="选择稿件润色项目">
+                  ${payload.projects.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === payload.project_id ? 'selected' : ''}>${escapeHtml(p.title)} (${p.slot_count} 段 · ${p.variant_count} 润色版)</option>`).join('')}
+                </select>
+                <button type="button" class="pw-btn" data-toggle-drawer="new-project" aria-pressed="${String(this.openDrawer === 'new-project')}">+ 新建稿件</button>
+                <button type="button" class="pw-btn" data-toggle-drawer="mount" aria-pressed="${String(this.openDrawer === 'mount')}">挂载 (${payload.attachments.length})</button>
+                <button type="button" class="pw-btn" data-toggle-drawer="llm-api" aria-pressed="${String(this.openDrawer === 'llm-api')}">大模型接口</button>
+              </div>
+
+              <div class="pw-actions">
+                <span class="pw-progress-chips" aria-label="校稿完成统计">
+                  <span class="pw-review-chip" data-status="done">✓ 已完成 <strong id="pw-stat-done">${doneCount}</strong></span>
+                  <span class="pw-review-chip" data-status="editing">● 正在处理 <strong id="pw-stat-editing">${editingCount}</strong></span>
+                  <span class="pw-review-chip" data-status="pending">○ 待处理 <strong id="pw-stat-pending">${pendingCount}</strong></span>
+                </span>
+                ${this.embeddedInCity
+                  ? `<a class="pw-btn" href="/${sceneHash(roadmapScene)}">路线图</a>
+                     <a class="pw-btn" href="/experiment-panels/">实验面板</a>
+                     <a class="pw-btn" href="${standaloneHref}" target="_blank" rel="noopener">独立宽屏 ↗</a>`
+                  : `<a class="pw-btn" href="/${sceneHash(polishWorkbenchScene)}">← Manuscript</a>
+                     <a class="pw-btn" href="/experiment-panels/">实验面板</a>
+                     <a class="pw-btn" href="/${sceneHash(panelScene)}">Laboratory</a>
+                     <a class="pw-btn" href="/">白夜城</a>`}
+                <button type="button" class="pw-btn" id="pw-theme-toggle">${theme === 'dark' ? '浅色校稿' : '深色'}</button>
+              </div>
+            </div>
+
+            <div class="pw-row">
+              <div class="pw-actions">
+                <input type="text" id="pw-rev-name" class="pw-input" placeholder="版本备注（可选）" value="${escapeHtml(savedRevName)}" style="width:170px;" />
+                <button type="button" class="pw-btn pw-btn-save" id="pw-save-btn" ${this.busy || !payload.slots.length ? 'disabled' : ''}>保存入库（SQLite + .tex）${this.dirty ? ' *' : ''}</button>
+                <button type="button" class="pw-btn pw-btn-primary" id="pw-compile-btn" ${this.busy || !payload.slots.length || lintErrors > 0 ? 'disabled' : ''}>生成 .tex 并编译本地 PDF</button>
+                <button type="button" class="pw-btn" id="pw-sync-btn" ${this.busy || !payload.slots.length ? 'disabled' : ''} title="若你在本地 TeXstudio / VS Code 编辑了定稿 .tex 的 SLOT 区间，点此反向同步入库">从本地 .tex 同步</button>
+                <a class="pw-btn" href="${payload.output_tex_url}" target="_blank" rel="noopener">下载 .tex ↓</a>
+                ${payload.output_pdf_exists
+                  ? `<a class="pw-btn pw-btn-ok" href="${payload.output_pdf_url}&t=${Date.now()}" target="_blank" rel="noopener">定稿 PDF (${payload.output_pdf_size_kb} KB) ↗</a>`
+                  : ''}
+              </div>
+
+              <div class="pw-actions">
+                <label class="pw-collapse-switch" title="独立开关：开启后所有已确认完成的绿色段落自动收起为单行摘要，关闭后全部展开">
+                  <input type="checkbox" id="pw-collapse-done-switch" ${this.collapseDone ? 'checked' : ''} />
+                  <span>收起已完成</span>
+                </label>
+                <select id="pw-rev-select" class="pw-select" aria-label="SQLite 历史版本" style="max-width:240px;">
+                  ${payload.revisions.length
+                    ? payload.revisions.map((r) => `<option value="${r.id}" ${String(r.id) === savedRevSel ? 'selected' : ''}>#${r.id} ${escapeHtml(r.name)} (${escapeHtml(r.summary)})</option>`).join('')
+                    : '<option value="">尚无历史入库快照</option>'}
+                </select>
+                <button type="button" class="pw-btn" id="pw-restore-btn" ${this.busy || !payload.revisions.length ? 'disabled' : ''}>恢复</button>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main class="pw-main">
+          ${(payload.description || payload.attachments.length) ? `
+            <div class="pw-context-strip">
+              ${payload.description ? `<p class="pw-sub">${escapeHtml(payload.description)}</p>` : ''}
+              ${payload.attachments.length ? `
+                <div class="pw-attachments-bar" aria-label="已挂载平台资源">
+                  <span class="pw-att-caption">已挂载：</span>
+                  ${payload.attachments.map((att) => {
+                    const href = attachmentHref(att);
+                    const isExternal = /^https?:\/\//i.test(href) || href.startsWith('/experiment-panels/') || href.startsWith('codex://') || href.startsWith('antigravity://');
+                    return `<a class="pw-att-chip" data-kind="${att.kind}" href="${escapeHtml(href)}" ${isExternal ? 'target="_blank" rel="noopener"' : ''} title="${escapeHtml(att.note || att.label)}">
+                      <span>${attachmentKindLabel(att.kind)}</span>
+                      <strong>${escapeHtml(att.label)}</strong>
+                    </a>`;
+                  }).join('')}
+                </div>` : ''}
+            </div>` : ''}
+
+          ${this.renderDrawer()}
+
+          <div class="pw-status-banner" data-tone="${this.statusTone}">
+            <span>${escapeHtml(this.statusText)}${lintErrors > 0 ? ` ｜ 存在 ${lintErrors} 处 LaTeX 语法待修正，修正后可编译。` : ''}</span>
+            <span style="font-size:11.5px;opacity:.85;">零大模型本地编译：<code>python workbench/compile_report.py</code></span>
+          </div>
+
+          ${payload.slots.length ? `
+            <section class="pw-stats-bar">
+              <div class="pw-pills" id="pw-section-pills">
+                ${sections.map((sec) => `
+                  <button type="button" class="pw-pill" data-sec="${escapeHtml(sec)}" aria-pressed="${String(this.activeSection === sec)}">
+                    ${sec === 'ALL' ? `全部章节 (${payload.slots.length} 段)` : escapeHtml(sec)}
+                  </button>`).join('')}
+              </div>
+              <div class="pw-pills" id="pw-review-pills">
+                <button type="button" class="pw-pill" data-review-filter="ALL" aria-pressed="${String(this.activeReviewFilter === 'ALL')}">全部状态</button>
+                <button type="button" class="pw-pill" data-review-filter="pending" data-status="pending" id="pw-pill-pending" aria-pressed="${String(this.activeReviewFilter === 'pending')}">待处理 (${pendingCount})</button>
+                <button type="button" class="pw-pill" data-review-filter="editing" data-status="editing" id="pw-pill-editing" aria-pressed="${String(this.activeReviewFilter === 'editing')}">正在处理 (${editingCount})</button>
+                <button type="button" class="pw-pill" data-review-filter="done" data-status="done" id="pw-pill-done" aria-pressed="${String(this.activeReviewFilter === 'done')}">已完成 (${doneCount})</button>
+                <button type="button" class="pw-pill" id="pw-only-edited" aria-pressed="${String(this.onlyEdited)}">仅看自定义编辑 (${customCount})</button>
+              </div>
+              <div class="pw-actions">
+                <span style="font-size:12px;color:var(--pw-muted);">
+                  选用分布：${sources.map((src) => `${escapeHtml(this.shortLabel(src))} <strong>${counts.get(src) ?? 0}</strong>`).join(' · ')} · 自定义 <strong id="pw-custom-count">${customCount}</strong>
+                </span>
+                ${sources.map((src) => `<button type="button" class="pw-btn" data-bulk="${escapeHtml(src)}">全选${escapeHtml(this.shortLabel(src))}</button>`).join('')}
+              </div>
+            </section>` : `
+            <section class="pw-empty-box">
+              <h3>当前稿件尚无段落槽位，等待外部大模型任务接入</h3>
+              <p>本房间不直接运行大模型；请在上方「大模型接口」中复制任务提示词交给 Codex / Antigravity，或直接导入 <code>slots_source.json</code> 与润色变体 <code>variants/&lt;skill_id&gt;.json</code>。</p>
+            </section>`}
+
+          ${this.lastCompileLog ? `
+            <details class="pw-log-box" ${this.statusTone === 'err' ? 'open' : ''}>
+              <summary style="cursor:pointer;font-size:12.5px;font-weight:700;">本地 XeLaTeX 编译日志（点击展开/收起）</summary>
+              <pre>${escapeHtml(this.lastCompileLog)}</pre>
+            </details>` : ''}
+
+          <section id="pw-slots-host" style="display:flex;flex-direction:column;gap:14px;--pw-cols:${colsCount};"></section>
+        </main>
+      </div>
+    `;
+
+    const slotsHost = this.host.querySelector<HTMLElement>('#pw-slots-host')!;
+    if (visibleSlots.length === 0 && payload.slots.length > 0) {
+      slotsHost.innerHTML = '<div class="pw-empty-box"><p>当前筛选条件下暂无匹配段落，可点击上方「全部章节」或「全部状态」查看全部段落。</p></div>';
+    } else {
+      for (const slot of visibleSlots) {
+        slotsHost.append(this.buildSlotCard(slot, sources));
+      }
+    }
+
+    this.wireEvents();
+    if (scrollEl) {
+      scrollEl.scrollTop = savedScrollTop;
+    } else if (savedScrollTop > 0) {
+      window.scrollTo({ top: savedScrollTop, behavior: 'instant' as ScrollBehavior });
+    }
+  }
+
+  private wireEvents() {
+    if (!this.payload) return;
+    const payload = this.payload;
+
+    this.host.querySelector<HTMLSelectElement>('#pw-project-select')?.addEventListener('change', (ev) => {
+      const nextId = (ev.target as HTMLSelectElement).value;
+      if (!nextId || nextId === payload.project_id) return;
+      if (this.dirty && !window.confirm('当前稿件有未保存的编辑，切换项目将放弃未保存改动，确定切换吗？')) {
+        (ev.target as HTMLSelectElement).value = payload.project_id;
+        return;
+      }
+      this.dirty = false;
+      this.openDrawer = 'none';
+      void this.refreshLive(nextId);
+    });
+
+    this.host.querySelectorAll<HTMLButtonElement>('[data-toggle-drawer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.toggleDrawer as 'new-project' | 'mount' | 'llm-api';
+        this.openDrawer = this.openDrawer === target ? 'none' : target;
+        if (this.openDrawer === 'mount') void this.ensureCatalog();
+        this.render();
+      });
+    });
+
+    this.host.querySelector('[data-close-drawer]')?.addEventListener('click', () => {
+      this.openDrawer = 'none';
+      this.render();
+    });
+
+    this.host.querySelector('#pw-theme-toggle')?.addEventListener('click', () => {
+      if (this.embeddedInCity) {
+        this.localTheme = this.localTheme === 'dark' ? 'light' : 'dark';
+        try { localStorage.setItem('wnc-polish-city-theme', this.localTheme); } catch {}
+      } else {
+        const next = document.documentElement.dataset.panelTheme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.panelTheme = next;
+        try { localStorage.setItem('wnc-experiment-panel-theme', next); } catch {}
+      }
+      this.render();
+    });
+
+    this.host.querySelector<HTMLInputElement>('#pw-collapse-done-switch')?.addEventListener('change', (ev) => {
+      this.collapseDone = (ev.target as HTMLInputElement).checked;
+      try { localStorage.setItem(COLLAPSE_DONE_STORAGE_KEY, this.collapseDone ? '1' : '0'); } catch {}
+      // Clear per-slot overrides on done slots so global switch applies cleanly to all completed items
+      for (const s of payload.slots) {
+        if (this.draft[s.id]?.review_status === 'done') {
+          this.collapsedOverrides.delete(s.id);
+        }
+      }
+      this.render();
+    });
+
+    this.host.querySelector<HTMLFormElement>('#pw-new-project-form')?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.currentTarget as HTMLFormElement);
+      void this.postAction({
+        action: 'create-project',
+        title: String(fd.get('title') ?? ''),
+        id: String(fd.get('id') ?? ''),
+        report_dir: String(fd.get('report_dir') ?? ''),
+        final_tex_name: String(fd.get('final_tex_name') ?? ''),
+        description: String(fd.get('description') ?? ''),
+      }, '正在创建新稿件槽位项目并初始化零模型目录…');
+    });
+
+    const mountKind = this.host.querySelector<HTMLSelectElement>('#pw-mount-kind');
+    if (mountKind) {
+      const syncMountFields = () => {
+        const k = mountKind.value;
+        this.host.querySelectorAll<HTMLElement>('[data-mount-field]').forEach((el) => {
+          el.hidden = el.dataset.mountField !== k;
+        });
+      };
+      mountKind.addEventListener('change', syncMountFields);
+      syncMountFields();
+    }
+
+    this.host.querySelector<HTMLFormElement>('#pw-mount-form')?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.currentTarget as HTMLFormElement);
+      const kind = String(fd.get('kind') ?? 'repository') as PolishAttachment['kind'];
+      const note = String(fd.get('note') ?? '').trim();
+      let next: PolishAttachment | null = null;
+      if (kind === 'repository') {
+        const repo = String(fd.get('repository') ?? '').trim();
+        if (!repo) return;
+        const found = this.catalog?.projects.find((p) => p.repository === repo);
+        next = { id: `att-repo-${Date.now()}`, kind: 'repository', label: `${found?.title || repo} (Git)`, repository: repo, note };
+      } else if (kind === 'panel') {
+        const raw = String(fd.get('panel') ?? '');
+        const [repo, pid, title] = raw.split('|');
+        if (!pid) return;
+        next = {
+          id: `att-panel-${Date.now()}`,
+          kind: 'panel',
+          label: title || pid,
+          repository: repo || undefined,
+          panel: pid,
+          href: pid !== 'project-site' ? experimentPanelPath(pid) : undefined,
+          note,
+        };
+      } else if (kind === 'conversation') {
+        const raw = String(fd.get('conversation') ?? '');
+        const [provider, cid, ...titleParts] = raw.split('|');
+        if (!cid) return;
+        next = {
+          id: `att-conv-${Date.now()}`,
+          kind: 'conversation',
+          label: titleParts.join('|') || cid,
+          provider: (provider === 'antigravity' ? 'antigravity' : 'codex') as AgentProvider,
+          conversation: cid,
+          note,
+        };
+      } else {
+        const label = String(fd.get('custom_label') ?? '').trim();
+        const href = String(fd.get('custom_href') ?? '').trim();
+        if (!label || !href) return;
+        next = { id: `att-link-${Date.now()}`, kind: 'link', label, href, note };
+      }
+      if (next) {
+        void this.postAction({
+          action: 'update-attachments',
+          attachments: [...payload.attachments, next],
+        }, '正在更新项目挂载关联…');
+      }
+    });
+
+    this.host.querySelectorAll<HTMLButtonElement>('[data-remove-att]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.removeAtt;
+        void this.postAction({
+          action: 'update-attachments',
+          attachments: payload.attachments.filter((a) => a.id !== id),
+        }, '正在移除挂载关联…');
+      });
+    });
+
+    this.host.querySelector('#pw-copy-prompt')?.addEventListener('click', async () => {
+      const txt = buildLlmTaskPrompt(payload);
+      try {
+        await navigator.clipboard.writeText(txt);
+        this.statusTone = 'ok';
+        this.statusText = '已复制外部大模型标准任务提示词到剪贴板，可直接发送给 Codex / Antigravity。';
+      } catch {
+        this.statusTone = 'idle';
+        this.statusText = '请手动选中上方提示词框中的文本进行复制。';
+      }
+      this.render();
+    });
+
+    this.host.querySelectorAll<HTMLButtonElement>('[data-ingest-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.ingestMode = btn.dataset.ingestMode === 'slots' ? 'slots' : 'variant';
+        this.render();
+      });
+    });
+
+    const ingestTa = this.host.querySelector<HTMLTextAreaElement>('#pw-ingest-json');
+    this.host.querySelector<HTMLInputElement>('#pw-json-file')?.addEventListener('change', async (ev) => {
+      const file = (ev.target as HTMLInputElement).files?.[0];
+      if (!file || !ingestTa) return;
+      ingestTa.value = await file.text();
+    });
+
+    this.host.querySelector('#pw-fill-sample')?.addEventListener('click', () => {
+      if (!ingestTa) return;
+      ingestTa.value = ingestTa.placeholder;
+    });
+
+    this.host.querySelector('#pw-ingest-submit')?.addEventListener('click', () => {
+      if (!ingestTa?.value.trim()) {
+        this.statusTone = 'err';
+        this.statusText = '请先粘贴或选择外部大模型产出的 JSON 文件。';
+        this.render();
+        return;
+      }
+      try {
+        const parsed = JSON.parse(ingestTa.value) as Record<string, unknown>;
+        if (this.ingestMode === 'slots') {
+          void this.postAction({ action: 'ingest-slots', ...parsed }, '正在校验并导入原文段落槽位…');
+        } else {
+          void this.postAction({ action: 'ingest-variant', ...parsed }, '正在校验并接入外部大模型润色变体…');
+        }
+      } catch (err) {
+        this.statusTone = 'err';
+        this.statusText = `JSON 解析失败：${err instanceof Error ? err.message : String(err)}`;
+        this.render();
+      }
+    });
+
+    this.host.querySelector('#pw-save-btn')?.addEventListener('click', () => {
+      const name = this.host.querySelector<HTMLInputElement>('#pw-rev-name')?.value ?? '';
+      void this.postAction({ action: 'save-draft', slots: this.draft, revisionName: name }, '正在写入 SQLite（含各段状态）并更新本地定稿 .tex 与槽位文件…');
+    });
+
+    this.host.querySelector('#pw-compile-btn')?.addEventListener('click', () => {
+      const name = this.host.querySelector<HTMLInputElement>('#pw-rev-name')?.value ?? '';
+      void this.postAction({ action: 'compile-pdf', slots: this.draft, revisionName: name }, '正在保存入库、替换 .tex 槽位并执行本地双轮 XeLaTeX 编译…');
+    });
+
+    this.host.querySelector('#pw-sync-btn')?.addEventListener('click', () => {
+      void this.postAction({ action: 'sync-from-tex' }, '正在解析本地定稿 .tex 的 SLOT 区间并同步回 SQLite…');
+    });
+
+    this.host.querySelector('#pw-restore-btn')?.addEventListener('click', () => {
+      const id = Number(this.host.querySelector<HTMLSelectElement>('#pw-rev-select')?.value);
+      if (Number.isFinite(id) && id > 0) {
+        void this.postAction({ action: 'restore-revision', revisionId: id }, `正在恢复历史版本 #${id}…`);
+      }
+    });
+
+    this.host.querySelectorAll<HTMLButtonElement>('#pw-section-pills [data-sec]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeSection = btn.dataset.sec || 'ALL';
+        this.render();
+      });
+    });
+
+    this.host.querySelectorAll<HTMLButtonElement>('#pw-review-pills [data-review-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.reviewFilter as 'ALL' | PolishReviewStatus;
+        this.activeReviewFilter = val || 'ALL';
+        this.render();
+      });
+    });
+
+    this.host.querySelector('#pw-only-edited')?.addEventListener('click', () => {
+      this.onlyEdited = !this.onlyEdited;
+      this.render();
+    });
+
+    this.host.querySelectorAll<HTMLButtonElement>('[data-bulk]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const src = btn.dataset.bulk;
+        if (src) this.applyAll(src);
+      });
+    });
+  }
+
+  private buildSlotCard(slot: PolishSlotSource, sources: PolishSourceId[]): HTMLElement {
+    const payload = this.payload!;
+    const st = this.draft[slot.id];
+    const origChars = plainCharCount(slot.original_tex);
+    const curChars = plainCharCount(st.final_tex);
+    const lintIssues = lintLatexSlot(st.final_tex);
+    const collapsed = this.isSlotCollapsed(slot.id);
+    const reviewStatus = st.review_status;
+    const reviewMeta = REVIEW_STATUS_META[reviewStatus];
+    const cardLocked = reviewStatus !== 'pending';
+    const snippet = plainText(st.final_tex).slice(0, 110);
+
+    const card = document.createElement('article');
+    card.className = 'pw-slot-card';
+    card.id = `slot-${slot.id}`;
+    card.dataset.reviewStatus = reviewStatus;
+    card.dataset.collapsed = String(collapsed);
+    const activeStyle = this.variantStyleKey(st.selected_source, Math.max(0, sources.indexOf(st.selected_source) - 1));
+
+    card.innerHTML = `
+      <div class="pw-slot-head">
+        <div class="pw-slot-head-left">
+          <span class="pw-slot-id">${escapeHtml(slot.id)}</span>
+          <span class="pw-review-badge" data-review-badge data-status="${reviewStatus}">${reviewMeta.icon} ${reviewMeta.label}</span>
+          <span class="pw-slot-title">${escapeHtml(slot.label)}</span>
+          <span class="pw-slot-sec">${escapeHtml(slot.section)} · <code>slots/${escapeHtml(slot.id)}.tex</code></span>
+        </div>
+        <div class="pw-badges">
+          <span class="pw-badge" data-src="${activeStyle}">版本：${escapeHtml(this.shortLabel(st.selected_source))}</span>
+          <span class="pw-badge" data-edited="true" ${st.custom_edited ? '' : 'hidden'}>已自定义编辑</span>
+          <span class="pw-badge" data-chars>${origChars} 字 → ${curChars} 字</span>
+          ${reviewStatus === 'done' && collapsed
+            ? '<button type="button" class="pw-btn pw-btn-xs" data-reopen-editing>取消完成</button>'
+            : ''}
+          <button type="button" class="pw-btn pw-btn-xs" data-toggle-collapse aria-expanded="${String(!collapsed)}">${collapsed ? '展开 ▾' : '收起 ▴'}</button>
+        </div>
+      </div>
+
+      ${collapsed ? `
+        <div class="pw-collapsed-preview">
+          <span>${escapeHtml(snippet)}${plainText(st.final_tex).length > 110 ? '…' : ''}</span>
+        </div>
+      ` : `
+        <div class="pw-variants-grid" data-card-locked="${String(cardLocked)}">
+          ${sources.map((src, idx) => {
+            const pack = src === 'original' ? null : payload.variants[src];
+            const vSlot = src === 'original' ? null : pack?.slots?.[slot.id];
+            const vTex = src === 'original' ? slot.original_tex : (vSlot?.tex ?? '');
+            const available = src === 'original' || Boolean(vTex);
+            const active = st.selected_source === src;
+            const styleKey = this.variantStyleKey(src, Math.max(0, idx - 1));
+            const note = src === 'original' ? '当前基准原文' : (vSlot?.note || (available ? pack?.summary || '' : '等待外部大模型任务写入…'));
+            return `
+              <div class="pw-variant" data-src="${styleKey}" data-raw-src="${escapeHtml(src)}" data-active="${String(active)}" data-card-locked="${String(cardLocked)}">
+                <div class="pw-var-head">
+                  <span class="pw-var-name">${escapeHtml(this.shortLabel(src))}${available ? ` (${plainCharCount(vTex)}字)` : ''}</span>
+                  <button
+                    type="button"
+                    class="pw-pick-btn"
+                    data-pick-src="${escapeHtml(src)}"
+                    data-active="${String(active)}"
+                    ${!available ? 'disabled' : ''}
+                    title="${cardLocked ? '正在处理/已完成状态下，仅点击此按钮才会替换下方编辑框' : '选用此版本到下方编辑框'}"
+                  >${!available ? '待导入' : (active ? '✓ 已选用（点此重套）' : '点此选用')}</button>
+                </div>
+                <div class="pw-var-text">${available ? renderTexPreviewHtml(vTex) : '<em style="color:var(--pw-muted)">等待外部大模型任务通过接口写入该段润色结果…</em>'}</div>
+                <div class="pw-var-note">${escapeHtml(note)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="pw-editor-wrap">
+          <div class="pw-editor-col">
+            <div class="pw-editor-label">
+              <span>定稿编辑框（直接写入 <code>% === SLOT:${escapeHtml(slot.id)}:START ===</code>，支持自定义精修）</span>
+              <span style="display:flex;gap:6px;">
+                <button type="button" class="pw-btn pw-btn-xs" data-bold title="给选中的文字加上 \\textbf{}">加粗选中</button>
+                <button type="button" class="pw-btn pw-btn-xs" data-reset>重置为「${escapeHtml(this.shortLabel(st.selected_source))}」</button>
+              </span>
+            </div>
+            <textarea class="pw-textarea" spellcheck="false" aria-label="${escapeHtml(slot.id)} 自定义 LaTeX 编辑框"></textarea>
+            <div data-lint class="${lintIssues.length ? 'pw-lint-warn' : 'pw-lint-ok'}">
+              ${lintIssues.length ? `⚠ LaTeX 提示：${escapeHtml(lintIssues.join('；'))}` : '✓ LaTeX 槽位语法检查通过'}
+            </div>
+          </div>
+          <div class="pw-editor-col">
+            <div class="pw-editor-label">
+              <span>实时排版预览（所见即所得文字核对）</span>
+              <span style="font-weight:400;font-size:11.5px;">零大模型替换 · 与 PDF 正文一致</span>
+            </div>
+            <div class="pw-preview-box">${renderTexPreviewHtml(st.final_tex)}</div>
+          </div>
+
+          <div class="pw-confirm-bar">
+            <span class="pw-confirm-hint" data-confirm-hint>
+              ${reviewStatus === 'done'
+                ? '✓ 本段已确认完成并保存；上方卡片正文已防误触锁定，如需更换请点「点此选用」或先取消完成。'
+                : reviewStatus === 'editing'
+                  ? '● 当前为「正在处理」：上方卡片文本已防误触保护（可自由划词复制），仅点击卡片上的「点此选用」才会替换编辑框；确认完成后自动保存。'
+                  : '○ 当前为「待处理」：可直接点击上方任意版本卡片快速填入编辑框，确认完成后将自动保存入库。'}
+            </span>
+            <div class="pw-actions">
+              ${reviewStatus === 'editing' ? '<button type="button" class="pw-btn pw-btn-xs" data-mark-pending>退回待处理</button>' : ''}
+              ${reviewStatus === 'done'
+                ? '<button type="button" class="pw-btn pw-btn-editing" data-reopen-editing>取消完成 · 重新编辑</button>'
+                : `<button type="button" class="pw-btn pw-btn-confirm" data-confirm-done ${lintIssues.length || this.busy ? 'disabled' : ''}>✓ 确认本段完成</button>`}
+            </div>
+          </div>
+        </div>
+      `}
+    `;
+
+    // Wire per-slot collapse toggle
+    card.querySelector('[data-toggle-collapse]')?.addEventListener('click', () => {
+      this.collapsedOverrides.set(slot.id, !collapsed);
+      this.render();
+    });
+
+    card.querySelector('[data-reopen-editing]')?.addEventListener('click', () => {
+      this.setReviewStatus(slot.id, 'editing');
+    });
+
+    if (collapsed) return card;
+
+    const textarea = card.querySelector<HTMLTextAreaElement>('.pw-textarea')!;
+    textarea.value = st.final_tex;
+    const preview = card.querySelector<HTMLElement>('.pw-preview-box')!;
+    const lintEl = card.querySelector<HTMLElement>('[data-lint]')!;
+    const charBadge = card.querySelector<HTMLElement>('[data-chars]')!;
+    const editedBadge = card.querySelector<HTMLElement>('[data-edited]')!;
+    const reviewBadge = card.querySelector<HTMLElement>('[data-review-badge]')!;
+    const confirmHint = card.querySelector<HTMLElement>('[data-confirm-hint]')!;
+    const variantsGrid = card.querySelector<HTMLElement>('.pw-variants-grid')!;
+
+    // Explicit "点此选用" button ALWAYS works regardless of status
+    card.querySelectorAll<HTMLButtonElement>('.pw-pick-btn').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const src = btn.dataset.pickSrc as PolishSourceId;
+        if (!src) return;
+        if (src !== 'original' && !payload.variants[src]?.slots?.[slot.id]?.tex) return;
+        this.selectSource(slot, src);
+      });
+    });
+
+    // Clicking variant card body ONLY applies when status === 'pending' (never overwrites in editing/done!)
+    card.querySelectorAll<HTMLElement>('.pw-variant').forEach((vEl) => {
+      const src = vEl.dataset.rawSrc as PolishSourceId;
+      vEl.addEventListener('click', (ev) => {
+        if ((ev.target as Element)?.closest('.pw-pick-btn')) return;
+        if (st.review_status !== 'pending') return;
+        if (window.getSelection()?.toString()) return;
+        if (src !== 'original' && !payload.variants[src]?.slots?.[slot.id]?.tex) return;
+        this.selectSource(slot, src);
+      });
+    });
+
+    // Confirm / Mark pending buttons
+    card.querySelector('[data-confirm-done]')?.addEventListener('click', () => {
+      if (lintLatexSlot(st.final_tex).length > 0) return;
+      this.setReviewStatus(slot.id, 'done');
+    });
+
+    card.querySelector('[data-mark-pending]')?.addEventListener('click', () => {
+      this.setReviewStatus(slot.id, 'pending');
+    });
+
+    // Live editing without losing cursor; immediately transitions pending/done -> editing & locks card body clicks
+    const syncEditor = () => {
+      const val = textarea.value;
+      const baseTex = this.getSourceTex(slot, st.selected_source);
+      const edited = val.trim() !== baseTex.trim();
+      st.final_tex = val;
+      st.custom_edited = edited;
+      st.updated_at = new Date().toISOString();
+      this.dirty = true;
+
+      if (st.review_status !== 'editing') {
+        st.review_status = 'editing';
+        card.dataset.reviewStatus = 'editing';
+        reviewBadge.dataset.status = 'editing';
+        reviewBadge.textContent = `${REVIEW_STATUS_META.editing.icon} ${REVIEW_STATUS_META.editing.label}`;
+        variantsGrid.dataset.cardLocked = 'true';
+        card.querySelectorAll<HTMLElement>('.pw-variant').forEach((v) => { v.dataset.cardLocked = 'true'; });
+        confirmHint.textContent = '● 当前为「正在处理」：上方卡片文本已防误触保护（可自由划词复制），仅点击卡片上的「点此选用」才会替换编辑框；确认完成后自动保存。';
+        // If was 'done', replace reopen button with confirm button cleanly
+        const reopenBtn = card.querySelector<HTMLButtonElement>('[data-reopen-editing]');
+        if (reopenBtn) {
+          const cBtn = document.createElement('button');
+          cBtn.type = 'button';
+          cBtn.className = 'pw-btn pw-btn-confirm';
+          cBtn.setAttribute('data-confirm-done', '');
+          cBtn.textContent = '✓ 确认本段完成';
+          cBtn.addEventListener('click', () => {
+            if (lintLatexSlot(st.final_tex).length > 0) return;
+            this.setReviewStatus(slot.id, 'done');
+          });
+          reopenBtn.replaceWith(cBtn);
+        }
+      }
+
+      editedBadge.hidden = !edited;
+      preview.innerHTML = renderTexPreviewHtml(val);
+      charBadge.textContent = `${origChars} 字 → ${plainCharCount(val)} 字`;
+      const issues = lintLatexSlot(val);
+      lintEl.className = issues.length ? 'pw-lint-warn' : 'pw-lint-ok';
+      lintEl.textContent = issues.length ? `⚠ LaTeX 提示：${issues.join('；')}` : '✓ LaTeX 槽位语法检查通过';
+      const confirmBtn = card.querySelector<HTMLButtonElement>('[data-confirm-done]');
+      if (confirmBtn) confirmBtn.disabled = issues.length > 0;
+
+      this.updateLiveCounters();
+
+      const compileBtn = this.host.querySelector<HTMLButtonElement>('#pw-compile-btn');
+      if (compileBtn) {
+        const anyLint = payload.slots.some((sl) => lintLatexSlot(this.draft[sl.id]?.final_tex ?? '').length > 0);
+        compileBtn.disabled = this.busy || anyLint;
+      }
+    };
+    textarea.addEventListener('input', syncEditor);
+
+    card.querySelector('[data-reset]')?.addEventListener('click', () => {
+      this.selectSource(slot, st.selected_source);
+    });
+
+    card.querySelector('[data-bold]')?.addEventListener('click', () => {
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      if (end > start) {
+        const sel = textarea.value.slice(start, end);
+        textarea.setRangeText(`\\textbf{${sel}}`, start, end, 'end');
+        textarea.focus();
+        syncEditor();
+      }
+    });
+
+    return card;
+  }
+}
+
+export function mountReportPolishWorkbench(container: HTMLElement, options: MountPolishOptions = {}): () => void {
+  const mount = document.createElement('div');
+  mount.className = 'pw-mount';
+  mount.lang = 'zh-CN';
+  container.append(mount);
+  const controller = new ReportPolishWorkbenchController(mount, options);
+  return () => {
+    controller.destroy();
+    mount.remove();
+  };
+}

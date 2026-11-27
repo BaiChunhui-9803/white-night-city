@@ -2,6 +2,7 @@ import type { HubBatch, HubProjectPayload, HubRecord, HubSection, HubTable } fro
 import { renderBarChart, renderBoxplot, renderHeatmap, renderLineChart, renderLiveMM } from './charts';
 import { buildActionToolbar, copyText, dataChoices, el } from './exports';
 import { renderCombatCases, renderLayers3D, renderResearchTree } from './interactive';
+import { renderRoadmapBoard } from './roadmap-board';
 import { applyTheme, bindThemeBridge, currentTheme, resolveInitialTheme, type HubTheme } from './theme';
 
 const SECTION_LABELS: Record<HubSection, string> = { pin: '置顶', active: '进行中', archived: '归档' };
@@ -51,6 +52,23 @@ class ExperimentHubApp extends HTMLElement {
       (t) => this.syncThemeUi(t),
       () => this.redrawAll(),
     );
+    window.addEventListener('message', (event) => {
+      if (event.origin !== location.origin || !event.data || typeof event.data !== 'object') return;
+      const msg = event.data as { type?: string; active?: boolean };
+      if (msg.type === 'wnc-module-fullscreen') {
+        const active = Boolean(msg.active);
+        for (const frame of this.querySelectorAll<HTMLIFrameElement>('.hub-embedded-frame')) {
+          if (frame.contentWindow === event.source) {
+            frame.classList.toggle('module-fullscreen', active);
+          } else if (!active) {
+            frame.classList.remove('module-fullscreen');
+          }
+        }
+        if (window.parent !== window) {
+          try { window.parent.postMessage({ type: 'wnc-module-fullscreen', active }, location.origin); } catch {}
+        }
+      }
+    });
 
     const scriptData = this.querySelector<HTMLScriptElement>('script[data-hub-initial]');
     if (scriptData?.textContent) {
@@ -148,6 +166,13 @@ class ExperimentHubApp extends HTMLElement {
     navGroup.append(tabs);
     if (!this.isEmbedded) {
       navGroup.append(themePill);
+      const panelsLink = el('a', 'hub-btn ghost', '面板索引');
+      panelsLink.href = '/experiment-panels/';
+      const serversLink = el('a', 'hub-btn ghost', '服务器');
+      serversLink.href = '/#laboratory/records/servers';
+      const polishLink = el('a', 'hub-btn ghost', '润色定稿室');
+      polishLink.href = '/#manuscript/polishing/workbench';
+      navGroup.append(panelsLink, serversLink, polishLink);
       if (this.payload?.repository) {
         const back = el('a', 'hub-btn ghost', '← 返回白夜城');
         back.href = `/?repository=${encodeURIComponent(this.payload.repository)}&experiment=${encodeURIComponent(this.payload.projectId)}#laboratory/records/archive`;
@@ -507,22 +532,40 @@ class ExperimentHubApp extends HTMLElement {
       children.push(renderCombatCases(record.combatCases, registerRedraw, () => makeLink('release-cases')));
     }
 
-    // Embedded interactive boards (v00-02 Latent Space / v10-02 & B04-01 3-view t-SNE)
+    // Interactive Multi-Track Branch Roadmap & Route A Report (SC2BA B06)
+    if (record.roadmapBoard) {
+      children.push(renderRoadmapBoard(
+        record.roadmapBoard,
+        registerRedraw,
+        (b, r) => this.navigateToRecord(b, r),
+        () => makeLink('release-roadmap-graph'),
+      ));
+    }
+
+    // Embedded interactive boards (v00-02 Latent Space / v10-02 & B04-01 & v09-08 multi-view t-SNE)
     if (record.embeddedBoard) {
       const eb = record.embeddedBoard;
       const sec = el('section', 'hub-section');
+      sec.id = 'release-interactive';
       const h = el('div', 'hub-section-head');
       const tb = el('div');
       tb.append(el('h3', '', eb.title));
       if (eb.subtitle) tb.append(el('p', 'hub-section-sub', eb.subtitle));
-      const openA = el('a', 'hub-btn ghost', '新标签打开交互视图 ↗');
+      const toolWrap = el('div', 'hub-toolbar');
+      const openA = el('a', 'hub-btn ghost', '新标签打开 ↗');
       const sep = eb.url.includes('?') ? '&' : '?';
       openA.href = `${eb.url}${sep}theme=${currentTheme()}`;
       openA.target = '_blank';
       openA.rel = 'noopener noreferrer';
-      h.append(tb, openA);
+      toolWrap.append(
+        buildActionToolbar({ linkUrl: () => makeLink('release-interactive') }),
+        openA,
+      );
+      h.append(tb, toolWrap);
       const iframe = el('iframe', 'hub-embedded-frame');
       iframe.title = eb.title;
+      iframe.allowFullscreen = true;
+      iframe.setAttribute('allow', 'fullscreen');
       iframe.style.height = `${eb.height ?? 820}px`;
       iframe.src = `${eb.url}${sep}theme=${currentTheme()}`;
       iframe.addEventListener('load', () => {
@@ -582,16 +625,18 @@ class ExperimentHubApp extends HTMLElement {
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
       } else {
-        a.href = '#';
-        a.addEventListener('click', (ev) => {
-          ev.preventDefault();
-          try {
-            const u = new URL(s.href, location.href);
-            const b = u.searchParams.get('batch');
-            const v = u.searchParams.get('version');
-            if (b && v) this.navigateToRecord(b, v);
-          } catch {}
-        });
+        a.href = s.href;
+        try {
+          const u = new URL(s.href, location.href);
+          const b = u.searchParams.get('batch');
+          const v = u.searchParams.get('version');
+          if (b && v && u.pathname === location.pathname) {
+            a.addEventListener('click', (ev) => {
+              ev.preventDefault();
+              this.navigateToRecord(b, v);
+            });
+          }
+        } catch {}
       }
       extraLinks.push(a);
     }
@@ -612,15 +657,18 @@ class ExperimentHubApp extends HTMLElement {
     }
     if (extraLinks.length) {
       const sec = el('section', 'hub-section');
-      sec.append(el('h3', '', '原始数据、图表与相关文献下载'));
+      sec.id = 'release-artifacts';
+      const h = el('div', 'hub-section-head');
+      h.append(el('h3', '', '原始数据、图表与相关文献下载'), buildActionToolbar({ linkUrl: () => makeLink('release-artifacts') }));
       const chips = el('div', 'hub-artifact-chips');
       chips.append(...extraLinks);
-      sec.append(chips);
+      sec.append(h, chips);
       children.push(sec);
     }
 
     if (record.rawPaths?.length) {
       const det = el('details', 'hub-details');
+      det.id = 'release-raw-paths';
       det.append(el('summary', '', '本地原始数据留存路径'));
       const ul = el('ul');
       for (const rp of record.rawPaths) {
@@ -633,6 +681,13 @@ class ExperimentHubApp extends HTMLElement {
     }
 
     detailCard.replaceChildren(...children);
+    const hashId = location.hash.replace(/^#/, '');
+    if (hashId && hashId !== 'plans' && hashId !== 'raw') {
+      requestAnimationFrame(() => {
+        const target = detailCard.querySelector<HTMLElement>(`#${CSS.escape(hashId)}`);
+        target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
   }
 
   private switchTab(tab: 'timeline' | 'plans' | 'raw') {

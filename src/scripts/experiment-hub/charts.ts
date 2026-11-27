@@ -67,7 +67,8 @@ export function renderLineChart(
   const head = el('div', 'hub-section-head');
   const titleBox = el('div');
   titleBox.append(el('h3', '', spec.title));
-  if (spec.subtitle) titleBox.append(el('p', 'hub-section-sub', spec.subtitle));
+  const subEl = spec.subtitle || spec.views?.some((v) => v.subtitle) ? el('p', 'hub-section-sub', spec.views?.[0]?.subtitle ?? spec.subtitle ?? '') : null;
+  if (subEl) titleBox.append(subEl);
 
   const box = el('div', 'hub-chart-box');
   const legendHost = el('div');
@@ -80,8 +81,15 @@ export function renderLineChart(
   const readout = el('div', 'hub-chart-readout');
 
   let activeViewIdx = 0;
-  const currentSeries = () => (spec.views?.length ? spec.views[activeViewIdx].series : spec.series);
-  const currentYLabel = () => (spec.views?.length ? (spec.views[activeViewIdx].yLabel ?? spec.yLabel) : spec.yLabel);
+  const currentView = () => (spec.views?.length ? spec.views[activeViewIdx] : undefined);
+  const currentSeries = () => (currentView()?.series ?? spec.series);
+  const currentYLabel = () => (currentView()?.yLabel ?? spec.yLabel);
+  const currentYUnit = () => {
+    const v = currentView();
+    if (!v) return spec.yUnit;
+    if (v.yUnit !== undefined) return v.yUnit;
+    return activeViewIdx > 0 && !currentYLabel().includes('%') ? '' : spec.yUnit;
+  };
 
   const controls = el('div', 'hub-toolbar');
   if (spec.views && spec.views.length > 1) {
@@ -110,6 +118,8 @@ export function renderLineChart(
   head.append(titleBox, controls);
 
   const draw = () => {
+    const v = currentView();
+    if (subEl) subEl.textContent = v?.subtitle ?? spec.subtitle ?? '';
     const series = currentSeries();
     legendHost.replaceChildren(makeLegend(series.map((s) => ({ label: s.label, colorKey: s.colorKey, dashed: s.dashed }))));
     const setup = setupCanvas(canvas);
@@ -123,16 +133,27 @@ export function renderLineChart(
     const ys = allPts.map((p) => p.y);
     const minX = Math.min(...xs);
     const maxX = Math.max(...xs);
-    const yLo = spec.yMin !== undefined && spec.views === undefined ? spec.yMin : Math.floor(Math.min(spec.yMin ?? Infinity, ...ys) / 5) * 5;
-    const yHi = spec.yMax !== undefined && spec.views === undefined ? spec.yMax : Math.ceil(Math.max(spec.yMax ?? -Infinity, ...ys) / 5) * 5;
-    const actualYMin = spec.views && activeViewIdx > 0 ? Math.max(0, Math.floor(Math.min(...ys) * 0.9)) : (Number.isFinite(yLo) ? yLo : 0);
-    const actualYMax = spec.views && activeViewIdx > 0 ? Math.ceil(Math.max(...ys) * 1.08) : (Number.isFinite(yHi) ? yHi : 100);
+    const unit = currentYUnit();
+    let actualYMin: number;
+    let actualYMax: number;
+    if (v?.yMin !== undefined || v?.yMax !== undefined) {
+      actualYMin = v.yMin ?? Math.floor(Math.min(...ys) / 5) * 5;
+      actualYMax = v.yMax ?? Math.ceil(Math.max(...ys) / 5) * 5;
+    } else if (spec.views && activeViewIdx > 0 && unit === '') {
+      actualYMin = Math.max(0, Math.floor(Math.min(...ys) * 0.9));
+      actualYMax = Math.ceil(Math.max(...ys) * 1.08);
+    } else {
+      const yLo = spec.yMin !== undefined ? spec.yMin : Math.floor(Math.min(...ys) / 5) * 5;
+      const yHi = spec.yMax !== undefined ? spec.yMax : Math.ceil(Math.max(...ys) / 5) * 5;
+      actualYMin = Number.isFinite(yLo) ? yLo : 0;
+      actualYMax = Number.isFinite(yHi) ? yHi : 100;
+    }
     const ySpan = Math.max(1e-6, actualYMax - actualYMin);
     const xSpan = Math.max(1e-6, maxX - minX);
 
     const pad = { left: 56, right: 20, top: 24, bottom: 38 };
-    const toX = (v: number) => pad.left + ((v - minX) / xSpan) * (width - pad.left - pad.right);
-    const toY = (v: number) => height - pad.bottom - ((v - actualYMin) / ySpan) * (height - pad.top - pad.bottom);
+    const toX = (val: number) => pad.left + ((val - minX) / xSpan) * (width - pad.left - pad.right);
+    const toY = (val: number) => height - pad.bottom - ((val - actualYMin) / ySpan) * (height - pad.top - pad.bottom);
 
     ctx.font = '11px Consolas, monospace';
     ctx.textBaseline = 'middle';
@@ -145,7 +166,6 @@ export function renderLineChart(
       drawLine(ctx, pad.left, y, width - pad.right, y);
       ctx.textAlign = 'right';
       ctx.fillStyle = pal.text;
-      const unit = spec.views && activeViewIdx > 0 ? '' : spec.yUnit;
       ctx.fillText(`${Math.round(val * 10) / 10}${unit}`, pad.left - 8, y);
     }
     ctx.textAlign = 'left';
@@ -184,7 +204,6 @@ export function renderLineChart(
 
     const latestSummaries = series.map((s) => {
       const last = s.points[s.points.length - 1];
-      const unit = spec.views && activeViewIdx > 0 ? '' : spec.yUnit;
       return `${s.label} 末档 ${last.y.toFixed(2)}${unit}${last.detail ? ` (${last.detail})` : ''}`;
     });
     readout.textContent = latestSummaries.join('  ｜  ');
@@ -608,10 +627,10 @@ export function renderHeatmap(
 /* ==================== 5. HRL-IMCBS Live MM 3-Chart Suite (v08/v09) ==================== */
 
 const MM_METHODS = [
-  { key: 'im', name: '原始哈希', colorKey: 'amber' },
-  { key: 'grid-zero-medoid-32', name: '零通道 CNN', colorKey: 'cyan' },
-  { key: 'independent-raw-medoid-32', name: '独立 Unit-set-32', colorKey: 'emerald' },
+  { key: 'im', name: 'Original IM hash', colorKey: 'amber' },
   { key: 'im-medoid-32', name: 'IM-medoid-32', colorKey: 'violet' },
+  { key: 'independent-raw-medoid-32', name: 'Unit-set-32', colorKey: 'emerald' },
+  { key: 'grid-zero-medoid-32', name: 'IM-CNN-32', colorKey: 'cyan' },
 ];
 
 const quantile = (sorted: number[], q: number) => {
@@ -689,7 +708,7 @@ export function renderLiveMM(
   const boxHead = el('div', 'hub-section-head');
   boxHead.append(el('strong', '', '冻结评测逐种子箱线图'));
   const metricSel = el('select', 'hub-select');
-  metricSel.append(new Option('冻结胜率 (%)', 'wins'), new Option('配对差 (哈希 − CNN)', 'delta'));
+  metricSel.append(new Option('冻结胜率 (%)', 'wins'), new Option('配对差 (Original IM hash − IM-CNN-32)', 'delta'));
   const boxCanvas = el('canvas', 'hub-canvas');
   const groupSel = el('select', 'hub-select');
   const boxStatus = el('output', 'hub-footnote');
@@ -857,11 +876,11 @@ export function renderLiveMM(
           vals: g.rows.filter((r) => r.method === m.key).map(rate),
         }));
       }
-      const baseMap = new Map(g.rows.filter((r) => r.method === methods[1]?.key).map((r) => [r.seed, r]));
+      const baseMap = new Map(g.rows.filter((r) => r.method === 'grid-zero-medoid-32').map((r) => [r.seed, r]));
       const deltas = g.rows
-        .filter((r) => r.method === methods[0]?.key && baseMap.has(r.seed))
+        .filter((r) => r.method === 'im' && baseMap.has(r.seed))
         .map((r) => rate(r) - rate(baseMap.get(r.seed)!));
-      return [{ key: 'delta', name: '哈希 − CNN', colorKey: 'cyan', vals: deltas }];
+      return [{ key: 'delta', name: 'Original IM hash − IM-CNN-32', colorKey: 'cyan', vals: deltas }];
     });
     const flatVals = allSeries.flatMap((s) => s.flatMap((x) => x.vals));
     boxCanvas.hidden = !flatVals.length;

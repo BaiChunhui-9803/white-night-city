@@ -57,7 +57,11 @@ export interface HubLineChartSpec {
   views?: {
     id: string;
     label: string;
+    subtitle?: string;
     yLabel?: string;
+    yUnit?: string;
+    yMin?: number;
+    yMax?: number;
     series: HubLineSeries[];
   }[];
 }
@@ -170,7 +174,7 @@ export interface HubCasesSpec {
 }
 
 export interface HubEmbeddedBoardSpec {
-  kind: 'hrl-latent' | 'sc2ba-tsne';
+  kind: 'hrl-latent' | 'sc2ba-tsne' | 'paper-gallery';
   title: string;
   subtitle?: string;
   url: string;
@@ -181,6 +185,69 @@ export interface HubNarrativeSection {
   heading: string;
   paragraphs: string[];
   bullets?: string[];
+}
+
+export type HubRoadmapStatus = 'complete' | 'running' | 'reserved' | 'partial' | 'deferred';
+
+export interface HubRoadmapTrack {
+  id: string;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  colorKey: 'emerald' | 'cyan' | 'violet' | 'amber' | 'gold' | 'slate';
+  lane: number;
+}
+
+export interface HubRoadmapNode {
+  id: string;
+  code: string;
+  trackId: string;
+  col: number;
+  title: string;
+  shortTitle: string;
+  platform: string;
+  priority?: string;
+  status: HubRoadmapStatus;
+  progressText?: string;
+  progressPct?: number;
+  estimate?: string;
+  paperSection: string;
+  summary: string;
+  findings?: string[];
+  deliverables?: string[];
+  parents: string[];
+  linkSameHub?: { batchId: string; recordId: string; label: string };
+  linkExternalHub?: { href: string; label: string };
+}
+
+export interface HubRoadmapReportBlock {
+  badge: string;
+  title: string;
+  tone?: 'positive' | 'accent' | 'warn' | 'muted';
+  summary: string;
+  bullets: string[];
+  metrics?: { label: string; value: string }[];
+  link?: { label: string; href?: string; sameBatch?: string; sameRecord?: string };
+}
+
+export interface HubRoadmapReportTab {
+  id: string;
+  label: string;
+  subtitle: string;
+  blocks?: HubRoadmapReportBlock[];
+  table?: HubTable;
+}
+
+export interface HubRoadmapBoardSpec {
+  id: string;
+  title: string;
+  subtitle: string;
+  routeBadge: string;
+  updatedAt: string;
+  liveSummary: string;
+  tracks: HubRoadmapTrack[];
+  nodes: HubRoadmapNode[];
+  reportTabs: HubRoadmapReportTab[];
 }
 
 export interface HubPlanNode {
@@ -227,6 +294,7 @@ export interface HubRecord {
   layers3d?: HubLayersSpec;
   combatCases?: HubCasesSpec;
   embeddedBoard?: HubEmbeddedBoardSpec;
+  roadmapBoard?: HubRoadmapBoardSpec;
   artifacts: HubArtifact[];
   sources?: { label: string; href: string; external?: boolean }[];
   rawPaths?: { label: string; path: string }[];

@@ -1,0 +1,18 @@
+---
+import ExperimentHubLayout from '../../layouts/ExperimentHubLayout.astro';
+import { loadPolishWorkbench } from '../../studio/report-polish-store';
+import '../../styles/report-polish.css';
+
+const initialPayload = loadPolishWorkbench();
+const initialJson = JSON.stringify(initialPayload).replace(/</g, '\\u003c');
+---
+<ExperimentHubLayout
+  title="多 Skill 逐段润色对比与零大模型定稿工作台 — White Night City"
+  description="逐段对比外部大模型润色变体，挂载平台项目、Git 与实验面板，支持自定义编辑、SQLite 入库与无大模型本地 .tex / PDF 编译。"
+>
+  <div id="report-polish-root" lang="zh-CN"></div>
+  <script id="report-polish-initial" type="application/json" set:html={initialJson}></script>
+  <script>
+    import '../../scripts/report-polish-app';
+  </script>
+</ExperimentHubLayout>

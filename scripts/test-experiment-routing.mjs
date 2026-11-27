@@ -14,6 +14,16 @@ import { codexExperimentConversations, dispatchDatabase } from '../src/studio/di
 import { experimentCodexReferences } from '../src/studio/experiment-codex-links.ts';
 import { experimentConsoleConfigs } from '../src/studio/experiment-console-config.ts';
 import { configuredDispatchOrder, saveRegisteredServer, setDispatchOrder } from '../src/studio/experiment-server-management.ts';
+import {
+  listGpuHolds,
+  readDistributedBoard,
+  releaseGpuHold,
+  reportDistributedArm,
+  requestGpuHold,
+  retryBlockedArm,
+  saveDistributedConfig,
+  syncGpuHold,
+} from '../src/studio/experiment-distributed-store.ts';
 
 const root = resolve('work');
 mkdirSync(root, { recursive: true });
@@ -182,4 +192,35 @@ assert.deepEqual(setDispatchOrder(['cpu-check']).order, ['cpu-check']);
 assert.deepEqual(configuredDispatchOrder(), ['cpu-check']);
 assert.deepEqual(setDispatchOrder([]).order, []);
 await assert.rejects(() => saveRegisteredServer({ ...deployed, host: '-oProxyCommand=foo' }), /SSH address/);
-console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, and persisted priorities.');
+
+const hold = requestGpuHold({ server_id: 'gpu', gpu_index: 0, ttl_min: 45, mem_mb: 1024, note: 'Unit test hold' });
+assert.equal(hold.status, 'requested');
+assert.equal(hold.gpu_index, 0);
+assert.ok(hold.hold_command.includes('--gpu 0'));
+const syncedHold = syncGpuHold({ server_id: 'gpu', gpu_index: 0, status: 'active', remote_pid: 42424 });
+assert.equal(syncedHold.status, 'active');
+assert.equal(syncedHold.remote_pid, 42424);
+assert.equal(listGpuHolds().find((h) => h.server_id === 'gpu' && h.gpu_index === 0).status, 'active');
+const releasedHold = releaseGpuHold('gpu', 0);
+assert.equal(releasedHold.status, 'released');
+
+const cfg = saveDistributedConfig({ batch_id: 'v11_40k_10seed', local_workers: 6, server_gpus: [0, 6], server_workers: 8, enable_cpu_server: true });
+assert.deepEqual(cfg.server_gpus, [0, 6]);
+assert.equal(cfg.enable_cpu_server, true);
+
+reportDistributedArm({ batch_id: 'v11_40k_10seed', arm_key: '3m/pool-all9/im-grid/seed_101', state: 'running', host_id: 'local-win', direction: 'forward', steps: 16000, target_steps: 40000 });
+reportDistributedArm({ batch_id: 'v11_40k_10seed', arm_key: 'MMM/pool-algos8/im-hash/seed_1010', state: 'blocked', host_id: 'gpu-server', direction: 'backward', gpu: 0, error: 'SC2 timeout' });
+reportDistributedArm({ batch_id: 'v11_40k_10seed', arm_key: 'MMM/pool-algos8/im-grid/seed_1010', state: 'completed', host_id: 'gpu-server', direction: 'backward', gpu: 0, steps: 40000, target_steps: 40000, all9_win_rate: 48.5 });
+const dist = readDistributedBoard('v11_40k_10seed');
+assert.equal(dist.counts.total, 1480);
+assert.equal(dist.counts.running, 1);
+assert.equal(dist.counts.blocked, 1);
+assert.equal(dist.counts.completed, 1);
+assert.equal(dist.counts.queued, 1477);
+assert.equal(dist.convergence.forward_running_arms, 1);
+assert.equal(dist.convergence.backward_completed_arms, 1);
+assert.equal(dist.convergence.backward_blocked_arms, 1);
+retryBlockedArm('v11_40k_10seed', 'MMM/pool-algos8/im-hash/seed_1010');
+assert.equal(readDistributedBoard('v11_40k_10seed').counts.blocked, 0);
+
+console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, persisted priorities, GPU holds, and four-color distributed queue.');

@@ -3,7 +3,15 @@ import {
   archiveExperiment, changeDispatchRequest, controlExperiment, dispatchPlannedExperiment, ExperimentConsoleError,
   linkExperiment, organizeExperiments, readExperimentBoard, restoreExperiment, submitExperiment, validateExperimentProject, validateExperimentSubmission,
 } from './experiment-console';
-
+import {
+  readDistributedBoard,
+  releaseGpuHold,
+  reportDistributedArm,
+  requestGpuHold,
+  retryBlockedArm,
+  saveDistributedConfig,
+  syncGpuHold,
+} from './experiment-distributed-store';
 import { experimentServerId } from './experiment-console-config';
 import { codexExperimentConversations } from './dispatch-db';
 import { registeredServerPassword, saveRegisteredServer, setDispatchOrder } from './experiment-server-management';
@@ -27,6 +35,7 @@ function json(value: unknown, status = 200) {
 function failure(error: unknown) {
   if (error instanceof ExperimentConsoleError) return json({ error: error.message }, 400);
   if (error instanceof SyntaxError) return json({ error: 'Invalid JSON request.' }, 400);
+  if (error instanceof Error && error.message) return json({ error: error.message }, 400);
   return json({ error: 'The experiment console could not complete the request.' }, 502);
 }
 
@@ -38,7 +47,11 @@ function identifier(value: unknown, pattern: RegExp) {
 export const GET: APIRoute = async (context) => {
   if (!local(context)) return json({ error: 'Use the local Experiment Console.' }, 403);
   try {
-    if (context.url.searchParams.get('view') === 'conversations') return json(codexExperimentConversations());
+    const view = context.url.searchParams.get('view');
+    if (view === 'conversations') return json(codexExperimentConversations());
+    if (view === 'distributed') {
+      return json(readDistributedBoard(context.url.searchParams.get('batch')));
+    }
     return json(await readExperimentBoard());
   }
   catch (error) { return failure(error); }
@@ -50,34 +63,67 @@ export const POST: APIRoute = async (context) => {
     || !request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
     return json({ error: 'Use the local Experiment Console.' }, 403);
   }
-  if (Number(request.headers.get('content-length')) > 8000) return json({ error: 'The request is too large.' }, 413);
+  if (Number(request.headers.get('content-length')) > 65536) return json({ error: 'The request is too large.' }, 413);
   try {
     const body = await request.text();
-    if (body.length > 8000) return json({ error: 'The request is too large.' }, 413);
+    if (body.length > 65536) return json({ error: 'The request is too large.' }, 413);
     const data = JSON.parse(body) as Record<string, unknown> | null;
+    const action = typeof data?.action === 'string' ? data.action : '';
+    const isDistributedAction = action.startsWith('gpu-') || action.startsWith('distributed-');
+    if (!isDistributedAction && body.length > 8000) return json({ error: 'The request is too large.' }, 413);
+
+    if (action === 'gpu-hold') {
+      const hold = requestGpuHold(data ?? {});
+      const batch = typeof data?.batch_id === 'string' ? data.batch_id : undefined;
+      return json({ ok: true, hold, distributed: readDistributedBoard(batch) });
+    }
+    if (action === 'gpu-release') {
+      const hold = releaseGpuHold(data?.server_id, data?.gpu_index);
+      const batch = typeof data?.batch_id === 'string' ? data.batch_id : undefined;
+      return json({ ok: true, hold, distributed: readDistributedBoard(batch) });
+    }
+    if (action === 'gpu-hold-sync') {
+      const hold = syncGpuHold(data ?? {});
+      const batch = typeof data?.batch_id === 'string' ? data.batch_id : undefined;
+      return json({ ok: true, hold, distributed: readDistributedBoard(batch) });
+    }
+    if (action === 'distributed-report') {
+      const res = reportDistributedArm(data ?? {});
+      return json(res);
+    }
+    if (action === 'distributed-retry') {
+      const res = retryBlockedArm(data?.batch_id, data?.arm_key);
+      const batch = typeof data?.batch_id === 'string' ? data.batch_id : undefined;
+      return json({ ...res, distributed: readDistributedBoard(batch) });
+    }
+    if (action === 'distributed-config') {
+      const cfg = saveDistributedConfig(data ?? {});
+      return json({ ok: true, config: cfg, distributed: readDistributedBoard(cfg.batch_id) });
+    }
+
     const server = data?.server === undefined ? undefined : identifier(data.server, experimentServerId);
     const job = () => identifier(data?.id, /^[A-Za-z0-9_.-]{1,128}$/);
     const provider = () => identifier(data?.provider, /^[A-Za-z0-9_.-]{1,80}$/);
     const project = () => validateExperimentProject(data?.repository, data?.panel);
     const taskId = () => identifier(data?.id, /^wnc_[a-f0-9]{32}$/);
-    switch (data?.action) {
+    switch (action) {
       case 'refresh': return json(await readExperimentBoard('manual', server));
       case 'refresh-active': return json(await readExperimentBoard('active', server));
-      case 'save-server': return json(await saveRegisteredServer(data));
-      case 'reveal-password': return json(await registeredServerPassword(identifier(data.server, experimentServerId)));
-      case 'dispatch-order': return json(setDispatchOrder(data.preference));
-      case 'submit': return json(submitExperiment(validateExperimentSubmission(data), data.preference, project(), data.groupId));
+      case 'save-server': return json(await saveRegisteredServer(data!));
+      case 'reveal-password': return json(await registeredServerPassword(identifier(data!.server, experimentServerId)));
+      case 'dispatch-order': return json(setDispatchOrder(data!.preference));
+      case 'submit': return json(submitExperiment(validateExperimentSubmission(data!), data!.preference, project(), data!.groupId));
       case 'save-group':
-      case 'assign-group': return json(await organizeExperiments(data));
-      case 'dispatch-planned': return json(dispatchPlannedExperiment(taskId(), data.preference));
+      case 'assign-group': return json(await organizeExperiments(data!));
+      case 'dispatch-planned': return json(dispatchPlannedExperiment(taskId(), data!.preference));
       case 'pause': return json(await controlExperiment('pause_dispatch', undefined, server));
       case 'resume': return json(await controlExperiment('resume_dispatch', undefined, server));
-      case 'cancel': return json(await controlExperiment('cancel_queued', identifier(data.id, /^[A-Za-z0-9_]{1,64}$/), server));
+      case 'cancel': return json(await controlExperiment('cancel_queued', identifier(data!.id, /^[A-Za-z0-9_]{1,64}$/), server));
       case 'cancel-request':
-      case 'retry-request': return json(changeDispatchRequest(taskId(), data.action));
+      case 'retry-request': return json(changeDispatchRequest(taskId(), action));
       case 'archive': return json(await archiveExperiment(job(), provider(), server));
-      case 'restore': return json(await restoreExperiment(identifier(data.id, /^[a-f0-9]{32}$/), server));
-      case 'link': return json(await linkExperiment(identifier(data.server, experimentServerId), provider(), job(), project()));
+      case 'restore': return json(await restoreExperiment(identifier(data!.id, /^[a-f0-9]{32}$/), server));
+      case 'link': return json(await linkExperiment(identifier(data!.server, experimentServerId), provider(), job(), project()));
       default: return json({ error: 'Unknown experiment action.' }, 400);
     }
   } catch (error) { return failure(error); }

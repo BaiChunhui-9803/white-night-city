@@ -1,7 +1,7 @@
 import { activeBiweeklyPeriod, biweeklyPeriod, type BiweeklyPeriod } from '../data/biweekly.ts';
 import { categories, type TaskStats } from '../data/dispatch.ts';
 import { experimentPanelPath, experimentPanels, externalExperimentSites } from '../data/experiment-panels.ts';
-import { agencyScene, authorizationScene, biweeklyScene, companionScene, panelScene, roadmapScene, sceneHash } from '../data/interiors.ts';
+import { agencyScene, authorizationScene, biweeklyScene, companionScene, panelScene, polishWorkbenchScene, roadmapScene, sceneHash } from '../data/interiors.ts';
 import { formatReportTime, reportScopes, type ModuleCatalog, type ModuleReport, type RegisteredRoute, type ReportSection,
   type ReportSource, type RouteUpdate } from '../data/module-catalog.ts';
 import { repositorySectionsFor, sectionLabels } from '../data/repository-catalog.ts';
@@ -123,12 +123,16 @@ export function readModuleCatalog(): ModuleCatalog {
           }
           if (room.kind === 'module-catalog' || room.kind === 'skills' || room.kind === 'experiment-console') fields.access = 'Local';
           if (room.kind === 'report-builder') Object.assign(fields, local, { nativeFormats: ['tex', 'pdf', 'png'] });
+          if (room.kind === 'polish-workbench') Object.assign(fields, local, { nativeFormats: ['tex', 'pdf'] });
           if (room.kind === 'experiment-console') fields.updated = stamp(lastRun('experiment-servers'), 'Saved server snapshot');
           if (room.kind === 'timeline') {
             fields.updated = stamp(cityUpdates.get(roomId), 'Last saved entry') ??
               stamp(room.entries[0] && room.entries[0].date + 'T00:00:00+08:00', 'Latest entry date');
           }
           add(roomId, room.title, '/' + roomId, 'Room', fields);
+          if (roomId === sceneHash(polishWorkbenchScene)) {
+            module('polish-workbench-standalone', roomId, 'Standalone wide-screen workbench', '/experiment-panels/report-polish-workbench/', local);
+          }
           if (room.kind === 'skills') {
             module('skills-library', roomId, 'Skill library', '/' + roomId, local);
             module('skill-activity', roomId, 'Skill activity', '/?skills=activity' + roomId, { ...local, updated: skills, report: 'skill-activity' });

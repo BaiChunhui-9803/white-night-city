@@ -4,13 +4,13 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dispatch, laboratoryPlaceholder, manuscript, places, type CityPlace } from '../data/world.ts';
 import { researchProjects } from '../data/research-projects.ts';
-import { authorizationScene, companionScene, constructionLabels, MAX_BASEMENT_FLOORS, moduleCatalogScene, parseSceneHash, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
+import { authorizationScene, companionScene, constructionLabels, MAX_BASEMENT_FLOORS, moduleCatalogScene, parseSceneHash, polishWorkbenchScene, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
 export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
 const mediaDirectory = () => join(contentDirectory(), 'photos');
 const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
-const citySchemaVersion = 18;
+const citySchemaVersion = 20;
 
 type RoomSeed = Omit<Room, 'entries' | 'stage'>;
 type FloorSeed = Omit<Floor, 'rooms' | 'stage'> & { rooms: RoomSeed[] };
@@ -386,6 +386,38 @@ function addAuthorizationRoom(db: DatabaseSync) {
     );
 }
 
+function addPolishWorkbenchFloor(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v20 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'authorization', 'panels', 'companion', 'biweekly', 'experiment-console', 'roadmaps', 'module-catalog', 'report-builder', 'polish-workbench')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v20 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v20 RENAME TO rooms;
+  `);
+  db.prepare(`INSERT OR IGNORE INTO floors (building_id, slug, level, title, description, stage)
+    SELECT ?, ?, COALESCE(MAX(level), 0) + 1, 'Draft polishing & assembly',
+      'Compare external LLM polish variants, mount linked repositories and panels, and compile local TeX without an LLM.',
+      'construction'
+    FROM floors WHERE building_id = ?`).run(polishWorkbenchScene.building, polishWorkbenchScene.floor, polishWorkbenchScene.building);
+  db.prepare(`INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT f.id, ?, COALESCE(MAX(r.position), -1) + 1, 'Polish Workbench',
+      'Paragraph-by-paragraph polish comparison, custom editing, resource mounting, and zero-LLM local TeX/PDF assembly.',
+      'record', 'polish-workbench', 'construction'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id
+    WHERE f.building_id = ? AND f.slug = ? GROUP BY f.id`)
+    .run(polishWorkbenchScene.room, polishWorkbenchScene.building, polishWorkbenchScene.floor);
+  db.prepare(`UPDATE buildings SET floor_count = MAX(floor_count, (SELECT COUNT(*) FROM floors WHERE building_id = ?)),
+    cards = ? WHERE id = ?`)
+    .run(polishWorkbenchScene.building, JSON.stringify(manuscript.cards), polishWorkbenchScene.building);
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
@@ -420,6 +452,13 @@ function database() {
       if (version < 16) addReportRooms(db);
       if (version < 17) updateAgentLabels(db);
       if (version < 18) addAuthorizationRoom(db);
+      if (version < 19) db.exec(`
+        UPDATE rooms SET stage = 'construction'
+        WHERE slug = 'archive' AND stage = 'planned' AND floor_id IN (
+          SELECT id FROM floors WHERE building_id = 'projects' AND slug = 'records'
+        );
+      `);
+      if (version < 20) addPolishWorkbenchFloor(db);
       if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
       db.exec(`PRAGMA user_version = ${citySchemaVersion}`);
       db.exec('COMMIT; PRAGMA foreign_keys = ON');

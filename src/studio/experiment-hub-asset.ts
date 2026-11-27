@@ -6,7 +6,7 @@ import { assetMimeType, normalizeHubProjectId, resolveHubRoots, safeResolveInRoo
 
 export const prerender = false;
 
-const VALID_ROOTS = new Set<keyof HubRoots>(['hrl', 'sc2baLab', 'sc2baOrig', 'sc2baSe']);
+const VALID_ROOTS = new Set<keyof HubRoots>(['hrl', 'sc2baLab', 'sc2baOrig', 'sc2baSe', 'paperDir']);
 const SAFE_TOKEN = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
 function local({ request, url, clientAddress }: APIContext) {
@@ -24,6 +24,7 @@ function injectTsneThemeAdapter(html: string): string {
   color-scheme: dark;
   --page: #0a1117;
   --paper: #101b24;
+  --surface-sub: #152430;
   --text: #dde6ea;
   --muted: #93a6b2;
   --line: #283c49;
@@ -33,6 +34,20 @@ function injectTsneThemeAdapter(html: string): string {
   --shared: #c2a0f4;
   --ally: #78bcfc;
   --enemy: #f28a99;
+  --win: #6bd7a0;
+  --loss: #f08896;
+  --draw: #8ea1b0;
+  --best-bg: rgba(107, 215, 160, 0.16);
+  --best-ink: #8ce5b7;
+  --warn-bg: rgba(240, 136, 150, 0.16);
+  --warn-ink: #f6a6b1;
+  --accent: #69cfe2;
+  --accent-soft: rgba(105, 207, 226, 0.17);
+  --focus-glow: rgba(105, 207, 226, 0.28);
+  --c-hash: #efb072;
+  --c-medoid: #c2a0f4;
+  --c-unitset: #64d8c0;
+  --c-cnn: #69cfe2;
 }
 :root[data-panel-theme='dark'] button,
 :root[data-panel-theme='dark'] select,
@@ -41,9 +56,19 @@ function injectTsneThemeAdapter(html: string): string {
   background: #13222d;
   color: #e2ecef;
 }
+:root[data-panel-theme='dark'] .pill-group button {
+  background: transparent;
+  border-color: transparent;
+  color: #93a6b2;
+}
+:root[data-panel-theme='dark'] .pill-group button[aria-pressed='true'] {
+  background: #101b24;
+  border-color: #69cfe2;
+  color: #e8f2f6;
+}
 :root[data-panel-theme='dark'] .plot-border { stroke: #334c5c; }
-body { transition: background-color .22s ease, color .22s ease; }
-.number, .pane { transition: background-color .22s ease, border-color .22s ease; }
+body { transition: background-color .18s ease, color .18s ease; }
+.number, .pane { transition: background-color .18s ease, border-color .18s ease; }
 </style>
 <script>
 (function(){
@@ -172,7 +197,11 @@ export const GET: APIRoute = async (context) => {
     headers['Content-Disposition'] = `attachment; filename="${cleanName}"`;
   }
 
-  if (!download && rootKey === 'sc2baSe' && fullPath.endsWith('probe-coverage.html')) {
+  if (!download && (
+    (rootKey === 'sc2baSe' && fullPath.endsWith('probe-coverage.html'))
+    || (rootKey === 'hrl' && fullPath.endsWith('mm-clustering-workbench.html'))
+    || (rootKey === 'paperDir' && fullPath.endsWith('paper-gallery.html'))
+  )) {
     const html = readFileSync(fullPath, 'utf8');
     return new Response(injectTsneThemeAdapter(html), { status: 200, headers });
   }

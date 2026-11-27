@@ -1,21 +1,55 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import { experimentPanelPath } from '../../data/experiment-panels';
-import { panelScene, sceneHash } from '../../data/interiors';
+import { panelScene, polishWorkbenchScene, roadmapScene, sceneHash } from '../../data/interiors';
 import { experimentPanelTimeline } from '../../data/repository-catalog';
 import { readRepositoryCatalog } from '../../db/repository-catalog';
 
 const catalog = readRepositoryCatalog();
 const timeline = experimentPanelTimeline(catalog);
 ---
-<BaseLayout title="Panel — White Night City" page="reading">
+<BaseLayout title="Experiment panels — White Night City" page="reading">
   <section class="experiment-page">
-    <div class="experiment-navigation"><a class="text-link" href={'/' + sceneHash(panelScene)}>← Experiments &amp; code</a></div>
+    <nav class="experiment-navigation" aria-label="White Night City modular destinations">
+      <a class="text-link" href={'/' + sceneHash(panelScene)}>← Laboratory · Archive</a>
+      <a class="text-link" href="/#laboratory/records/servers">Server Console</a>
+      <a class="text-link" href={'/' + sceneHash(roadmapScene)}>Manuscript · Planning</a>
+      <a class="text-link" href={'/' + sceneHash(polishWorkbenchScene)}>Manuscript · Polish Workbench</a>
+    </nav>
     <h1>Experiment panels</h1>
+    <p class="experiment-page-lead">所有实验管理中心与 Manuscript 写作定稿工作台的统一索引，支持与白夜城建筑房间双向无损切换。</p>
     <experiment-panel-index data-catalog={JSON.stringify(catalog)}>
       <ol class="repo-static-list">{timeline.map((panel) => (
         <li><a href={experimentPanelPath(panel.id)}>{panel.title}</a><time datetime={panel.publishedOn}>{panel.publishedOn}</time></li>
       ))}</ol>
     </experiment-panel-index>
+
+    <section class="experiment-module-strip" aria-label="Linked Manuscript workbenches">
+      <h2>Manuscript 模块化写作与定稿入口</h2>
+      <div class="experiment-module-cards">
+        <article class="experiment-module-card">
+          <div class="experiment-module-head">
+            <h3><a href={'/' + sceneHash(polishWorkbenchScene)}>Polish Workbench · 多 Skill 润色对比与零模型定稿室</a></h3>
+            <span class="experiment-module-tag">Manuscript · 2F</span>
+          </div>
+          <p>集成在白夜城 <code>#manuscript/polishing/workbench</code> 新楼层中，支持挂载平台已有项目、Git 仓库与实验 Panel，预留外部大模型任务标准接口并支持本地零模型 .tex / PDF 编译。</p>
+          <div class="experiment-module-actions">
+            <a class="text-link" href={'/' + sceneHash(polishWorkbenchScene)}>进入白夜城润色室 →</a>
+            <a class="text-link" href="/experiment-panels/report-polish-workbench/">独立宽屏视图 ↗</a>
+          </div>
+        </article>
+        <article class="experiment-module-card">
+          <div class="experiment-module-head">
+            <h3><a href={'/' + sceneHash(roadmapScene)}>Research Roadmaps &amp; Report Builder</a></h3>
+            <span class="experiment-module-tag">Manuscript · 1F</span>
+          </div>
+          <p>在 <code>#manuscript/planning</code> 梳理研究动机、科学问题与证据路线图，并通过资源托盘跨模块组装导出初稿。</p>
+          <div class="experiment-module-actions">
+            <a class="text-link" href={'/' + sceneHash(roadmapScene)}>打开路线图画布 →</a>
+            <a class="text-link" href="/#manuscript/planning/reports">打开报告组装器 →</a>
+          </div>
+        </article>
+      </div>
+    </section>
   </section>
 </BaseLayout>

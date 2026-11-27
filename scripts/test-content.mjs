@@ -19,6 +19,14 @@ import { setAgenda } from '../src/studio/dispatch-db.ts';
 import { buildModuleReport, readModuleCatalog } from '../src/studio/module-catalog.ts';
 import { moduleReportTex } from '../src/studio/module-report-export.ts';
 import { buildExperimentHub } from '../src/studio/experiment-hub.ts';
+import {
+  createPolishProject,
+  ingestPolishSlots,
+  ingestPolishVariant,
+  loadPolishWorkbench,
+  savePolishSelections,
+  updatePolishProjectAttachments,
+} from '../src/studio/report-polish-store.ts';
 
 const scratch = resolve('work');
 mkdirSync(scratch, { recursive: true });
@@ -29,14 +37,17 @@ const initial = readCity();
 assert.equal(initial.records.length, 14);
 const manuscript = initial.records.find(({ id }) => id === 'writing');
 assert.equal(manuscript.district, 'research');
-assert.deepEqual(manuscript.floors.map(({ slug, rooms }) => [slug, rooms.map(({ kind }) => kind)]), [['planning', ['roadmaps', 'report-builder']]]);
+assert.deepEqual(manuscript.floors.map(({ slug, rooms }) => [slug, rooms.map(({ kind }) => kind)]), [
+  ['planning', ['roadmaps', 'report-builder']],
+  ['polishing', ['polish-workbench']],
+]);
 const laboratory = initial.records.find((building) => building.id === 'projects');
 const projects = laboratory.cards;
 assert.deepEqual(laboratory.floors.map(({ title }) => title), ['Experiments & servers', 'Results & analysis']);
 assert.deepEqual(initial.records.find(({ id }) => id === 'books').floors.map(({ title }) => title), ['Books & excerpts', 'Reading notes']);
 assert.ok(initial.records.every(({ floors }) => floors.every(({ title }) => !/^(Records|Reserved floor|B\d+)/i.test(title))));
-assert.deepEqual(laboratory.floors.find(({ slug }) => slug === 'records').rooms.map(({ slug, kind }) => [slug, kind]),
-  [['archive', 'record'], ['servers', 'experiment-console']]);
+assert.deepEqual(laboratory.floors.find(({ slug }) => slug === 'records').rooms.map(({ slug, kind, stage }) => [slug, kind, stage]),
+  [['archive', 'record', 'construction'], ['servers', 'experiment-console', 'construction']]);
 assert.deepEqual(projects.map(({ title, href }) => ({ title, href })), [{
   title: 'HEX Research Games',
   href: 'https://baichunhui-9803.github.io/hex-research-platform/?tab=problems&problem=fusion&scenario=rush--mixed&profile=gentle&seed=28',
@@ -141,7 +152,11 @@ const sc2baHub = buildExperimentHub('sc2ba-lab');
 assert.equal(hrlHub.projectId, 'hrl-imcbs-state-encoding');
 assert.ok(hrlHub.batches.length >= 2);
 assert.equal(sc2baHub.projectId, 'sc2ba-lab');
-assert.ok(sc2baHub.batches.length >= 5);
+assert.ok(sc2baHub.batches.length >= 6);
+const b06 = sc2baHub.batches.find((b) => b.code === 'B06');
+assert.ok(b06 && b06.records[0]?.roadmapBoard, 'SC2BA hub exposes B06 Route A master roadmap board.');
+assert.ok(b06.records[0].roadmapBoard.nodes.length >= 14);
+assert.ok(b06.records[0].roadmapBoard.reportTabs.length >= 4);
 
 const now = new Date().toISOString();
 writeFileSync(join(temporary.path, 'github-registered-repositories.json'), JSON.stringify({
@@ -593,6 +608,8 @@ try {
   assert.equal(renamed.find(({ id }) => id === 'projects').floors[0].title, 'Experiments & servers');
   assert.equal(renamed.find(({ id }) => id === 'notes').floors[0].title, 'My field notes');
   assert.equal(renamed.find(({ id }) => id === 'writing').floors[0].rooms[0].kind, 'roadmaps');
+  assert.equal(renamed.find(({ id }) => id === 'writing').floors[1].slug, 'polishing');
+  assert.equal(renamed.find(({ id }) => id === 'writing').floors[1].rooms[0].kind, 'polish-workbench');
   assert.throws(() => db.prepare('INSERT INTO timeline_entries (room_id, occurred_on, title, body) VALUES (?,?,?,?)').run(999, input.date, 'Orphan', ''), /FOREIGN KEY/);
   const archive = db.prepare(`SELECT r.id, r.floor_id FROM rooms r JOIN floors f ON r.floor_id = f.id
     WHERE f.building_id = 'projects' AND f.slug = 'records' AND r.slug = 'archive'`).get();
@@ -609,4 +626,42 @@ try {
 } finally {
   db.close();
 }
+
+const polishDraft = createPolishProject({
+  id: 'unit-test-paper',
+  title: 'Unit Test Paper Polish',
+  description: 'Verify external LLM ingestion and resource mounting.',
+});
+assert.equal(polishDraft.project_id, 'unit-test-paper');
+assert.equal(polishDraft.slots.length, 0);
+const mountedDraft = updatePolishProjectAttachments('unit-test-paper', [
+  { id: 'att-1', kind: 'repository', label: 'HRL-IMCBS', repository: 'BaiChunhui-9803/HRL-IMCBS' },
+  { id: 'att-2', kind: 'panel', label: 'SC2BA Lab', repository: 'BaiChunhui-9803/SC2BA', panel: 'sc2ba-lab' },
+]);
+assert.equal(mountedDraft.attachments.length, 2);
+const slotted = ingestPolishSlots('unit-test-paper', {
+  slots: [{ id: 'P01', section: '1. Intro', label: 'Lead', original_tex: 'Original text 50\\%.' }],
+});
+assert.equal(slotted.slotCount, 1);
+const ingested = ingestPolishVariant('unit-test-paper', {
+  skill_id: 'external-llm-polish',
+  skill_name: 'External LLM Skill',
+  summary: 'Ingested via JSON contract.',
+  provider: 'codex',
+  slots: { P01: { tex: 'Polished text 50\\%.', note: 'Clearer phrasing' } },
+});
+assert.equal(ingested.ingestedSlots, 1);
+assert.ok(ingested.payload.variant_order.includes('external-llm-polish'));
+const savedPolish = savePolishSelections(
+  { P01: { selected_source: 'external-llm-polish', custom_edited: true, review_status: 'done', final_tex: 'Edited final text 50\\%.' } },
+  'Test Snapshot',
+  false,
+  'unit-test-paper',
+);
+assert.equal(savedPolish.revisionId, 1);
+const reloadedPolish = loadPolishWorkbench('unit-test-paper');
+assert.equal(reloadedPolish.state.P01.final_tex, 'Edited final text 50\\%.');
+assert.equal(reloadedPolish.state.P01.review_status, 'done');
+assert.equal(reloadedPolish.revisions.length, 1);
+
 console.log('Content tests passed: building–floor–room links, persisted photos, room boundaries, dates, upload validation, and content versions.');

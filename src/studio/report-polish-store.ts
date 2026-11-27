@@ -1,0 +1,1170 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { AgentProvider } from '../data/agents.ts';
+import type { ExperimentConversation, ExperimentProjectOption } from '../data/experiment-console.ts';
+import { contentDirectory } from '../db/content.ts';
+import { codexExperimentConversations } from './dispatch-db.ts';
+import { experimentProjects } from './experiment-console.ts';
+import { resolveHubRoots } from './experiment-hub.ts';
+
+export type PolishSourceId = string;
+export type PolishReviewStatus = 'pending' | 'editing' | 'done';
+
+export interface PolishAttachment {
+  id: string;
+  kind: 'repository' | 'panel' | 'conversation' | 'link';
+  label: string;
+  repository?: string;
+  panel?: string;
+  conversation?: string;
+  provider?: AgentProvider;
+  href?: string;
+  note?: string;
+}
+
+export interface PolishProjectSummary {
+  id: string;
+  title: string;
+  description: string;
+  report_dir: string;
+  workbench_dir: string;
+  final_tex_name: string;
+  final_pdf_name: string;
+  attachments: PolishAttachment[];
+  slot_count: number;
+  variant_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PolishSlotSource {
+  id: string;
+  section: string;
+  label: string;
+  kind: string;
+  line: number;
+  prefix: string;
+  suffix: string;
+  original_tex: string;
+  original_plain: string;
+}
+
+export interface PolishVariantSlot {
+  tex: string;
+  plain: string;
+  note: string;
+}
+
+export interface PolishVariantPack {
+  skill_id: string;
+  skill_name: string;
+  summary: string;
+  provider?: string;
+  model?: string;
+  task_ref?: string;
+  ingested_at?: string;
+  available: boolean;
+  slots: Record<string, PolishVariantSlot>;
+}
+
+export interface PolishSlotState {
+  slot_id: string;
+  selected_source: PolishSourceId;
+  custom_edited: boolean;
+  review_status: PolishReviewStatus;
+  final_tex: string;
+  updated_at: string;
+}
+
+export interface PolishRevisionMeta {
+  id: number;
+  name: string;
+  summary: string;
+  pdf_compiled: boolean;
+  created_at: string;
+}
+
+export interface PolishWorkbenchPayload {
+  project_id: string;
+  report_id: string;
+  title: string;
+  description: string;
+  report_dir: string;
+  workbench_dir: string;
+  db_path: string;
+  template_exists: boolean;
+  compile_script_exists: boolean;
+  output_tex_path: string;
+  output_pdf_path: string;
+  output_tex_url: string;
+  output_pdf_url: string;
+  output_pdf_exists: boolean;
+  output_pdf_size_kb: number;
+  output_pdf_mtime: string | null;
+  attachments: PolishAttachment[];
+  projects: PolishProjectSummary[];
+  slots: PolishSlotSource[];
+  variant_order: string[];
+  variants: Record<string, PolishVariantPack>;
+  state: Record<string, PolishSlotState>;
+  revisions: PolishRevisionMeta[];
+}
+
+export interface PolishPlatformCatalog {
+  projects: ExperimentProjectOption[];
+  conversations: ExperimentConversation[];
+}
+
+export const DEFAULT_POLISH_PROJECT_ID = 'hrl-imcbs-sc2ba-20261127';
+const REPORT_REL = 'report_20261127';
+const FINAL_TEX_NAME = 'HRL-IMCBS_状态编码改进与SC2BA进展汇报_定稿.tex';
+const FINAL_PDF_NAME = 'HRL-IMCBS_状态编码改进与SC2BA进展汇报_定稿.pdf';
+const PROJECT_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
+const SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
+const SLOT_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+
+const KNOWN_VARIANT_SPECS: { id: string; defaultName: string }[] = [
+  { id: 'zh-academic-paraphraser', defaultName: '通俗解释与降重润色 (zh-academic-paraphraser)' },
+  { id: 'anti-defensive-writing', defaultName: '去防御性学术叙事 (anti-defensive-writing)' },
+  { id: 'academic-humanizer', defaultName: '学术自然度润色 (academic-humanizer)' },
+];
+
+export function texToReadable(tex: string): string {
+  let s = tex ?? '';
+  s = s.replace(/\\textbf\{\\color\{[^}]*\}([^}]*)\}/g, '$1');
+  for (let i = 0; i < 3; i++) {
+    s = s.replace(/\\textbf\{([^{}]*)\}/g, '$1');
+  }
+  s = s.replace(/\\textit\{([^}]*)\}/g, '$1');
+  s = s.replace(/\\mname\{([^}]*)\}/g, '`$1`');
+  s = s.replace(/\\texttt\{([^}]*)\}/g, '`$1`');
+  s = s.replace(/\\%/g, '%').replace(/\\_/g, '_').replace(/\\#/g, '#');
+  s = s.replace(/~/g, ' ').replace(/--/g, '–');
+  s = s
+    .replace(/\$\\times\$/g, '×')
+    .replace(/\$\\to\$/g, '→')
+    .replace(/\$<\$/g, '<')
+    .replace(/\$>\$/g, '>')
+    .replace(/\$\\gg\$/g, '≫')
+    .replace(/\$-\$/g, '-');
+  const refMap: Record<string, string> = {
+    'fig:arch': '1',
+    'fig:six_scenes': '2',
+    'tab:six_scenes': '1',
+    'tab:latency': '2',
+    'fig:metric_schema': '3',
+    'fig:6x5_envelopes': '4',
+    'fig:case1_cross': '5',
+    'fig:case1_obs': '6',
+    'fig:case2_cross': '7',
+    'fig:case2_obs': '8',
+    'fig:b01_matrix': '9',
+    'fig:v10_results': '10',
+    'tab:v10_summary': '3',
+  };
+  s = s.replace(/\\ref\{([^}]+)\}/g, (_, key: string) => refMap[key] ?? key);
+  return s.trim();
+}
+
+interface RegisteredProjectRow {
+  id: string;
+  title: string;
+  description: string;
+  report_dir: string;
+  workbench_dir: string;
+  final_tex_name: string;
+  final_pdf_name: string;
+  attachments_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function defaultProjectRow(): RegisteredProjectRow {
+  const roots = resolveHubRoots();
+  const reportDir = join(roots.paperDir, REPORT_REL);
+  const wbDir = join(reportDir, 'workbench');
+  const now = new Date().toISOString();
+  const defaultAttachments: PolishAttachment[] = [
+    {
+      id: 'att-repo-hrl',
+      kind: 'repository',
+      label: 'HRL-IMCBS (Git)',
+      repository: 'BaiChunhui-9803/HRL-IMCBS',
+      note: '原六场景状态编码与状态空间分析主仓',
+    },
+    {
+      id: 'att-repo-sc2ba',
+      kind: 'repository',
+      label: 'SC2BA (Git)',
+      repository: 'BaiChunhui-9803/SC2BA',
+      note: 'SC2BA 13 场景复现与 v10 多算法池对抗仓',
+    },
+    {
+      id: 'att-panel-hrl',
+      kind: 'panel',
+      label: 'HRL-IMCBS 实验管理中心',
+      repository: 'BaiChunhui-9803/HRL-IMCBS',
+      panel: 'hrl-imcbs-state-encoding',
+      href: '/experiment-panels/hrl-imcbs-state-encoding/?batch=all-mm-encoders-20261125&version=paper-diagnosis-figs-v1',
+      note: 'v09-09 汇报配图与 v10 迁移对照',
+    },
+    {
+      id: 'att-panel-sc2ba',
+      kind: 'panel',
+      label: 'SC2BA Lab 实验管理中心',
+      repository: 'BaiChunhui-9803/SC2BA',
+      panel: 'sc2ba-lab',
+      href: '/experiment-panels/sc2ba-lab/?batch=sc2ba-v10-all13-20261126&version=sc2ba-v10-all13-matrix-v1',
+      note: 'B01 两两矩阵、v10-A1/B1 实测与 B06 路线 A 推进总图',
+    },
+  ];
+  return {
+    id: DEFAULT_POLISH_PROJECT_ID,
+    title: 'HRL-IMCBS 状态编码改进与 SC2BA 进展汇报 (2026-11-27)',
+    description: '39 个固定 LaTeX 段落槽位，接入 zh-academic-paraphraser / anti-defensive-writing / academic-humanizer 三版润色与零大模型本地编译。',
+    report_dir: reportDir,
+    workbench_dir: wbDir,
+    final_tex_name: FINAL_TEX_NAME,
+    final_pdf_name: FINAL_PDF_NAME,
+    attachments_json: JSON.stringify(defaultAttachments),
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+function openRegistryDb(): DatabaseSync {
+  const dir = contentDirectory();
+  mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(join(dir, 'polish-workbench-registry.sqlite'));
+  db.exec(`
+    PRAGMA busy_timeout = 3000;
+    CREATE TABLE IF NOT EXISTS polish_projects (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      report_dir TEXT NOT NULL,
+      workbench_dir TEXT NOT NULL,
+      final_tex_name TEXT NOT NULL,
+      final_pdf_name TEXT NOT NULL,
+      attachments_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+  `);
+  const seed = defaultProjectRow();
+  db.prepare(`
+    INSERT OR IGNORE INTO polish_projects
+      (id, title, description, report_dir, workbench_dir, final_tex_name, final_pdf_name, attachments_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    seed.id,
+    seed.title,
+    seed.description,
+    seed.report_dir,
+    seed.workbench_dir,
+    seed.final_tex_name,
+    seed.final_pdf_name,
+    seed.attachments_json,
+    seed.created_at,
+    seed.updated_at,
+  );
+  return db;
+}
+
+function parseAttachments(raw: string): PolishAttachment[] {
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && typeof x.label === 'string');
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeAttachments(items: unknown): PolishAttachment[] {
+  if (!Array.isArray(items)) return [];
+  const validKinds = new Set(['repository', 'panel', 'conversation', 'link']);
+  const out: PolishAttachment[] = [];
+  for (const item of items.slice(0, 40)) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Record<string, unknown>;
+    const kind = String(raw.kind ?? '');
+    if (!validKinds.has(kind)) continue;
+    const label = String(raw.label ?? '').trim().slice(0, 120);
+    if (!label) continue;
+    const id = String(raw.id ?? '').trim().slice(0, 64) || 'att-' + randomUUID().slice(0, 8);
+    const entry: PolishAttachment = { id, kind: kind as PolishAttachment['kind'], label };
+    if (typeof raw.repository === 'string' && raw.repository.trim()) entry.repository = raw.repository.trim().slice(0, 140);
+    if (typeof raw.panel === 'string' && raw.panel.trim()) entry.panel = raw.panel.trim().slice(0, 120);
+    if (typeof raw.conversation === 'string' && raw.conversation.trim()) entry.conversation = raw.conversation.trim().slice(0, 120);
+    if (raw.provider === 'codex' || raw.provider === 'antigravity') entry.provider = raw.provider;
+    if (typeof raw.href === 'string' && raw.href.trim()) {
+      const href = raw.href.trim().slice(0, 500);
+      if (href.startsWith('/') || href.startsWith('#') || /^https?:\/\//i.test(href)) entry.href = href;
+    }
+    if (typeof raw.note === 'string' && raw.note.trim()) entry.note = raw.note.trim().slice(0, 240);
+    out.push(entry);
+  }
+  return out;
+}
+
+function getProjectRow(projectId?: string | null): RegisteredProjectRow {
+  const id = (projectId ?? '').trim() || DEFAULT_POLISH_PROJECT_ID;
+  const db = openRegistryDb();
+  try {
+    const hit = db.prepare('SELECT * FROM polish_projects WHERE id = ?').get(id) as RegisteredProjectRow | undefined;
+    if (hit) return hit;
+    if (id !== DEFAULT_POLISH_PROJECT_ID) throw new Error(`未找到润色项目：${id}`);
+    return defaultProjectRow();
+  } finally {
+    db.close();
+  }
+}
+
+function resolveProjectPaths(row: RegisteredProjectRow) {
+  const reportDir = row.report_dir;
+  const wbDir = row.workbench_dir;
+  return {
+    reportDir,
+    wbDir,
+    slotsSource: join(wbDir, 'slots_source.json'),
+    templateTex: join(wbDir, 'template.tex'),
+    variantsDir: join(wbDir, 'variants'),
+    slotsDir: join(wbDir, 'slots'),
+    dbPath: join(wbDir, 'polish_workbench.sqlite3'),
+    activeJson: join(wbDir, 'active_selection.json'),
+    compileScript: join(wbDir, 'compile_report.py'),
+    outTex: join(reportDir, row.final_tex_name),
+    outPdf: join(reportDir, row.final_pdf_name),
+  };
+}
+
+function normalizeReviewStatus(raw: unknown): PolishReviewStatus {
+  if (raw === 'editing' || raw === 'done') return raw;
+  return 'pending';
+}
+
+function openSlotDb(dbPath: string): DatabaseSync {
+  mkdirSync(resolve(dbPath, '..'), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    PRAGMA busy_timeout = 3000;
+    CREATE TABLE IF NOT EXISTS slot_state (
+      slot_id TEXT PRIMARY KEY,
+      selected_source TEXT NOT NULL,
+      custom_edited INTEGER NOT NULL DEFAULT 0,
+      review_status TEXT NOT NULL DEFAULT 'pending',
+      final_tex TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      snapshot_json TEXT NOT NULL,
+      pdf_compiled INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+  `);
+  const cols = db.prepare('PRAGMA table_info(slot_state)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'review_status')) {
+    db.exec("ALTER TABLE slot_state ADD COLUMN review_status TEXT NOT NULL DEFAULT 'pending'");
+  }
+  return db;
+}
+
+function readSource(slotsSourcePath: string, fallbackId: string, fallbackTitle: string): { report_id: string; title: string; slots: PolishSlotSource[] } {
+  if (!existsSync(slotsSourcePath)) {
+    return { report_id: fallbackId, title: fallbackTitle, slots: [] };
+  }
+  try {
+    const raw = JSON.parse(readFileSync(slotsSourcePath, 'utf8')) as {
+      report_id?: string;
+      title?: string;
+      slots?: PolishSlotSource[];
+    };
+    return {
+      report_id: raw.report_id || fallbackId,
+      title: raw.title || fallbackTitle,
+      slots: Array.isArray(raw.slots) ? raw.slots : [],
+    };
+  } catch {
+    return { report_id: fallbackId, title: fallbackTitle, slots: [] };
+  }
+}
+
+function readVariants(variantsDir: string, includeDefaultPlaceholders: boolean): { order: string[]; variants: Record<string, PolishVariantPack> } {
+  const out: Record<string, PolishVariantPack> = {};
+  const knownById = new Map(KNOWN_VARIANT_SPECS.map((s) => [s.id, s]));
+  const discovered: string[] = [];
+
+  if (existsSync(variantsDir)) {
+    try {
+      for (const entry of readdirSync(variantsDir, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+        const id = entry.name.slice(0, -5);
+        if (SKILL_ID_RE.test(id)) discovered.push(id);
+      }
+    } catch {}
+  }
+
+  const orderedIds: string[] = [];
+  if (includeDefaultPlaceholders) {
+    for (const spec of KNOWN_VARIANT_SPECS) orderedIds.push(spec.id);
+  } else {
+    for (const spec of KNOWN_VARIANT_SPECS) {
+      if (discovered.includes(spec.id)) orderedIds.push(spec.id);
+    }
+  }
+  for (const id of discovered.sort()) {
+    if (!orderedIds.includes(id)) orderedIds.push(id);
+  }
+
+  for (const id of orderedIds) {
+    const filePath = join(variantsDir, `${id}.json`);
+    const defaultName = knownById.get(id)?.defaultName ?? id;
+    if (!existsSync(filePath)) {
+      out[id] = {
+        skill_id: id,
+        skill_name: defaultName,
+        summary: '等待外部大模型任务写入润色 JSON。',
+        available: false,
+        slots: {},
+      };
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
+        skill_name?: string;
+        summary?: string;
+        provider?: string;
+        model?: string;
+        task_ref?: string;
+        ingested_at?: string;
+        slots?: Record<string, { tex?: string; note?: string } | string>;
+      };
+      const slotsOut: Record<string, PolishVariantSlot> = {};
+      for (const [sid, entry] of Object.entries(parsed.slots ?? {})) {
+        const tex = typeof entry === 'string' ? entry.trim() : String(entry?.tex ?? '').trim();
+        const note = typeof entry === 'string' ? '' : String(entry?.note ?? '').trim();
+        if (!tex) continue;
+        slotsOut[sid] = { tex, plain: texToReadable(tex), note };
+      }
+      out[id] = {
+        skill_id: id,
+        skill_name: parsed.skill_name || defaultName,
+        summary: parsed.summary || '',
+        provider: parsed.provider,
+        model: parsed.model,
+        task_ref: parsed.task_ref,
+        ingested_at: parsed.ingested_at,
+        available: Object.keys(slotsOut).length > 0,
+        slots: slotsOut,
+      };
+    } catch {
+      out[id] = {
+        skill_id: id,
+        skill_name: defaultName,
+        summary: '润色 JSON 解析失败，请检查文件格式。',
+        available: false,
+        slots: {},
+      };
+    }
+  }
+  return { order: orderedIds, variants: out };
+}
+
+function buildFallbackTemplate(title: string, slots: PolishSlotSource[]): string {
+  const sections = new Map<string, PolishSlotSource[]>();
+  for (const s of slots) {
+    const sec = s.section || '正文';
+    if (!sections.has(sec)) sections.set(sec, []);
+    sections.get(sec)!.push(s);
+  }
+  const body: string[] = [];
+  for (const [sec, items] of sections.entries()) {
+    body.push(`\\section{${sec}}`);
+    for (const item of items) {
+      body.push(`%%SLOT:${item.id}%%\n`);
+    }
+  }
+  return `\\documentclass[UTF8,a4paper,10.5pt]{ctexart}
+\\usepackage[margin=2.2cm]{geometry}
+\\usepackage{hyperref}
+\\newcommand{\\mname}[1]{\\texttt{#1}}
+\\title{${title.replace(/[\\{}%#$&_]/g, '')}}
+\\date{\\today}
+\\begin{document}
+\\maketitle
+${body.join('\n')}
+\\end{document}
+`;
+}
+
+function starterCompileScript(finalTexName: string, finalPdfName: string): string {
+  return `"""Zero-LLM Deterministic LaTeX Slot Assembler & XeLaTeX Compiler."""
+import argparse, json, pathlib, re, sqlite3, subprocess, sys
+
+WB_DIR = pathlib.Path(__file__).resolve().parent
+REPORT_DIR = WB_DIR.parent
+TEMPLATE_TEX = WB_DIR / "template.tex"
+SLOTS_SOURCE = WB_DIR / "slots_source.json"
+SLOTS_DIR = WB_DIR / "slots"
+DB_PATH = WB_DIR / "polish_workbench.sqlite3"
+ACTIVE_JSON = WB_DIR / "active_selection.json"
+OUT_TEX = REPORT_DIR / ${JSON.stringify(finalTexName)}
+OUT_PDF = REPORT_DIR / ${JSON.stringify(finalPdfName)}
+
+def load_slot_bodies(from_slot_files=False, sync_from_tex=False):
+    src = json.loads(SLOTS_SOURCE.read_text(encoding="utf-8"))
+    bodies = {s["id"]: s["original_tex"] for s in src.get("slots", [])}
+    if sync_from_tex and OUT_TEX.exists():
+        raw = OUT_TEX.read_text(encoding="utf-8")
+        for m in re.finditer(r"% === SLOT:([A-Za-z0-9_-]+):START ===\\r?\\n(.*?)\\r?\\n% === SLOT:\\1:END ===", raw, re.S):
+            sid, content = m.group(1), m.group(2).strip()
+            if sid in bodies:
+                bodies[sid] = content
+                (SLOTS_DIR / f"{sid}.tex").write_text(content + "\\n", encoding="utf-8")
+        return bodies
+    if from_slot_files:
+        for sid in list(bodies):
+            sf = SLOTS_DIR / f"{sid}.tex"
+            if sf.exists():
+                bodies[sid] = sf.read_text(encoding="utf-8").strip()
+        return bodies
+    if DB_PATH.exists():
+        conn = sqlite3.connect(str(DB_PATH))
+        rows = conn.execute("SELECT slot_id, final_tex FROM slot_state").fetchall()
+        conn.close()
+        for sid, ftex in rows:
+            if sid in bodies and ftex and ftex.strip():
+                bodies[sid] = ftex.strip()
+        if rows:
+            return bodies
+    if ACTIVE_JSON.exists():
+        data = json.loads(ACTIVE_JSON.read_text(encoding="utf-8"))
+        for sid, entry in data.get("slots", {}).items():
+            if sid in bodies and isinstance(entry, dict) and entry.get("final_tex"):
+                bodies[sid] = entry["final_tex"].strip()
+    return bodies
+
+def assemble_tex(bodies):
+    tpl = TEMPLATE_TEX.read_text(encoding="utf-8")
+    SLOTS_DIR.mkdir(parents=True, exist_ok=True)
+    for sid, content in bodies.items():
+        clean = content.strip()
+        (SLOTS_DIR / f"{sid}.tex").write_text(clean + "\\n", encoding="utf-8")
+        tpl = tpl.replace(f"%%SLOT:{sid}%%", f"\\n% === SLOT:{sid}:START ===\\n{clean}\\n% === SLOT:{sid}:END ===\\n")
+    OUT_TEX.write_text(tpl, encoding="utf-8")
+
+def compile_pdf():
+    logs = []
+    for run_idx in (1, 2):
+        proc = subprocess.run(["xelatex", "-interaction=nonstopmode", "-halt-on-error", OUT_TEX.name],
+            cwd=str(REPORT_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        logs.append(f"--- XeLaTeX pass {run_idx} (exit {proc.returncode}) ---\\n" + "\\n".join(proc.stdout.splitlines()[-25:]))
+        if proc.returncode != 0:
+            return False, "\\n".join(logs)
+    return OUT_PDF.exists(), "\\n".join(logs)
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--from-slot-files", action="store_true")
+    ap.add_argument("--sync-from-tex", action="store_true")
+    ap.add_argument("--no-pdf", action="store_true")
+    args = ap.parse_args()
+    bodies = load_slot_bodies(args.from_slot_files, args.sync_from_tex)
+    assemble_tex(bodies)
+    print(f"[OK] Assembled {len(bodies)} slots -> {OUT_TEX}")
+    if not args.no_pdf:
+        ok, log = compile_pdf()
+        print(log)
+        if not ok:
+            sys.exit(1)
+        print(f"[OK] Compiled PDF -> {OUT_PDF} ({OUT_PDF.stat().st_size // 1024} KB)")
+`;
+}
+
+function assembleDeterministicTex(
+  row: RegisteredProjectRow,
+  paths: ReturnType<typeof resolveProjectPaths>,
+  slots: PolishSlotSource[],
+  stateMap: Record<string, PolishSlotState>,
+): void {
+  mkdirSync(paths.reportDir, { recursive: true });
+  mkdirSync(paths.wbDir, { recursive: true });
+  mkdirSync(paths.slotsDir, { recursive: true });
+  if (!existsSync(paths.templateTex) && slots.length > 0) {
+    writeFileSync(paths.templateTex, buildFallbackTemplate(row.title, slots), 'utf8');
+  }
+  if (!existsSync(paths.compileScript)) {
+    writeFileSync(paths.compileScript, starterCompileScript(row.final_tex_name, row.final_pdf_name), 'utf8');
+  }
+  if (!existsSync(paths.templateTex)) return;
+  let tpl = readFileSync(paths.templateTex, 'utf8');
+  const activeDump: Record<string, PolishSlotState> = {};
+
+  for (const s of slots) {
+    const st = stateMap[s.id];
+    const clean = (st?.final_tex ?? s.original_tex).trim();
+    writeFileSync(join(paths.slotsDir, `${s.id}.tex`), `${clean}\n`, 'utf8');
+    const marker = `%%SLOT:${s.id}%%`;
+    const block = `\n% === SLOT:${s.id}:START ===\n${clean}\n% === SLOT:${s.id}:END ===\n`;
+    tpl = tpl.replace(marker, block);
+    activeDump[s.id] = st ?? {
+      slot_id: s.id,
+      selected_source: 'original',
+      custom_edited: false,
+      review_status: 'pending',
+      final_tex: clean,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  writeFileSync(paths.outTex, tpl, 'utf8');
+  writeFileSync(
+    paths.activeJson,
+    JSON.stringify({ project_id: row.id, updated_at: new Date().toISOString(), slots: activeDump }, null, 2),
+    'utf8',
+  );
+}
+
+export function listPolishProjects(): PolishProjectSummary[] {
+  const db = openRegistryDb();
+  try {
+    const rows = db.prepare('SELECT * FROM polish_projects ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, updated_at DESC').all(DEFAULT_POLISH_PROJECT_ID) as unknown as RegisteredProjectRow[];
+    return rows.map((row) => {
+      const paths = resolveProjectPaths(row);
+      const src = readSource(paths.slotsSource, row.id, row.title);
+      const { variants } = readVariants(paths.variantsDir, false);
+      const availVariants = Object.values(variants).filter((v) => v.available).length;
+      return {
+        id: row.id,
+        title: row.title,
+        description: row.description,
+        report_dir: row.report_dir,
+        workbench_dir: row.workbench_dir,
+        final_tex_name: row.final_tex_name,
+        final_pdf_name: row.final_pdf_name,
+        attachments: parseAttachments(row.attachments_json),
+        slot_count: src.slots.length,
+        variant_count: availVariants,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export function readPolishPlatformCatalog(): PolishPlatformCatalog {
+  return {
+    projects: experimentProjects(),
+    conversations: codexExperimentConversations(),
+  };
+}
+
+export function createPolishProject(input: {
+  id?: string;
+  title?: string;
+  description?: string;
+  report_dir?: string;
+  final_tex_name?: string;
+  attachments?: unknown;
+}): PolishWorkbenchPayload {
+  const title = String(input.title ?? '').trim().slice(0, 120);
+  if (!title) throw new Error('请输入稿件项目标题。');
+  const rawId = String(input.id ?? '').trim().toLowerCase();
+  const id = rawId || 'draft-' + randomUUID().slice(0, 8);
+  if (!PROJECT_ID_RE.test(id)) {
+    throw new Error('项目 ID 仅允许小写字母、数字、连字符和下划线（2–64 位）。');
+  }
+  const description = String(input.description ?? '').trim().slice(0, 400) || '等待外部大模型任务按接口写入段落槽位与多风格润色 JSON。';
+  let reportDir = join(contentDirectory(), 'polish-workbenches', id);
+  if (typeof input.report_dir === 'string' && input.report_dir.trim()) {
+    const customDir = input.report_dir.trim();
+    if (!isAbsolute(customDir)) throw new Error('自定义本地目录必须是绝对路径。');
+    reportDir = resolve(customDir);
+  }
+  const wbDir = join(reportDir, 'workbench');
+  const rawTexName = String(input.final_tex_name ?? '').trim();
+  const safeTexName = rawTexName && /^[^<>:"/\\|?*\x00-\x1f]+\.tex$/i.test(rawTexName) ? rawTexName : `${id}_final.tex`;
+  const safePdfName = safeTexName.replace(/\.tex$/i, '.pdf');
+  const attachments = sanitizeAttachments(input.attachments);
+  const now = new Date().toISOString();
+
+  const db = openRegistryDb();
+  try {
+    const exists = db.prepare('SELECT id FROM polish_projects WHERE id = ?').get(id);
+    if (exists) throw new Error(`项目 ID「${id}」已存在，请换一个 ID。`);
+    mkdirSync(join(wbDir, 'variants'), { recursive: true });
+    mkdirSync(join(wbDir, 'slots'), { recursive: true });
+    const slotsPath = join(wbDir, 'slots_source.json');
+    if (!existsSync(slotsPath)) {
+      writeFileSync(slotsPath, JSON.stringify({ report_id: id, title, slots: [] }, null, 2), 'utf8');
+    }
+    const compilePath = join(wbDir, 'compile_report.py');
+    if (!existsSync(compilePath)) {
+      writeFileSync(compilePath, starterCompileScript(safeTexName, safePdfName), 'utf8');
+    }
+    db.prepare(`
+      INSERT INTO polish_projects
+        (id, title, description, report_dir, workbench_dir, final_tex_name, final_pdf_name, attachments_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, title, description, reportDir, wbDir, safeTexName, safePdfName, JSON.stringify(attachments), now, now);
+  } finally {
+    db.close();
+  }
+  return loadPolishWorkbench(id);
+}
+
+export function updatePolishProjectAttachments(projectId: string, attachmentsInput: unknown): PolishWorkbenchPayload {
+  const row = getProjectRow(projectId);
+  const clean = sanitizeAttachments(attachmentsInput);
+  const db = openRegistryDb();
+  try {
+    db.prepare('UPDATE polish_projects SET attachments_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(clean), new Date().toISOString(), row.id);
+  } finally {
+    db.close();
+  }
+  return loadPolishWorkbench(row.id);
+}
+
+export function ingestPolishSlots(
+  projectId: string,
+  input: {
+    title?: string;
+    template_tex?: string;
+    slots?: {
+      id?: string;
+      section?: string;
+      label?: string;
+      kind?: string;
+      original_tex?: string;
+      tex?: string;
+      text?: string;
+    }[];
+  },
+): { payload: PolishWorkbenchPayload; slotCount: number } {
+  const row = getProjectRow(projectId);
+  const paths = resolveProjectPaths(row);
+  if (!Array.isArray(input.slots) || input.slots.length === 0) {
+    throw new Error('slots 数组不能为空（至少需要 1 个段落槽位）。');
+  }
+  const seen = new Set<string>();
+  const normalized: PolishSlotSource[] = [];
+  for (let i = 0; i < input.slots.length; i++) {
+    const raw = input.slots[i] ?? {};
+    const sid = String(raw.id ?? `P${String(i + 1).padStart(2, '0')}`).trim();
+    if (!SLOT_ID_RE.test(sid) || seen.has(sid)) {
+      throw new Error(`无效或重复的槽位 ID：${sid}`);
+    }
+    seen.add(sid);
+    const tex = String(raw.original_tex ?? raw.tex ?? raw.text ?? '').replace(/\r\n/g, '\n').trim();
+    if (!tex) throw new Error(`槽位 ${sid} 正文不能为空。`);
+    normalized.push({
+      id: sid,
+      section: String(raw.section ?? '正文').trim().slice(0, 120) || '正文',
+      label: String(raw.label ?? sid).trim().slice(0, 140) || sid,
+      kind: String(raw.kind ?? 'paragraph').trim().slice(0, 40) || 'paragraph',
+      line: i + 1,
+      prefix: '',
+      suffix: '',
+      original_tex: tex,
+      original_plain: texToReadable(tex),
+    });
+  }
+  mkdirSync(paths.wbDir, { recursive: true });
+  mkdirSync(paths.variantsDir, { recursive: true });
+  const title = String(input.title ?? '').trim().slice(0, 120) || row.title;
+  writeFileSync(paths.slotsSource, JSON.stringify({ report_id: row.id, title, slots: normalized }, null, 2), 'utf8');
+  if (typeof input.template_tex === 'string' && input.template_tex.trim()) {
+    writeFileSync(paths.templateTex, input.template_tex, 'utf8');
+  } else if (!existsSync(paths.templateTex)) {
+    writeFileSync(paths.templateTex, buildFallbackTemplate(title, normalized), 'utf8');
+  }
+  if (!existsSync(paths.compileScript)) {
+    writeFileSync(paths.compileScript, starterCompileScript(row.final_tex_name, row.final_pdf_name), 'utf8');
+  }
+  const reg = openRegistryDb();
+  try {
+    reg.prepare('UPDATE polish_projects SET title = ?, updated_at = ? WHERE id = ?')
+      .run(title, new Date().toISOString(), row.id);
+  } finally {
+    reg.close();
+  }
+  return { payload: loadPolishWorkbench(row.id), slotCount: normalized.length };
+}
+
+export function ingestPolishVariant(
+  projectId: string,
+  input: {
+    skill_id?: string;
+    skill_name?: string;
+    summary?: string;
+    provider?: string;
+    model?: string;
+    task_ref?: string;
+    slots?: Record<string, { tex?: string; note?: string } | string>;
+  },
+): { payload: PolishWorkbenchPayload; skillId: string; ingestedSlots: number } {
+  const row = getProjectRow(projectId);
+  const paths = resolveProjectPaths(row);
+  const skillId = String(input.skill_id ?? '').trim().toLowerCase();
+  if (!SKILL_ID_RE.test(skillId) || skillId === 'original') {
+    throw new Error('skill_id 必须为 2–64 位小写字母/数字/连字符，且不能为 original。');
+  }
+  if (!input.slots || typeof input.slots !== 'object' || Array.isArray(input.slots)) {
+    throw new Error('请提供对象格式的 slots 映射（如 { "P01": { "tex": "...", "note": "..." } }）。');
+  }
+  const cleaned: Record<string, { tex: string; note: string }> = {};
+  for (const [sid, val] of Object.entries(input.slots)) {
+    if (!SLOT_ID_RE.test(sid)) continue;
+    const tex = (typeof val === 'string' ? val : String(val?.tex ?? '')).replace(/\r\n/g, '\n').trim();
+    if (!tex) continue;
+    const note = typeof val === 'string' ? '' : String(val?.note ?? '').trim().slice(0, 300);
+    cleaned[sid] = { tex, note };
+  }
+  const count = Object.keys(cleaned).length;
+  if (count === 0) throw new Error('未解析到有效的段落润色内容。');
+
+  mkdirSync(paths.variantsDir, { recursive: true });
+  const now = new Date().toISOString();
+  const pack = {
+    skill_id: skillId,
+    skill_name: String(input.skill_name ?? '').trim().slice(0, 120) || skillId,
+    summary: String(input.summary ?? '').trim().slice(0, 400),
+    provider: typeof input.provider === 'string' ? input.provider.trim().slice(0, 60) : undefined,
+    model: typeof input.model === 'string' ? input.model.trim().slice(0, 80) : undefined,
+    task_ref: typeof input.task_ref === 'string' ? input.task_ref.trim().slice(0, 160) : undefined,
+    ingested_at: now,
+    slots: cleaned,
+  };
+  writeFileSync(join(paths.variantsDir, `${skillId}.json`), JSON.stringify(pack, null, 2), 'utf8');
+
+  const reg = openRegistryDb();
+  try {
+    reg.prepare('UPDATE polish_projects SET updated_at = ? WHERE id = ?').run(now, row.id);
+  } finally {
+    reg.close();
+  }
+  return { payload: loadPolishWorkbench(row.id), skillId, ingestedSlots: count };
+}
+
+export function readPolishOutputFile(projectId: string, kind: 'tex' | 'pdf'): { bytes: Buffer; filename: string; contentType: string } | null {
+  const row = getProjectRow(projectId);
+  const paths = resolveProjectPaths(row);
+  const target = kind === 'pdf' ? paths.outPdf : paths.outTex;
+  if (!existsSync(target)) return null;
+  return {
+    bytes: readFileSync(target),
+    filename: kind === 'pdf' ? row.final_pdf_name : row.final_tex_name,
+    contentType: kind === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
+  };
+}
+
+export function loadPolishWorkbench(projectId?: string | null): PolishWorkbenchPayload {
+  const row = getProjectRow(projectId);
+  const paths = resolveProjectPaths(row);
+  const src = readSource(paths.slotsSource, row.id, row.title);
+  const { order: variantOrder, variants } = readVariants(paths.variantsDir, row.id === DEFAULT_POLISH_PROJECT_ID);
+  const state: Record<string, PolishSlotState> = {};
+  const revisions: PolishRevisionMeta[] = [];
+
+  if (src.slots.length > 0) {
+    const db = openSlotDb(paths.dbPath);
+    try {
+      const rows = db.prepare('SELECT slot_id, selected_source, custom_edited, review_status, final_tex, updated_at FROM slot_state').all() as {
+        slot_id: string;
+        selected_source: string;
+        custom_edited: number;
+        review_status: string;
+        final_tex: string;
+        updated_at: string;
+      }[];
+      const byId = new Map(rows.map((r) => [r.slot_id, r]));
+      const now = new Date().toISOString();
+      for (const s of src.slots) {
+        const hit = byId.get(s.id);
+        state[s.id] = hit
+          ? {
+              slot_id: s.id,
+              selected_source: hit.selected_source || 'original',
+              custom_edited: Boolean(hit.custom_edited),
+              review_status: normalizeReviewStatus(hit.review_status),
+              final_tex: hit.final_tex,
+              updated_at: hit.updated_at,
+            }
+          : {
+              slot_id: s.id,
+              selected_source: 'original',
+              custom_edited: false,
+              review_status: 'pending',
+              final_tex: s.original_tex,
+              updated_at: now,
+            };
+      }
+      const revRows = db
+        .prepare('SELECT id, name, summary, pdf_compiled, created_at FROM revisions ORDER BY id DESC LIMIT 30')
+        .all() as { id: number; name: string; summary: string; pdf_compiled: number; created_at: string }[];
+      for (const r of revRows) {
+        revisions.push({
+          id: Number(r.id),
+          name: r.name,
+          summary: r.summary,
+          pdf_compiled: Boolean(r.pdf_compiled),
+          created_at: r.created_at,
+        });
+      }
+    } finally {
+      db.close();
+    }
+  }
+
+  let pdfExists = false;
+  let pdfSizeKb = 0;
+  let pdfMtime: string | null = null;
+  if (existsSync(paths.outPdf)) {
+    try {
+      const st = statSync(paths.outPdf);
+      pdfExists = st.size > 0;
+      pdfSizeKb = Math.round(st.size / 1024);
+      pdfMtime = st.mtime.toISOString();
+    } catch {}
+  }
+
+  const encodedProject = encodeURIComponent(row.id);
+  const outputTexUrl = `/studio/experiment-hub.json?action=polish-file&project=${encodedProject}&kind=tex`;
+  const outputPdfUrl = `/studio/experiment-hub.json?action=polish-file&project=${encodedProject}&kind=pdf`;
+
+  return {
+    project_id: row.id,
+    report_id: src.report_id,
+    title: row.title || src.title,
+    description: row.description,
+    report_dir: paths.reportDir,
+    workbench_dir: paths.wbDir,
+    db_path: paths.dbPath,
+    template_exists: existsSync(paths.templateTex),
+    compile_script_exists: existsSync(paths.compileScript),
+    output_tex_path: paths.outTex,
+    output_pdf_path: paths.outPdf,
+    output_tex_url: outputTexUrl,
+    output_pdf_url: outputPdfUrl,
+    output_pdf_exists: pdfExists,
+    output_pdf_size_kb: pdfSizeKb,
+    output_pdf_mtime: pdfMtime,
+    attachments: parseAttachments(row.attachments_json),
+    projects: listPolishProjects(),
+    slots: src.slots,
+    variant_order: variantOrder,
+    variants,
+    state,
+    revisions,
+  };
+}
+
+function summarizeSelections(stateMap: Record<string, PolishSlotState>): string {
+  const counts = new Map<string, number>();
+  let edited = 0;
+  let doneCount = 0;
+  let editingCount = 0;
+  for (const st of Object.values(stateMap)) {
+    counts.set(st.selected_source, (counts.get(st.selected_source) ?? 0) + 1);
+    if (st.custom_edited) edited++;
+    if (st.review_status === 'done') doneCount++;
+    else if (st.review_status === 'editing') editingCount++;
+  }
+  const labels: Record<string, string> = {
+    original: '原文',
+    'zh-academic-paraphraser': '降重',
+    'anti-defensive-writing': '去防御',
+    'academic-humanizer': '自然度',
+  };
+  const parts: string[] = [`已完成 ${doneCount}`];
+  if (editingCount > 0) parts.push(`处理中 ${editingCount}`);
+  for (const [k, v] of counts.entries()) {
+    parts.push(`${labels[k] ?? k} ${v}`);
+  }
+  parts.push(`自定义 ${edited}`);
+  return parts.join(' · ');
+}
+
+export function savePolishSelections(
+  incoming: Record<string, { selected_source?: string; custom_edited?: boolean; review_status?: string; final_tex?: string }>,
+  revisionName?: string,
+  pdfCompiled = false,
+  projectId?: string | null,
+): { payload: PolishWorkbenchPayload; revisionId: number | null } {
+  const row = getProjectRow(projectId);
+  const paths = resolveProjectPaths(row);
+  const src = readSource(paths.slotsSource, row.id, row.title);
+  const now = new Date().toISOString();
+  const db = openSlotDb(paths.dbPath);
+  let revisionId: number | null = null;
+  try {
+    const upsert = db.prepare(`
+      INSERT INTO slot_state (slot_id, selected_source, custom_edited, review_status, final_tex, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(slot_id) DO UPDATE SET
+        selected_source = excluded.selected_source,
+        custom_edited = excluded.custom_edited,
+        review_status = excluded.review_status,
+        final_tex = excluded.final_tex,
+        updated_at = excluded.updated_at
+    `);
+    const existingRows = db.prepare('SELECT slot_id, selected_source, custom_edited, review_status, final_tex, updated_at FROM slot_state').all() as {
+      slot_id: string;
+      selected_source: string;
+      custom_edited: number;
+      review_status: string;
+      final_tex: string;
+      updated_at: string;
+    }[];
+    const existing = new Map(existingRows.map((r) => [r.slot_id, r]));
+    const merged: Record<string, PolishSlotState> = {};
+
+    for (const s of src.slots) {
+      const inc = incoming[s.id];
+      const prev = existing.get(s.id);
+      const selRaw = (inc?.selected_source ?? prev?.selected_source ?? 'original').trim();
+      const sel = selRaw === 'original' || SKILL_ID_RE.test(selRaw) ? selRaw : 'original';
+      const edited = inc?.custom_edited !== undefined ? Boolean(inc.custom_edited) : Boolean(prev?.custom_edited ?? 0);
+      const reviewStatus = normalizeReviewStatus(inc?.review_status ?? prev?.review_status ?? 'pending');
+      const tex = (inc?.final_tex ?? prev?.final_tex ?? s.original_tex).replace(/\r\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
+      upsert.run(s.id, sel, edited ? 1 : 0, reviewStatus, tex, now);
+      merged[s.id] = {
+        slot_id: s.id,
+        selected_source: sel,
+        custom_edited: edited,
+        review_status: reviewStatus,
+        final_tex: tex,
+        updated_at: now,
+      };
+    }
+
+    assembleDeterministicTex(row, paths, src.slots, merged);
+
+    const revLabel = (revisionName ?? '').trim() || (pdfCompiled ? `定稿编译 ${now.slice(0, 16).replace('T', ' ')}` : `入库快照 ${now.slice(0, 16).replace('T', ' ')}`);
+    const ins = db.prepare(
+      'INSERT INTO revisions (name, summary, snapshot_json, pdf_compiled, created_at) VALUES (?, ?, ?, ?, ?)',
+    );
+    const res = ins.run(revLabel, summarizeSelections(merged), JSON.stringify(merged), pdfCompiled ? 1 : 0, now);
+    revisionId = Number(res.lastInsertRowid);
+  } finally {
+    db.close();
+  }
+  const reg = openRegistryDb();
+  try {
+    reg.prepare('UPDATE polish_projects SET updated_at = ? WHERE id = ?').run(now, row.id);
+  } finally {
+    reg.close();
+  }
+  return { payload: loadPolishWorkbench(row.id), revisionId };
+}
+
+export function restorePolishRevision(revisionId: number, projectId?: string | null): PolishWorkbenchPayload {
+  const row = getProjectRow(projectId);
+  const paths = resolveProjectPaths(row);
+  const src = readSource(paths.slotsSource, row.id, row.title);
+  const db = openSlotDb(paths.dbPath);
+  try {
+    const rev = db.prepare('SELECT snapshot_json FROM revisions WHERE id = ?').get(revisionId) as { snapshot_json?: string } | undefined;
+    if (!rev?.snapshot_json) throw new Error(`未找到版本号 #${revisionId}`);
+    const snap = JSON.parse(rev.snapshot_json) as Record<string, PolishSlotState>;
+    const now = new Date().toISOString();
+    const upsert = db.prepare(`
+      INSERT INTO slot_state (slot_id, selected_source, custom_edited, review_status, final_tex, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(slot_id) DO UPDATE SET
+        selected_source = excluded.selected_source,
+        custom_edited = excluded.custom_edited,
+        review_status = excluded.review_status,
+        final_tex = excluded.final_tex,
+        updated_at = excluded.updated_at
+    `);
+    for (const s of src.slots) {
+      const st = snap[s.id];
+      if (!st) continue;
+      upsert.run(s.id, st.selected_source, st.custom_edited ? 1 : 0, normalizeReviewStatus(st.review_status), st.final_tex, now);
+    }
+    assembleDeterministicTex(row, paths, src.slots, snap);
+  } finally {
+    db.close();
+  }
+  return loadPolishWorkbench(row.id);
+}
+
+export function syncPolishFromLocalTex(projectId?: string | null): { payload: PolishWorkbenchPayload; syncedCount: number } {
+  const row = getProjectRow(projectId);
+  const paths = resolveProjectPaths(row);
+  const src = readSource(paths.slotsSource, row.id, row.title);
+  if (!existsSync(paths.outTex)) throw new Error('尚未生成本地定稿 .tex 文件。');
+  const raw = readFileSync(paths.outTex, 'utf8');
+  const re = /% === SLOT:([A-Za-z0-9_-]+):START ===\r?\n([\s\S]*?)\r?\n% === SLOT:\1:END ===/g;
+  const parsed: Record<string, string> = {};
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    parsed[m[1]] = m[2].trim();
+  }
+  const db = openSlotDb(paths.dbPath);
+  let syncedCount = 0;
+  try {
+    const existingRows = db.prepare('SELECT slot_id, selected_source, custom_edited, review_status, final_tex FROM slot_state').all() as {
+      slot_id: string;
+      selected_source: string;
+      custom_edited: number;
+      review_status: string;
+      final_tex: string;
+    }[];
+    const existing = new Map(existingRows.map((r) => [r.slot_id, r]));
+    const now = new Date().toISOString();
+    const upsert = db.prepare(`
+      INSERT INTO slot_state (slot_id, selected_source, custom_edited, review_status, final_tex, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(slot_id) DO UPDATE SET
+        selected_source = excluded.selected_source,
+        custom_edited = excluded.custom_edited,
+        review_status = excluded.review_status,
+        final_tex = excluded.final_tex,
+        updated_at = excluded.updated_at
+    `);
+    for (const s of src.slots) {
+      const localBody = parsed[s.id];
+      if (!localBody) continue;
+      const prev = existing.get(s.id);
+      const changed = !prev || prev.final_tex.trim() !== localBody;
+      const nextStatus: PolishReviewStatus = changed ? 'editing' : normalizeReviewStatus(prev?.review_status);
+      upsert.run(s.id, prev?.selected_source ?? 'original', changed ? 1 : (prev?.custom_edited ?? 0), nextStatus, localBody, now);
+      if (changed) syncedCount++;
+    }
+  } finally {
+    db.close();
+  }
+  return { payload: loadPolishWorkbench(row.id), syncedCount };
+}
+
+export function compilePolishLocalPdf(projectId?: string | null): Promise<{ ok: boolean; log: string; payload: PolishWorkbenchPayload }> {
+  const row = getProjectRow(projectId);
+  const paths = resolveProjectPaths(row);
+  if (!existsSync(paths.compileScript)) {
+    mkdirSync(paths.wbDir, { recursive: true });
+    writeFileSync(paths.compileScript, starterCompileScript(row.final_tex_name, row.final_pdf_name), 'utf8');
+  }
+  return new Promise((resolvePromise) => {
+    execFile(
+      'python',
+      [paths.compileScript],
+      { cwd: paths.wbDir, timeout: 120000, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        const ok = !error && existsSync(paths.outPdf);
+        const log = [stdout, stderr, error ? String(error.message) : ''].filter(Boolean).join('\n').trim();
+        resolvePromise({ ok, log, payload: loadPolishWorkbench(row.id) });
+      },
+    );
+  });
+}
