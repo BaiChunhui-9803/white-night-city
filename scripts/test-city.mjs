@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { places } from '../src/data/world.ts';
 import { buildingSlug } from '../src/data/building-addresses.ts';
-import { agencyScene, authorizationScene, panelScene, parseSceneHash, polishWorkbenchScene, roadmapScene, sceneHash } from '../src/data/interiors.ts';
+import { agencyScene, authorizationScene, cameraScene, networkScene, panelScene, parseSceneHash, polishWorkbenchScene, roadmapScene, sceneHash } from '../src/data/interiors.ts';
 import { sites, doorAt, CAT_START, DOOR_STEP, STREET_LINKS, seamAt, routeToDoor, routeLength, pointOnRoute } from '../src/lib/city-layout.ts';
 import { RecordStore } from '../src/scripts/record-store.ts';
 
@@ -20,6 +20,16 @@ assert.deepEqual(parseSceneHash('#creations/skills/agency'), agencyScene);
 assert.equal(sceneHash(agencyScene), '#studio/services/agency');
 assert.deepEqual(parseSceneHash('#studio/services/authorization'), authorizationScene);
 assert.equal(sceneHash(authorizationScene), '#studio/services/authorization');
+assert.deepEqual(parseSceneHash('#studio/records'), { building: 'creations', floor: 'network' });
+assert.deepEqual(parseSceneHash('#studio/network'), { building: 'creations', floor: 'network' });
+assert.deepEqual(parseSceneHash('#studio/records/archive'), networkScene);
+assert.deepEqual(parseSceneHash('#studio/records/network'), networkScene);
+assert.deepEqual(parseSceneHash('#studio/records/monitor'), networkScene);
+assert.deepEqual(parseSceneHash('#studio/network/monitor'), networkScene);
+assert.equal(sceneHash(networkScene), '#studio/network/monitor');
+assert.deepEqual(parseSceneHash('#studio/records/camera'), cameraScene);
+assert.deepEqual(parseSceneHash('#studio/network/camera'), cameraScene);
+assert.equal(sceneHash(cameraScene), '#studio/network/camera');
 assert.deepEqual(parseSceneHash('#manuscript/planning/roadmaps'), roadmapScene);
 assert.deepEqual(parseSceneHash('#manuscript/polishing/workbench'), polishWorkbenchScene);
 assert.equal(sceneHash(polishWorkbenchScene), '#manuscript/polishing/workbench');

@@ -273,6 +273,82 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
+
+.dist-versions-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.dist-ver-card {
+  text-align: start;
+  padding: 8px 10px;
+  border: 1px solid #2e494d;
+  background: #0e1c23;
+  color: #d7e7e0;
+  cursor: pointer;
+  display: grid;
+  gap: 4px;
+}
+.dist-ver-card:hover,
+.dist-ver-card[aria-current='true'] {
+  border-color: #4da3ff;
+  background: #152934;
+}
+.dist-ver-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dist-ver-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 11.5px/1.3 var(--mono);
+  color: #e4f2eb;
+}
+.dist-ver-progress {
+  color: #9bb8b3;
+  font: 10.5px/1.2 var(--font-metrics);
+}
+.dist-ver-times {
+  display: grid;
+  gap: 2px;
+  font: 10.5px/1.4 var(--font-label);
+  color: #9eb6b1;
+}
+.dist-ver-times strong {
+  color: #d6ebe2;
+  font: 600 10.5px/1.3 var(--font-metrics);
+}
+
+.dist-timing-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.dist-timing-card {
+  padding: 9px 12px;
+  border: 1px solid #2f4b4f;
+  background: #0f1e26;
+  display: grid;
+  gap: 3px;
+}
+.dist-timing-label {
+  color: #9eb9b4;
+  font: 11px/1.35 var(--font-label);
+}
+.dist-timing-value {
+  color: #e6f4ed;
+  font: 600 17px/1.25 var(--font-metrics);
+}
+.dist-timing-value[data-timing-status='running'] { color: #7ce3a6; }
+.dist-timing-value[data-timing-status='completed'] { color: #7ec0ff; }
+.dist-timing-value[data-timing-status='paused'] { color: #e8cf95; }
+.dist-timing-sub {
+  color: #8ca8a4;
+  font: 10.5px/1.4 var(--font-label);
+}
 .dist-kpi {
   text-align: start;
   padding: 9px 11px;
@@ -418,10 +494,130 @@
   align-items: center;
   gap: 7px;
 }
+.dist-view-switch {
+  display: inline-flex;
+  border: 1px solid #35575b;
+  background: #0d1a21;
+  overflow: hidden;
+}
+.dist-view-btn {
+  padding: 5px 10px;
+  border: 0;
+  border-right: 1px solid #2b4548;
+  background: transparent;
+  color: #9cb8b3;
+  cursor: pointer;
+  font: 500 11.5px/1.3 var(--font-label);
+}
+.dist-view-btn:last-child { border-right: 0; }
+.dist-view-btn:hover {
+  background: #142731;
+  color: #e4f3ec;
+}
+.dist-view-btn[aria-pressed='true'] {
+  background: #1d3c4a;
+  color: #eefaf4;
+  box-shadow: inset 0 -2px 0 #4da3ff;
+}
+.dist-repair-btn {
+  border-color: #9f3e43;
+  background: #31171b;
+  color: #ffd7d7;
+}
+.dist-repair-btn:hover:not(:disabled) {
+  border-color: #ef5b5b;
+  background: #461d22;
+}
 .dist-count-note {
   margin-inline-start: auto;
   color: #9cb6b2;
   font: 11px/1.4 var(--font-label);
+}
+
+.dist-device-groups {
+  display: grid;
+  gap: 8px;
+}
+.dist-device-card {
+  display: grid;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid #2b4548;
+  background: #0f1d24;
+}
+.dist-device-card[data-device-kind='gpu'] {
+  border-left: 3px solid #4da3ff;
+}
+.dist-device-card[data-device-kind='cpu'] {
+  border-left: 3px solid #d9a75c;
+}
+.dist-device-card[data-device-kind='queued'] {
+  border-left: 3px solid #7f929b;
+}
+.dist-device-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.dist-device-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.dist-device-id strong {
+  color: #e3f1ea;
+  font: 600 12px/1.35 var(--font-label);
+}
+.dist-device-sub {
+  color: #8ca8a5;
+  font: 10.5px/1.3 var(--mono);
+}
+.dist-device-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 600 10.5px/1.3 var(--mono);
+  letter-spacing: 0.02em;
+}
+.dist-device-badge[data-device-kind='gpu'] {
+  background: #133148;
+  border: 1px solid #3c86d6;
+  color: #9ad0ff;
+}
+.dist-device-badge[data-device-kind='cpu'] {
+  background: #332714;
+  border: 1px solid #b68942;
+  color: #f3cf8c;
+}
+.dist-device-badge[data-device-kind='queued'] {
+  background: #1d282e;
+  border: 1px solid #596c75;
+  color: #b7c8d0;
+}
+.dist-device-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.dist-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #c8dcd5;
+  font: 11px/1.3 var(--font-metrics);
+}
+.dist-device-total {
+  color: #8ea9a5;
+  font: 11px/1.3 var(--font-metrics);
+}
+.dist-device-focus {
+  padding: 2px 8px;
+  font: 10.5px/1.3 var(--font-label);
 }
 
 .dist-matrix {
@@ -433,6 +629,10 @@
   padding: 8px;
   border: 1px solid #2b4548;
   background: #0c171d;
+}
+.dist-matrix-group {
+  max-height: 132px;
+  padding: 6px;
 }
 .dist-cell {
   width: 11px;
@@ -578,5 +778,6 @@
 }
 
 @media (max-width: 960px) {
-  .dist-kpis, .dist-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dist-kpis, .dist-config-grid, .dist-versions-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dist-timing-cards { grid-template-columns: 1fr; }
 }

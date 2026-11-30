@@ -159,7 +159,7 @@ export const POST: APIRoute = async (context) => {
         }
         return json({ controls: agencyControls(), xunjiConfigured: trainingConnected() });
       case 'training-detail': return json(await readTrainingDetail(data.day));
-      case 'category': categorizeTask(String(data.id), String(data.category)); break;
+      case 'category': categorizeTask(String(data.id), data.category === null || data.category === '' ? null : String(data.category)); break;
       case 'save-direction': return json(saveDirection(data));
       case 'delete-direction': removePeriodDirection(String(data.id), data.period); break;
       case 'reuse-directions': return json(reuseDirections(data.source, data.ids, data.period));

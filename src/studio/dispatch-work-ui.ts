@@ -1,5 +1,6 @@
 import { workWeights, type ClockSpan, type WorkDay, type WorkReport } from '../data/dispatch-work';
-import { categories, dayMilliseconds, type Dates, type TaskCategory } from '../data/dispatch';
+import { agentLabel, type AgentProvider } from '../data/agents';
+import { categories, dayMilliseconds, pendingCategoryLabel, type Dates, type TaskCategory, type TaskStats } from '../data/dispatch';
 import { authorizationScene, sceneHash } from '../data/interiors';
 import { element } from '../scripts/render-record';
 import { metricAmount } from './dispatch-sunburst';
@@ -164,9 +165,11 @@ function timelineDay(day: WorkDay, titles: WorkReport['conversationTitles'], bin
 export function createWorkAnalysis(personal: HTMLElement) {
   const summary = element('figure', 'dispatch-chart work-mix');
   summary.append(element('figcaption', '', 'Work-weighted focus'));
+  const pendingLane = element('div', 'dispatch-pending-lane');
+  pendingLane.hidden = true;
   const mix = element('div', 'work-mix-body');
   const formula = element('p', 'work-mix-rule', `${workWeights.work} at work · ${workWeights.off} off work`);
-  summary.append(mix, formula, personal);
+  summary.append(pendingLane, mix, formula, personal);
   const details = element('details', 'dispatch-details work-timeline-details');
   const heading = element('summary', '', 'Work hours and Agent timeline');
   const period = element('span', 'dispatch-detail-period');
@@ -176,6 +179,8 @@ export function createWorkAnalysis(personal: HTMLElement) {
   details.append(heading, timeline, tooltip.card);
   let key = '';
   let report: WorkReport | undefined;
+  let pendingTasks: TaskStats[] = [];
+  let onAssignCategory: ((id: string, category: TaskCategory | null) => void) | undefined;
   let message = 'Reading attendance…';
   let page = 0;
 
@@ -236,10 +241,54 @@ export function createWorkAnalysis(personal: HTMLElement) {
     return note;
   }
 
+  function drawPendingLane() {
+    if (!pendingTasks.length) {
+      pendingLane.hidden = true;
+      pendingLane.replaceChildren();
+      return;
+    }
+    pendingLane.hidden = false;
+    const head = element('div', 'dispatch-pending-head');
+    head.append(
+      element('span', 'dispatch-pending-badge', pendingCategoryLabel),
+      element('strong', '', `${pendingTasks.length} 个新增会话待归类`),
+    );
+    const list = element('ul', 'dispatch-pending-list');
+    for (const task of pendingTasks) {
+      const item = element('li', 'dispatch-pending-item');
+      const provider: AgentProvider = task.provider ?? 'codex';
+      const titleWrap = element('span', 'dispatch-pending-title');
+      const badge = element('span', 'dispatch-agent-badge', agentLabel(provider));
+      badge.dataset.agent = provider;
+      titleWrap.append(badge, ' ', task.title);
+      titleWrap.title = task.title;
+      const select = element('select', 'dispatch-pending-select');
+      select.dataset.pending = 'true';
+      select.setAttribute('aria-label', 'Assign Category 1 for ' + task.title);
+      select.append(new Option(pendingCategoryLabel, ''));
+      for (const id of ids) select.append(new Option(categories[id].title, id));
+      select.value = '';
+      select.addEventListener('change', () => {
+        if (!select.value) return;
+        onAssignCategory?.(task.id, select.value as TaskCategory);
+      });
+      item.append(titleWrap, select);
+      list.append(item);
+    }
+    pendingLane.replaceChildren(head, list);
+  }
+
   function draw() {
+    drawPendingLane();
     const shares = report?.shares;
-    if (!shares) mix.replaceChildren(statusNote(report ? 'No agent activity in this range.' : message));
-    else mix.replaceChildren(shareDisplay(ids.map((id) => ({ name: categories[id].title, color: colorFor(id), share: shares[id] })), gradient(shares)));
+    if (!shares) {
+      const emptyText = report
+        ? (pendingTasks.length ? '当前会话均在上方「待分配」栏，分配后计入 Work-weighted focus。' : 'No agent activity in this range.')
+        : message;
+      mix.replaceChildren(statusNote(emptyText));
+    } else {
+      mix.replaceChildren(shareDisplay(ids.map((id) => ({ name: categories[id].title, color: colorFor(id), share: shares[id] })), gradient(shares)));
+    }
     drawTimeline();
   }
   details.addEventListener('keydown', (event) => {
@@ -252,6 +301,11 @@ export function createWorkAnalysis(personal: HTMLElement) {
   draw();
   return {
     summary, details,
+    setPending(tasks: TaskStats[], assignCategory: (id: string, category: TaskCategory | null) => void) {
+      pendingTasks = tasks;
+      onAssignCategory = assignCategory;
+      draw();
+    },
     pending(dates: Dates) {
       period.textContent = dates.from + ' – ' + dates.to;
       const next = dates.from + '/' + dates.to;

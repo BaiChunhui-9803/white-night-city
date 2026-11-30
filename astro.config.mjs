@@ -1,5 +1,47 @@
 import { defineConfig } from 'astro/config';
 
+const YAWCAM_PROXY_RE = /^\/(?:studio\/camera-embed(?:\/|$)|api(?:\/|$)|ws(?:\/|$)|stream(?:\/|$)|actuator\/|assets\/|app-env\.js$|logo\.png$|manifest\.webmanifest$)/;
+const YAWCAM_WS_RE = /^\/(?:studio\/camera-embed\/)?ws(?:\/|$)/;
+
+const yawcamReverseProxyPlugin = {
+  name: 'wnc-camera-reverse-proxy',
+  configureServer(server) {
+    let proxyModPromise = null;
+    const loadProxy = () => (proxyModPromise ??= import('./src/studio/camera-proxy.ts'));
+
+    // Auto-ensure Yawcam Ai stays running silently in the background when dev server boots.
+    if (process.env.WNC_DISABLE_CAMERA_PROBE !== '1') {
+      void import('./src/studio/camera-service.ts')
+        .then(({ ensureYawcamBackgroundRunning }) => ensureYawcamBackgroundRunning())
+        .catch(() => {});
+    }
+
+    server.middlewares.use((req, res, next) => {
+      const rawUrl = req.url || '';
+      const qIdx = rawUrl.indexOf('?');
+      const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+      if (!YAWCAM_PROXY_RE.test(pathname)) {
+        next();
+        return;
+      }
+      void loadProxy().then(({ handleCameraProxyHttp }) => {
+        if (!handleCameraProxyHttp(req, res)) next();
+      }).catch(() => next());
+    });
+    if (server.httpServer && typeof server.httpServer.prependListener === 'function') {
+      server.httpServer.prependListener('upgrade', (req, socket, head) => {
+        const rawUrl = req.url || '';
+        const qIdx = rawUrl.indexOf('?');
+        const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+        if (!YAWCAM_WS_RE.test(pathname)) return;
+        void loadProxy().then(({ handleCameraProxyUpgrade }) => {
+          handleCameraProxyUpgrade(req, socket, head);
+        }).catch(() => socket.destroy());
+      });
+    }
+  },
+};
+
 const cityContent = {
   name: 'white-night-content',
   hooks: {
@@ -21,6 +63,10 @@ const cityContent = {
         injectRoute({ pattern: '/studio/layout', entrypoint: './src/studio/layout.astro', prerender: false });
         injectRoute({ pattern: '/studio/skills.json', entrypoint: './src/studio/skills-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/authorization.json', entrypoint: './src/studio/authorization-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/network.json', entrypoint: './src/studio/network-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/network-bridge.json', entrypoint: './src/studio/network-bridge-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/network-rules/[kind]', entrypoint: './src/studio/network-rules-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/camera.json', entrypoint: './src/studio/camera-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/dispatch.json', entrypoint: './src/studio/dispatch-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/companion.json', entrypoint: './src/studio/companion-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/repositories.json', entrypoint: './src/studio/repositories-api.ts', prerender: false });
@@ -37,6 +83,7 @@ const cityContent = {
 export default defineConfig({
   output: 'static',
   integrations: [cityContent],
+  vite: { plugins: [yawcamReverseProxyPlugin] },
   devToolbar: { enabled: false },
   server: { host: '127.0.0.1', port: 4321 },
 });

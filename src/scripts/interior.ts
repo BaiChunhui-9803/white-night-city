@@ -2,7 +2,7 @@ import { constructionLabels, sceneHash, type CityRecord, type ConstructionStage,
 import { element, renderRecord } from './render-record';
 
 const dateFormat = new Intl.DateTimeFormat('en', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', authorization: 'Service access', biweekly: 'Period calendar', 'module-catalog': 'Report exports', companion: 'Habitat', 'experiment-console': 'Server operations', roadmaps: 'Diagram editor', 'report-builder': 'Report assembly', 'polish-workbench': 'Polish & TeX', record: 'Record room', reserved: 'Reserved' } as const;
+const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', authorization: 'Service access', biweekly: 'Period calendar', 'module-catalog': 'Report exports', network: 'Traffic monitor', camera: 'Camera service', companion: 'Habitat', 'experiment-console': 'Server operations', roadmaps: 'Diagram editor', 'report-builder': 'Report assembly', 'polish-workbench': 'Polish & TeX', record: 'Record room', reserved: 'Reserved' } as const;
 const stairs = '<svg viewBox="0 0 84 164" aria-hidden="true" preserveAspectRatio="none"><path d="M5 155h12v-16h12v-16h12v-16h12V91h12V75h12m-72 63 67-83M7 115l63-78M8 146v-35m25 4V82m25 2V52m20 18V35M2 157h81"/><path d="M8 18h66m-52 0v13m39-13v13"/></svg>';
 
 function stageSign(status: ConstructionStage) {
@@ -66,6 +66,8 @@ export class Interior {
       else if (room.kind === 'authorization') this.showAuthorization(room);
       else if (room.kind === 'biweekly') this.showBiweekly(room);
       else if (room.kind === 'module-catalog') this.showModuleCatalog(room);
+      else if (room.kind === 'network') this.showNetwork(room);
+      else if (room.kind === 'camera') this.showCamera(room);
       else if (room.kind === 'companion') this.showCompanion();
       else if (room.kind === 'experiment-console') this.showExperimentConsole(room);
       else if (room.kind === 'roadmaps') this.showRoadmaps(room);
@@ -143,6 +145,36 @@ export class Interior {
       }).catch(() => { if (view.isConnected) view.append(element('p', '', 'Authorization controls could not be loaded.')); });
     } else {
       view.append(element('p', 'section-lead', 'Local service authorization is available in the local preview.'));
+    }
+  }
+
+  private showNetwork(room: Room) {
+    const view = element('section', 'network-room');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('p', 'eyebrow', 'STUDIO / LOCAL NETWORK'), element('h2', '', room.title), element('p', '', room.description));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/network-ui').then(({ mountNetworkMonitor }) => {
+        if (view.isConnected && this.path?.room === room.slug) this.closeRoom = mountNetworkMonitor(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', 'Network monitor could not be loaded.')); });
+    } else {
+      view.append(element('p', 'section-lead', 'Local Clash Verge traffic monitoring and split-tunnel auditing are available in the local preview.'));
+    }
+  }
+
+  private showCamera(room: Room) {
+    const view = element('section', 'camera-room');
+    const intro = element('div', 'interior-lead');
+    intro.append(element('p', 'eyebrow', 'STUDIO / LOCAL CAMERA SERVICE'), element('h2', '', room.title), element('p', '', room.description));
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/camera-ui').then(({ mountCameraService }) => {
+        if (view.isConnected && this.path?.room === room.slug) this.closeRoom = mountCameraService(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', 'Camera service console could not be loaded.')); });
+    } else {
+      view.append(element('p', 'section-lead', 'Local Yawcam Ai camera service controls and USB webcam preview are available in the local preview.'));
     }
   }
 

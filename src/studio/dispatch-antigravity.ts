@@ -175,7 +175,7 @@ export async function syncDispatchAntigravity(dates: Dates, automatic = false): 
     const { files, limited } = antigravityTranscriptsSince(new Date(from));
     const { titles, parents } = readAntigravityIndex();
     const metrics: TurnMetric[] = [];
-    const labels = new Map<string, { title: string; category: TaskCategory }>();
+    const labels = new Map<string, { title: string; category: TaskCategory | null }>();
     const scanned = new Map<string, ScanCoverage>();
     let partial = limited, inspected = 0;
     let cap = 768 * 1024 * 1024;

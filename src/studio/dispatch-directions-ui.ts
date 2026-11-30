@@ -1,5 +1,5 @@
 import { agentConversationHref, agentConversationLinkLabel, agentLabel, type AgentFilter, type AgentProvider } from '../data/agents';
-import { categories, type TaskStats } from '../data/dispatch';
+import { categories, pendingCategoryLabel, type TaskStats } from '../data/dispatch';
 import { directionColors, summarizeDirections, unassignedColor, type ConversationQA, type ConversationQAPage, type DirectionHistory, type DirectionReport,
   type DirectionSummary, type PersonalDirection } from '../data/dispatch-directions';
 import { codexRecency } from '../data/codex-recency';
@@ -24,8 +24,9 @@ export function personalOptions(select: HTMLSelectElement, items: PersonalDirect
     const saved = known.find(({ id }) => id === chosen);
     if (saved) options.unshift(new Option(saved.name + ' · retained', saved.id));
   }
-  select.replaceChildren(new Option('Unassigned', ''), ...options);
+  select.replaceChildren(new Option(pendingCategoryLabel, ''), ...options);
   select.value = chosen ?? '';
+  select.dataset.pending = String(!chosen);
 }
 
 function button(text: string, action: () => void) {
@@ -115,16 +116,40 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
   const expanded = new Set<string>();
   const qa = new Map<string, { items: ConversationQA[]; next: number | null }>();
   let preview: DirectionSummary | undefined;
+  let previewPending: TaskStats[] | undefined;
 
   function drawProgress() {
     const display = preview ?? (data && summarizeDirections(data.tasks, palette, known, data));
+    const pendingList = previewPending ?? (data ? data.tasks.filter((task) => !task.directionId) : []);
     const heading = node('span', 'direction-progress-title', 'Personal directions');
     const count = node('span', 'direction-progress-count', display ? display.assigned + '/' + display.total + ' assigned' : 'Current biweekly period');
     const labels = node('span', 'direction-progress-heading');
     labels.append(heading, count);
+    const children: HTMLElement[] = [labels];
+    if (display && display.unassigned > 0) {
+      const pendingBar = node('span', 'dispatch-pending-lane dispatch-pending-lane-compact');
+      const pHead = node('span', 'dispatch-pending-head');
+      pHead.append(
+        node('span', 'dispatch-pending-badge', pendingCategoryLabel),
+        node('strong', '', `${display.unassigned} 个会话未分方向`),
+        node('span', 'dispatch-pending-cta', '点击分配 →'),
+      );
+      pendingBar.append(pHead);
+      if (pendingList.length) {
+        const names = pendingList.slice(0, 3).map((t) => t.title).join(' · ') + (pendingList.length > 3 ? ` 等 ${pendingList.length} 项` : '');
+        pendingBar.append(node('span', 'dispatch-pending-preview', names));
+      }
+      children.push(pendingBar);
+    }
     if (!display?.total) {
-      progress.replaceChildren(labels, node('span', 'direction-progress-empty', display ? 'No conversations in this period' : 'Open direction manager'));
-    } else progress.replaceChildren(labels, shareDisplay(display.segments));
+      children.push(node('span', 'direction-progress-empty', display ? 'No conversations in this period' : 'Open direction manager'));
+    } else if (!display.assigned) {
+      children.push(node('span', 'direction-progress-empty', '暂无已分配方向的会话'));
+    } else {
+      children.push(shareDisplay(display.segments));
+    }
+    progress.dataset.hasPending = String(Boolean(display && display.unassigned > 0));
+    progress.replaceChildren(...children);
   }
 
   function editableGroup(direction?: PersonalDirection) {
@@ -164,13 +189,16 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
       const remove = button('Remove', () => void dropDirection(direction.id));
       remove.setAttribute('aria-label', 'Remove ' + direction.name + ' from this period');
       target.append(color, name, remove);
-    } else target.append(node('span', '', 'Unassigned'));
+    } else {
+      target.dataset.pendingZone = 'true';
+      target.append(node('span', 'dispatch-pending-badge', pendingCategoryLabel));
+    }
     target.append(node('span', 'direction-drop-count'));
     return target;
   }
 
   function drawEditor() {
-    groups.replaceChildren(...palette.map(editableGroup), editableGroup());
+    groups.replaceChildren(editableGroup(), ...palette.map(editableGroup));
     create.disabled = !data;
     drawAssignments();
     drawHistory();
@@ -182,6 +210,7 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
     for (const id of assignments.values()) counts.set(id ?? '', (counts.get(id ?? '') ?? 0) + 1);
     for (const target of groups.querySelectorAll<HTMLElement>('[data-direction-target]')) {
       const count = counts.get(target.dataset.directionTarget!) ?? 0;
+      target.dataset.hasItems = String(count > 0);
       target.querySelector('.direction-drop-count')!.textContent = count + (count === 1 ? ' chat' : ' chats');
     }
     for (const select of rows.querySelectorAll<HTMLSelectElement>('select[data-direction-task]')) {
@@ -189,7 +218,8 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
     }
     for (const label of rows.querySelectorAll<HTMLElement>('[data-direction-label]')) {
       const direction = known.find(({ id }) => assignments.get(label.dataset.directionLabel!) === id);
-      label.textContent = direction?.name ?? 'Unassigned';
+      label.textContent = direction?.name ?? pendingCategoryLabel;
+      label.dataset.pending = String(!direction);
       label.style.setProperty('--direction-color', direction?.color ?? unassignedColor);
     }
     drawProgress();
@@ -245,7 +275,7 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
     return mutation({ action: 'assign-direction', task, direction }, () => {
       const found = data?.tasks.find(({ id }) => id === task);
       if (found) found.directionId = direction;
-      drawAssignments();
+      drawList();
       changed(known, palette, { [task]: direction });
     });
   }
@@ -347,7 +377,8 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
     }
     const assigned = node('span', 'direction-assigned');
     assigned.dataset.directionLabel = task.id;
-    summary.append(title, node('span', '', activityTotals(task)), last, node('span', '', categories[task.category].title), assigned);
+    const categoryLabel = node('span', task.category ? '' : 'dispatch-pending-text', task.category ? categories[task.category].title : pendingCategoryLabel);
+    summary.append(title, node('span', '', activityTotals(task)), last, categoryLabel, assigned);
     const content = node('div', 'direction-qa-content');
     const tools = node('div', 'direction-qa-tools');
     const link = node('a', 'text-link', agentConversationLinkLabel(provider));
@@ -410,11 +441,32 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
   function drawList() {
     rows.replaceChildren();
     if (!data) return;
-    const labels = node('div', 'direction-conversation-summary direction-column-head');
-    for (const name of ['Conversation', 'Activity totals', 'Last active', 'Category 1', 'Personal direction']) labels.append(node('span', '', name));
+    const labels = () => {
+      const head = node('div', 'direction-conversation-summary direction-column-head');
+      for (const name of ['Conversation', 'Activity totals', 'Last active', 'Category 1', 'Personal direction']) head.append(node('span', '', name));
+      return head;
+    };
     const tasks = [...data.tasks].sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0));
-    if (tasks.length) rows.append(labels, ...tasks.map(conversation));
-    else rows.append(node('p', 'dispatch-muted', 'No conversations found for this period.'));
+    if (!tasks.length) {
+      rows.append(node('p', 'dispatch-muted', 'No conversations found for this period.'));
+      drawAssignments();
+      return;
+    }
+    const pendingTasks = tasks.filter((task) => !task.directionId);
+    const assignedTasks = tasks.filter((task) => Boolean(task.directionId));
+    if (pendingTasks.length) {
+      const pendingSection = node('section', 'direction-pending-section');
+      const pHead = node('div', 'dispatch-pending-head');
+      pHead.append(
+        node('span', 'dispatch-pending-badge', pendingCategoryLabel),
+        node('strong', '', `${pendingTasks.length} 个会话尚未分配具体方向（可拖拽至上方方向标签或展开下拉分配）`),
+      );
+      pendingSection.append(pHead, labels(), ...pendingTasks.map(conversation));
+      rows.append(pendingSection);
+    }
+    if (assignedTasks.length) {
+      rows.append(labels(), ...assignedTasks.map(conversation));
+    }
     drawAssignments();
   }
 
@@ -463,6 +515,6 @@ export function createDirections(host: HTMLElement, request: <T>(query: string, 
     void save({ name: newName.value, color }).then((saved) => { if (saved) newName.value = ''; });
   });
   drawEditor();
-  return { progress, load, open, assign, showPeriod(value?: DirectionSummary) { preview = value; drawProgress(); },
+  return { progress, load, open, assign, showPeriod(value?: DirectionSummary, pendingTasks?: TaskStats[]) { preview = value; previewPending = pendingTasks; drawProgress(); },
     get saving() { return writes > 0; }, close() { if (dialog.open) dialog.close(); } };
 }

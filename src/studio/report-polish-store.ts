@@ -12,6 +12,25 @@ import { resolveHubRoots } from './experiment-hub.ts';
 
 export type PolishSourceId = string;
 export type PolishReviewStatus = 'pending' | 'editing' | 'done';
+export type PolishKeywordKind = 'issue' | 'term' | 'logic' | 'concise';
+
+export interface PolishKeywordHighlight {
+  phrase: string;
+  kind: PolishKeywordKind;
+  reason?: string;
+}
+
+export interface PolishSlotAnnotation {
+  advice?: string;
+  highlights: Record<string, PolishKeywordHighlight[]>;
+}
+
+export interface PolishAnnotationsPack {
+  schema_version: number;
+  generated_by?: string;
+  updated_at: string;
+  slots: Record<string, PolishSlotAnnotation>;
+}
 
 export interface PolishAttachment {
   id: string;
@@ -50,12 +69,14 @@ export interface PolishSlotSource {
   suffix: string;
   original_tex: string;
   original_plain: string;
+  original_zh?: string;
 }
 
 export interface PolishVariantSlot {
   tex: string;
   plain: string;
   note: string;
+  zh?: string;
 }
 
 export interface PolishVariantPack {
@@ -109,6 +130,7 @@ export interface PolishWorkbenchPayload {
   slots: PolishSlotSource[];
   variant_order: string[];
   variants: Record<string, PolishVariantPack>;
+  annotations: PolishAnnotationsPack | null;
   state: Record<string, PolishSlotState>;
   revisions: PolishRevisionMeta[];
 }
@@ -132,16 +154,57 @@ const KNOWN_VARIANT_SPECS: { id: string; defaultName: string }[] = [
   { id: 'academic-humanizer', defaultName: '学术自然度润色 (academic-humanizer)' },
 ];
 
+function stripBalancedMacro(src: string, cmd: string): string {
+  const needle = `\\${cmd}{`;
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const idx = src.indexOf(needle, i);
+    if (idx === -1) {
+      out += src.slice(i);
+      break;
+    }
+    out += src.slice(i, idx);
+    let depth = 0;
+    let j = idx + needle.length - 1;
+    for (; j < src.length; j++) {
+      if (src[j] === '\\') {
+        j++;
+        continue;
+      }
+      if (src[j] === '{') depth++;
+      else if (src[j] === '}') {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+    if (depth === 0 && j < src.length) {
+      out += stripBalancedMacro(src.slice(idx + needle.length, j), cmd);
+      i = j + 1;
+    } else {
+      out += needle;
+      i = idx + needle.length;
+    }
+  }
+  return out;
+}
+
 export function texToReadable(tex: string): string {
   let s = tex ?? '';
+  s = s.replace(/\\IEEEPARstart\{([^{}]*)\}\{([^{}]*)\}/g, '$1$2');
   s = s.replace(/\\textbf\{\\color\{[^}]*\}([^}]*)\}/g, '$1');
+  s = stripBalancedMacro(s, 'rev');
   for (let i = 0; i < 3; i++) {
+    s = s.replace(/\\textcolor\{blue\}\{([^{}]*)\}/g, '$1');
     s = s.replace(/\\textbf\{([^{}]*)\}/g, '$1');
+    s = s.replace(/\\emph\{([^{}]*)\}/g, '$1');
   }
   s = s.replace(/\\textit\{([^}]*)\}/g, '$1');
+  s = s.replace(/\\textsc\{([^}]*)\}/g, '$1');
   s = s.replace(/\\mname\{([^}]*)\}/g, '`$1`');
   s = s.replace(/\\texttt\{([^}]*)\}/g, '`$1`');
-  s = s.replace(/\\%/g, '%').replace(/\\_/g, '_').replace(/\\#/g, '#');
+  s = s.replace(/\\cite\{([^}]+)\}/g, '[$1]');
+  s = s.replace(/\\%/g, '%').replace(/\\_/g, '_').replace(/\\#/g, '#').replace(/\\&/g, '&');
   s = s.replace(/~/g, ' ').replace(/--/g, '–');
   s = s
     .replace(/\$\\times\$/g, '×')
@@ -164,7 +227,58 @@ export function texToReadable(tex: string): string {
     'fig:b01_matrix': '9',
     'fig:v10_results': '10',
     'tab:v10_summary': '3',
+    'fig:APF-IM': '1',
+    'fig:dyim_arch': '2',
+    'fig:atif_module': '3',
+    'fig:dualstream_module': '4',
+    'fig:im_vq_module': '5',
+    'fig:cluster_mappo': '6',
+    'fig:scenarios': '7',
+    'fig:v13_mm6_curves': '8',
+    'fig:v13_mm6_box': '9',
+    'fig:v13_sym7_curves': '10',
+    'fig:v13_sym7_box': '11',
+    'fig:v13_asym6_curves': '12',
+    'fig:v13_asym6_box': '13',
+    'fig:v13_ab_curves': '14',
+    'fig:v13_ab_box': '15',
+    'fig:v13_pk7': '16',
+    'fig:v14_curves': '17',
+    'fig:v14_final': '18',
+    'fig:v14_pk': '19',
+    'fig:exp_mod12': '20',
+    'fig:exp_mod3': '21',
+    'fig:exp_mod4': '22',
+    'fig:exp_explore_ood': '23',
+    'fig:exp_state_action': '24',
+    'fig:mvp_evo': '21',
+    'fig:v11_v13_bench': '8',
+    'fig:v13_ab_pk': '14',
+    'fig:v13_mm6': '8--9',
+    'fig:v13_sym7': '10--11',
+    'fig:v13_asym6': '12--13',
+    'fig:v13_bot_sym7': '14',
+    'fig:v13_ab_sc2ba7': '14--15',
+    'tab:arch_evolution': 'I',
+    'tab:bench_overview': 'II',
+    'tab:v11_summary': 'III',
+    'tab:v13_mm6': 'IV',
+    'tab:v13_sc2ba': 'V',
+    'tab:v13_sc2ba_bot': 'VI',
+    'tab:v13_ablations': 'VII',
+    'tab:v13_pk': 'VIII',
+    'alg:dyim_training': '1',
+    'eq:im_kernel': '1',
+    'eq:bisim_loss': '2',
+    'eq:film_mod': '3',
+    'sec:intro': 'I',
+    'sec:related': 'II',
+    'sec:method': 'III',
+    'sec:setup': 'IV',
+    'sec:results': 'V',
+    'sec:conclusion': 'VI',
   };
+  s = s.replace(/\\eqref\{([^}]+)\}/g, (_, key: string) => `(${refMap[key] ?? key})`);
   s = s.replace(/\\ref\{([^}]+)\}/g, (_, key: string) => refMap[key] ?? key);
   return s.trim();
 }
@@ -333,6 +447,7 @@ function resolveProjectPaths(row: RegisteredProjectRow) {
     slotsSource: join(wbDir, 'slots_source.json'),
     templateTex: join(wbDir, 'template.tex'),
     variantsDir: join(wbDir, 'variants'),
+    annotationsPath: join(wbDir, 'annotations.json'),
     slotsDir: join(wbDir, 'slots'),
     dbPath: join(wbDir, 'polish_workbench.sqlite3'),
     activeJson: join(wbDir, 'active_selection.json'),
@@ -444,14 +559,15 @@ function readVariants(variantsDir: string, includeDefaultPlaceholders: boolean):
         model?: string;
         task_ref?: string;
         ingested_at?: string;
-        slots?: Record<string, { tex?: string; note?: string } | string>;
+        slots?: Record<string, { tex?: string; note?: string; zh?: string } | string>;
       };
       const slotsOut: Record<string, PolishVariantSlot> = {};
       for (const [sid, entry] of Object.entries(parsed.slots ?? {})) {
         const tex = typeof entry === 'string' ? entry.trim() : String(entry?.tex ?? '').trim();
         const note = typeof entry === 'string' ? '' : String(entry?.note ?? '').trim();
+        const zh = typeof entry === 'string' ? '' : String(entry?.zh ?? '').trim();
         if (!tex) continue;
-        slotsOut[sid] = { tex, plain: texToReadable(tex), note };
+        slotsOut[sid] = zh ? { tex, plain: texToReadable(tex), note, zh } : { tex, plain: texToReadable(tex), note };
       }
       out[id] = {
         skill_id: id,
@@ -612,7 +728,9 @@ function assembleDeterministicTex(
     const clean = (st?.final_tex ?? s.original_tex).trim();
     writeFileSync(join(paths.slotsDir, `${s.id}.tex`), `${clean}\n`, 'utf8');
     const marker = `%%SLOT:${s.id}%%`;
-    const block = `\n% === SLOT:${s.id}:START ===\n${clean}\n% === SLOT:${s.id}:END ===\n`;
+    const block = s.kind === 'sentence'
+      ? `% === SLOT:${s.id}:START ===\n${clean}\n% === SLOT:${s.id}:END ===`
+      : `\n% === SLOT:${s.id}:START ===\n${clean}\n% === SLOT:${s.id}:END ===\n`;
     tpl = tpl.replace(marker, block);
     activeDump[s.id] = st ?? {
       slot_id: s.id,
@@ -745,6 +863,7 @@ export function ingestPolishSlots(
       label?: string;
       kind?: string;
       original_tex?: string;
+      original_zh?: string;
       tex?: string;
       text?: string;
     }[];
@@ -766,6 +885,7 @@ export function ingestPolishSlots(
     seen.add(sid);
     const tex = String(raw.original_tex ?? raw.tex ?? raw.text ?? '').replace(/\r\n/g, '\n').trim();
     if (!tex) throw new Error(`槽位 ${sid} 正文不能为空。`);
+    const origZh = typeof raw.original_zh === 'string' ? raw.original_zh.trim() : '';
     normalized.push({
       id: sid,
       section: String(raw.section ?? '正文').trim().slice(0, 120) || '正文',
@@ -776,6 +896,7 @@ export function ingestPolishSlots(
       suffix: '',
       original_tex: tex,
       original_plain: texToReadable(tex),
+      ...(origZh ? { original_zh: origZh } : {}),
     });
   }
   mkdirSync(paths.wbDir, { recursive: true });
@@ -809,7 +930,7 @@ export function ingestPolishVariant(
     provider?: string;
     model?: string;
     task_ref?: string;
-    slots?: Record<string, { tex?: string; note?: string } | string>;
+    slots?: Record<string, { tex?: string; note?: string; zh?: string } | string>;
   },
 ): { payload: PolishWorkbenchPayload; skillId: string; ingestedSlots: number } {
   const row = getProjectRow(projectId);
@@ -821,13 +942,14 @@ export function ingestPolishVariant(
   if (!input.slots || typeof input.slots !== 'object' || Array.isArray(input.slots)) {
     throw new Error('请提供对象格式的 slots 映射（如 { "P01": { "tex": "...", "note": "..." } }）。');
   }
-  const cleaned: Record<string, { tex: string; note: string }> = {};
+  const cleaned: Record<string, { tex: string; note: string; zh?: string }> = {};
   for (const [sid, val] of Object.entries(input.slots)) {
     if (!SLOT_ID_RE.test(sid)) continue;
     const tex = (typeof val === 'string' ? val : String(val?.tex ?? '')).replace(/\r\n/g, '\n').trim();
     if (!tex) continue;
     const note = typeof val === 'string' ? '' : String(val?.note ?? '').trim().slice(0, 300);
-    cleaned[sid] = { tex, note };
+    const zh = typeof val === 'string' ? '' : String(val?.zh ?? '').trim();
+    cleaned[sid] = zh ? { tex, note, zh } : { tex, note };
   }
   const count = Object.keys(cleaned).length;
   if (count === 0) throw new Error('未解析到有效的段落润色内容。');
@@ -855,6 +977,92 @@ export function ingestPolishVariant(
   return { payload: loadPolishWorkbench(row.id), skillId, ingestedSlots: count };
 }
 
+const VALID_KEYWORD_KINDS = new Set<PolishKeywordKind>(['issue', 'term', 'logic', 'concise']);
+
+function sanitizeAnnotationSlots(rawSlots: unknown): Record<string, PolishSlotAnnotation> {
+  if (!rawSlots || typeof rawSlots !== 'object' || Array.isArray(rawSlots)) return {};
+  const cleaned: Record<string, PolishSlotAnnotation> = {};
+  for (const [sid, rawEntry] of Object.entries(rawSlots as Record<string, unknown>)) {
+    if (!SLOT_ID_RE.test(sid) || !rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
+    const entryObj = rawEntry as Record<string, unknown>;
+    const advice = typeof entryObj.advice === 'string' ? entryObj.advice.trim().slice(0, 260) : '';
+    const rawHighlights = entryObj.highlights;
+    const highlights: Record<string, PolishKeywordHighlight[]> = {};
+    if (rawHighlights && typeof rawHighlights === 'object' && !Array.isArray(rawHighlights)) {
+      for (const [srcId, rawList] of Object.entries(rawHighlights as Record<string, unknown>)) {
+        if (!Array.isArray(rawList)) continue;
+        const cleanList: PolishKeywordHighlight[] = [];
+        for (const item of rawList.slice(0, 12)) {
+          if (!item || typeof item !== 'object') continue;
+          const obj = item as Record<string, unknown>;
+          const phrase = String(obj.phrase ?? '').trim().slice(0, 120);
+          if (phrase.length < 2) continue;
+          const rawKind = String(obj.kind ?? 'term').trim().toLowerCase() as PolishKeywordKind;
+          const kind: PolishKeywordKind = VALID_KEYWORD_KINDS.has(rawKind) ? rawKind : 'term';
+          const reason = typeof obj.reason === 'string' && obj.reason.trim() ? obj.reason.trim().slice(0, 180) : undefined;
+          cleanList.push(reason ? { phrase, kind, reason } : { phrase, kind });
+        }
+        if (cleanList.length > 0) highlights[srcId] = cleanList;
+      }
+    }
+    if (advice || Object.keys(highlights).length > 0) {
+      cleaned[sid] = advice ? { advice, highlights } : { highlights };
+    }
+  }
+  return cleaned;
+}
+
+function readAnnotations(annotationsPath: string): PolishAnnotationsPack | null {
+  if (!existsSync(annotationsPath)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(annotationsPath, 'utf8')) as Record<string, unknown>;
+    const rawSlots = raw.slots && typeof raw.slots === 'object' && !Array.isArray(raw.slots) ? raw.slots : raw;
+    const slots = sanitizeAnnotationSlots(rawSlots);
+    if (Object.keys(slots).length === 0) return null;
+    return {
+      schema_version: Number(raw.schema_version) || 1,
+      generated_by: typeof raw.generated_by === 'string' ? raw.generated_by.slice(0, 80) : undefined,
+      updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : new Date().toISOString(),
+      slots,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function ingestPolishAnnotations(
+  projectId: string,
+  input: {
+    generated_by?: string;
+    slots?: Record<string, unknown>;
+  } & Record<string, unknown>,
+): { payload: PolishWorkbenchPayload; annotatedSlots: number } {
+  const row = getProjectRow(projectId);
+  const paths = resolveProjectPaths(row);
+  const rawSlots = input.slots && typeof input.slots === 'object' && !Array.isArray(input.slots) ? input.slots : input;
+  const cleaned = sanitizeAnnotationSlots(rawSlots);
+  const count = Object.keys(cleaned).length;
+  if (count === 0) {
+    throw new Error('未解析到有效的关键字标注（需提供 slots 映射，如 { "slots": { "P01": { "advice": "...", "highlights": { ... } } } }）。');
+  }
+  mkdirSync(paths.wbDir, { recursive: true });
+  const now = new Date().toISOString();
+  const pack: PolishAnnotationsPack = {
+    schema_version: 1,
+    generated_by: typeof input.generated_by === 'string' ? input.generated_by.trim().slice(0, 80) : 'external-llm',
+    updated_at: now,
+    slots: cleaned,
+  };
+  writeFileSync(paths.annotationsPath, JSON.stringify(pack, null, 2), 'utf8');
+  const reg = openRegistryDb();
+  try {
+    reg.prepare('UPDATE polish_projects SET updated_at = ? WHERE id = ?').run(now, row.id);
+  } finally {
+    reg.close();
+  }
+  return { payload: loadPolishWorkbench(row.id), annotatedSlots: count };
+}
+
 export function readPolishOutputFile(projectId: string, kind: 'tex' | 'pdf'): { bytes: Buffer; filename: string; contentType: string } | null {
   const row = getProjectRow(projectId);
   const paths = resolveProjectPaths(row);
@@ -872,6 +1080,7 @@ export function loadPolishWorkbench(projectId?: string | null): PolishWorkbenchP
   const paths = resolveProjectPaths(row);
   const src = readSource(paths.slotsSource, row.id, row.title);
   const { order: variantOrder, variants } = readVariants(paths.variantsDir, row.id === DEFAULT_POLISH_PROJECT_ID);
+  const annotations = readAnnotations(paths.annotationsPath);
   const state: Record<string, PolishSlotState> = {};
   const revisions: PolishRevisionMeta[] = [];
 
@@ -963,6 +1172,7 @@ export function loadPolishWorkbench(projectId?: string | null): PolishWorkbenchP
     slots: src.slots,
     variant_order: variantOrder,
     variants,
+    annotations,
     state,
     revisions,
   };
@@ -983,7 +1193,9 @@ function summarizeSelections(stateMap: Record<string, PolishSlotState>): string 
     original: '原文',
     'zh-academic-paraphraser': '降重',
     'anti-defensive-writing': '去防御',
+    'anti-defensive-writing-en': '去防御(EN)',
     'academic-humanizer': '自然度',
+    'ieee-journal-synthesis': 'IEEE综合',
   };
   const parts: string[] = [`已完成 ${doneCount}`];
   if (editingCount > 0) parts.push(`处理中 ${editingCount}`);

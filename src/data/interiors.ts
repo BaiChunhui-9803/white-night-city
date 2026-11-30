@@ -24,7 +24,7 @@ export interface Room {
   slug: string;
   title: string;
   description: string;
-  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'authorization' | 'biweekly' | 'module-catalog' | 'companion' | 'experiment-console' | 'roadmaps' | 'report-builder' | 'polish-workbench' | 'reserved';
+  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'authorization' | 'biweekly' | 'module-catalog' | 'network' | 'camera' | 'companion' | 'experiment-console' | 'roadmaps' | 'report-builder' | 'polish-workbench' | 'reserved';
   entries: TimelineEntry[];
   stage: ConstructionStage;
 }
@@ -48,6 +48,8 @@ export interface ScenePath {
   room?: string;
 }
 
+export const networkScene = { building: 'creations', floor: 'network', room: 'monitor' } as const;
+export const cameraScene = { building: 'creations', floor: 'network', room: 'camera' } as const;
 export const agencyScene = { building: 'creations', floor: 'services', room: 'agency' } as const;
 export const authorizationScene = { building: 'creations', floor: 'services', room: 'authorization' } as const;
 export const biweeklyScene = { building: 'creations', floor: 'services', room: 'biweekly' } as const;
@@ -65,6 +67,12 @@ export function parseSceneHash(hash: string): ScenePath | null {
   const building = buildingIdForSlug(slug);
   if (!building || extra !== undefined || (!floor && room)) return null;
   if (!floor) return entryScene(building);
+  if (building === networkScene.building && (floor === 'records' || floor === networkScene.floor)) {
+    if (!room) return { building, floor: networkScene.floor };
+    if (room === 'archive' || room === 'network' || room === networkScene.room) return networkScene;
+    if (room === cameraScene.room) return cameraScene;
+    return { building, floor: networkScene.floor, room };
+  }
   if (building === agencyScene.building && floor === 'skills' && room === agencyScene.room) return agencyScene;
   if (building === agencyScene.building && floor === 'skills' && room === 'antigravity') return { building, floor, room: 'codex' };
   if (building === panelScene.building && floor === panelScene.floor && room === 'panel') return panelScene;

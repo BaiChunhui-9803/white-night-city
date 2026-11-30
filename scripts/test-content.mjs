@@ -21,12 +21,14 @@ import { moduleReportTex } from '../src/studio/module-report-export.ts';
 import { buildExperimentHub } from '../src/studio/experiment-hub.ts';
 import {
   createPolishProject,
+  ingestPolishAnnotations,
   ingestPolishSlots,
   ingestPolishVariant,
   loadPolishWorkbench,
   savePolishSelections,
   updatePolishProjectAttachments,
 } from '../src/studio/report-polish-store.ts';
+import { buildSlotMultiSkillDiff, renderKeywordHighlightsHtml } from '../src/studio/report-polish-diff.ts';
 
 const scratch = resolve('work');
 mkdirSync(scratch, { recursive: true });
@@ -147,12 +149,17 @@ const pendingRanked = rankRepositoryActivity(pendingSamples, {}, new Map(), Date
   .filter(({ activeRank }) => activeRank !== undefined).sort((a, b) => a.activeRank - b.activeRank).map(({ name }) => name);
 assert.deepEqual(pendingRanked, ['dirty-local', 'clean-recent'], 'Local uncommitted and unpushed work boosts active ranking.');
 assert.ok(experimentPanelTimeline(catalog).some(({ id }) => id === 'sc2ba-lab'));
+assert.ok(experimentPanelTimeline(catalog).some(({ id }) => id === 'dyim-chrl-v2'));
 const hrlHub = buildExperimentHub('hrl-imcbs-state-encoding');
 const sc2baHub = buildExperimentHub('sc2ba-lab');
+const dyimHub = buildExperimentHub('dyim-chrl-v2');
 assert.equal(hrlHub.projectId, 'hrl-imcbs-state-encoding');
 assert.ok(hrlHub.batches.length >= 2);
 assert.equal(sc2baHub.projectId, 'sc2ba-lab');
 assert.ok(sc2baHub.batches.length >= 6);
+assert.equal(dyimHub.projectId, 'dyim-chrl-v2');
+assert.equal(dyimHub.repository, 'BaiChunhui-9803/SC2BA');
+assert.ok(dyimHub.batches.length >= 4);
 const b06 = sc2baHub.batches.find((b) => b.code === 'B06');
 assert.ok(b06 && b06.records[0]?.roadmapBoard, 'SC2BA hub exposes B06 Route A master roadmap board.');
 assert.ok(b06.records[0].roadmapBoard.nodes.length >= 14);
@@ -529,8 +536,9 @@ assert.deepEqual(cabinet.floors[0].rooms.map((room) => room.slug), ['city-walks'
 assert.ok(initial.records.every((building) => building.floors.every((floor) => floor.rooms.length > 0)));
 const workshop = initial.records.find((building) => building.id === 'creations');
 assert.deepEqual(workshop.floors.map(({ slug, title }) => [slug, title]), [
-  ['records', 'Personal projects'], ['skills', 'Agent skills'], ['services', 'Site services'],
+  ['network', 'Network'], ['skills', 'Agent skills'], ['services', 'Site services'],
 ]);
+assert.deepEqual(workshop.floors[0].rooms.map(({ slug, kind }) => [slug, kind]), [['monitor', 'network'], ['camera', 'camera']]);
 assert.equal(workshop.floors[1].rooms[0].kind, 'skills');
 assert.deepEqual(workshop.floors[2].rooms.map(({ slug, kind }) => [slug, kind]), [
   ['agency', 'agency'], ['biweekly', 'biweekly'], ['modules', 'module-catalog'], ['authorization', 'authorization'],
@@ -581,6 +589,8 @@ for (const building of readCity().records) {
 }
 assert.equal(registered.get('#studio/services/modules').access, 'Local');
 assert.equal(registered.get('#studio/services/authorization').access, 'Local');
+assert.equal(registered.get('#studio/network/monitor').access, 'Local');
+assert.equal(registered.get('#studio/network/camera').access, 'Local');
 assert.equal(registered.get('#cabinet/places/city-walks').updated.label, 'Last saved entry');
 const reportingPeriod = catalogue.periods[0];
 const agendaTitle = '研究进度 50% & \\\\{核对}';
@@ -601,6 +611,9 @@ try {
     DELETE FROM buildings WHERE id = 'writing';
     UPDATE floors SET title = 'Records' WHERE building_id = 'projects' AND slug = 'records';
     UPDATE floors SET title = 'My field notes' WHERE building_id = 'notes' AND slug = 'records';
+    UPDATE floors SET slug = 'records', title = 'Personal projects' WHERE building_id = 'creations' AND slug = 'network';
+    DELETE FROM rooms WHERE workspace = 'camera';
+    UPDATE rooms SET slug = 'archive', title = 'Personal creations', workspace = NULL WHERE workspace = 'network';
     DELETE FROM rooms WHERE workspace IN ('module-catalog','report-builder','authorization');
     PRAGMA user_version = 11;
   `);
@@ -610,6 +623,10 @@ try {
   assert.equal(renamed.find(({ id }) => id === 'writing').floors[0].rooms[0].kind, 'roadmaps');
   assert.equal(renamed.find(({ id }) => id === 'writing').floors[1].slug, 'polishing');
   assert.equal(renamed.find(({ id }) => id === 'writing').floors[1].rooms[0].kind, 'polish-workbench');
+  assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].slug, 'network');
+  assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].title, 'Network');
+  assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].rooms[0].kind, 'network');
+  assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].rooms[1].kind, 'camera');
   assert.throws(() => db.prepare('INSERT INTO timeline_entries (room_id, occurred_on, title, body) VALUES (?,?,?,?)').run(999, input.date, 'Orphan', ''), /FOREIGN KEY/);
   const archive = db.prepare(`SELECT r.id, r.floor_id FROM rooms r JOIN floors f ON r.floor_id = f.id
     WHERE f.building_id = 'projects' AND f.slug = 'records' AND r.slug = 'archive'`).get();
@@ -618,7 +635,7 @@ try {
     VALUES (?,'panel',1,'Panel','','record','panels','complete')`).run(archive.floor_id);
   const entry = db.prepare('INSERT INTO timeline_entries (room_id, occurred_on, title, body) VALUES (?,?,?,?)')
     .run(room.lastInsertRowid, input.date, 'Legacy panel entry', '');
-  db.exec("DELETE FROM buildings WHERE id = 'writing'; DELETE FROM rooms WHERE workspace IN ('biweekly','module-catalog','authorization'); PRAGMA user_version = 7");
+  db.exec("DELETE FROM buildings WHERE id = 'writing'; UPDATE floors SET slug = 'records', title = 'Personal projects' WHERE building_id = 'creations' AND slug = 'network'; DELETE FROM rooms WHERE workspace = 'camera'; UPDATE rooms SET slug = 'archive', title = 'Personal creations', workspace = NULL WHERE workspace = 'network'; DELETE FROM rooms WHERE workspace IN ('biweekly','module-catalog','authorization'); PRAGMA user_version = 7");
   const merged = readCity().records.find(({ id }) => id === 'projects').floors[0];
   assert.deepEqual(merged.rooms.map(({ slug }) => slug), ['archive', 'servers']);
   assert.equal(db.prepare('SELECT room_id FROM timeline_entries WHERE id = ?').get(entry.lastInsertRowid).room_id, archive.id);
@@ -663,5 +680,39 @@ const reloadedPolish = loadPolishWorkbench('unit-test-paper');
 assert.equal(reloadedPolish.state.P01.final_tex, 'Edited final text 50\\%.');
 assert.equal(reloadedPolish.state.P01.review_status, 'done');
 assert.equal(reloadedPolish.revisions.length, 1);
+
+const multiDiff = buildSlotMultiSkillDiff(
+  '在原有框架中，\\mname{im-hash} 采用简单哈希。经系统诊断与大样本复测，其性能达到 50\\%。',
+  [
+    { id: 'para', label: '通俗降重', tex: '在原有框架当中，\\mname{im-hash} 选用简单哈希。结合诊断与复测结果，其性能达到 50\\%。' },
+    { id: 'human', label: '学术自然度', tex: '在原有框架中，\\mname{im-hash} 采用哈希编码。结合复测结果，其性能达到 50\\%。' },
+  ],
+);
+assert.equal(multiDiff.sentenceCount, 2);
+assert.ok(multiDiff.originalHtml.includes('data-sent-idx="0"') && multiDiff.originalHtml.includes('data-sent-idx="1"'));
+assert.ok(multiDiff.originalHtml.includes('pw-orig-hot'), 'Original card highlights phrases edited by multiple skills');
+assert.ok(multiDiff.variantsHtml.para.includes('pw-diff-rep'), 'Paraphraser card highlights key replacements');
+assert.ok(multiDiff.variantsHtml.human.includes('pw-diff-del'), 'Humanizer card marks deleted AI fluff');
+assert.ok(multiDiff.variantsHtml.para.includes('<code>im-hash</code>') && multiDiff.variantsHtml.para.includes('50%'), 'LaTeX macros and numbers remain intact');
+
+const annIngested = ingestPolishAnnotations('unit-test-paper', {
+  generated_by: 'test-llm',
+  slots: {
+    P01: {
+      advice: 'Recommend polished version for clarity.',
+      highlights: {
+        original: [{ phrase: 'Original text', kind: 'issue', reason: 'Too generic' }],
+        'external-llm-polish': [{ phrase: 'Polished text', kind: 'term', reason: 'Crisper wording' }],
+      },
+    },
+  },
+});
+assert.equal(annIngested.annotatedSlots, 1);
+assert.equal(loadPolishWorkbench('unit-test-paper').annotations?.slots.P01?.advice, 'Recommend polished version for clarity.');
+const kwHtml = renderKeywordHighlightsHtml(
+  '在原有框架中，\\mname{im-hash} 存在\\textbf{本质缺陷}。',
+  [{ phrase: '本质缺陷', kind: 'issue', reason: '过于笼统' }],
+);
+assert.ok(kwHtml.includes('class="pw-kw"') && kwHtml.includes('data-kw-kind="issue"') && !kwHtml.includes('<del'));
 
 console.log('Content tests passed: building–floor–room links, persisted photos, room boundaries, dates, upload validation, and content versions.');

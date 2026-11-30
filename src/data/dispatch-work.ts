@@ -5,7 +5,7 @@ export const workWeights = { work: .8, off: .2 } as const;
 export interface WorkTurn {
   conversationId: string;
   title: string;
-  category: TaskCategory;
+  category: TaskCategory | null;
   started: number;
   ended: number;
   exchanges: number;
@@ -36,5 +36,6 @@ export interface WorkReport {
   conversationShares: Record<string, number>;
   days: WorkDay[];
   conversationTitles: Record<string, string>;
+  pendingConversationIds: string[];
   missingHolidayYear: boolean;
 }

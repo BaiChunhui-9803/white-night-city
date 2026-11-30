@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>White Night City · Clash Bridge</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <span id="conn-dot" class="dot" data-state="off"></span>
+        <div class="brand-text">
+          <h1>Clash Bridge</h1>
+          <p id="conn-sub" class="sub">正在连接本地 White Night City…</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="theme-btn" class="btn btn-icon" type="button" title="切换浅色 / 深色模式" aria-label="切换浅色或深色主题">☀</button>
+        <button id="refresh-btn" class="btn btn-xs" type="button" title="刷新实时状态">刷新</button>
+        <a id="open-city-btn" class="btn btn-xs btn-gold" href="http://127.0.0.1:4321/#studio/network/monitor" target="_blank" rel="noreferrer">监控台</a>
+      </div>
+    </header>
+
+    <main id="main-view" class="view-stack">
+      <!-- 1. Clash 路由模式（保持顶部经典三段式切换） -->
+      <section class="card card-compact">
+        <div class="row-between">
+          <span class="label">CLASH 路由模式</span>
+          <span id="tun-badge" class="chip">TUN: —</span>
+        </div>
+        <div class="seg-group" role="group" aria-label="Clash 模式">
+          <button class="seg-btn" data-mode="rule" type="button">规则 Rule</button>
+          <button class="seg-btn" data-mode="global" type="button">全局 Global</button>
+          <button class="seg-btn" data-mode="direct" type="button">直连 Direct</button>
+        </div>
+      </section>
+
+      <!-- 2. 当前站点实时路由 + 规则集收录引导 -->
+      <section id="tab-card" class="card">
+        <div class="route-hero" id="route-hero" data-tone="muted">
+          <div class="route-hero-top">
+            <span id="route-state-pill" class="route-pill" data-tone="muted">检测中</span>
+            <span id="host-display" class="host-title" title="">—</span>
+          </div>
+          <div class="route-hero-sub">
+            <span id="route-exit-text" class="route-exit">正在读取当前站点实际出口…</span>
+            <span id="route-live-tag" class="live-tag" hidden>进行中</span>
+          </div>
+        </div>
+
+        <div class="ruleset-box" id="ruleset-box" data-included="false">
+          <div class="ruleset-row">
+            <span id="ruleset-badge" class="rs-badge" data-tone="muted">未收录</span>
+            <span id="ruleset-summary" class="ruleset-text">正在检查动态规则集收录情况…</span>
+          </div>
+          <div class="ruleset-row ruleset-row-sub">
+            <span class="rs-key">命中规则</span>
+            <span id="rule-hit-text" class="ruleset-text-muted">—</span>
+          </div>
+        </div>
+
+        <div id="scope-row" class="scope-row" hidden>
+          <span class="scope-label">规则作用范围</span>
+          <div id="scope-toggle" class="mini-seg" role="group" aria-label="域名范围">
+            <button id="scope-root" class="mini-btn" type="button">主域名</button>
+            <button id="scope-exact" class="mini-btn" type="button">仅当前主机</button>
+          </div>
+        </div>
+
+        <div id="route-actions" class="route-grid" data-cols="2">
+          <button id="btn-direct" class="btn btn-direct" type="button">
+            <span class="btn-title">+ 加入直连规则集</span>
+            <small id="direct-sub">wnc_direct · DIRECT</small>
+          </button>
+          <button id="btn-proxy" class="btn btn-proxy" type="button">
+            <span class="btn-title">+ 加入代理规则集</span>
+            <small id="proxy-group-sub">wnc_proxy · Proxy</small>
+          </button>
+          <button id="btn-default" class="btn btn-remove" type="button" hidden>
+            <span class="btn-title">移出规则集</span>
+            <small>恢复 Clash 默认</small>
+          </button>
+        </div>
+
+        <div class="option-bar">
+          <label class="check-row" title="切换规则后断开当前域名已有连接，避免旧连接沿用旧线路">
+            <input id="close-existing" type="checkbox" checked />
+            <span>切换时断开旧连接</span>
+          </label>
+          <span id="hotreload-pill" class="chip" data-tone="muted">热重载检查中</span>
+        </div>
+      </section>
+
+      <!-- 3. 策略组与节点切换（精简紧凑无折行） -->
+      <section id="groups-card" class="card card-compact">
+        <div class="row-between">
+          <span class="label">策略组与出口节点</span>
+          <span id="speed-text" class="mono-dim">↑ 0 B/s · ↓ 0 B/s</span>
+        </div>
+        <div id="groups-list" class="groups-list"></div>
+      </section>
+    </main>
+
+    <!-- 规则集管理抽屉视图（同尺寸内切，绝不撑开弹窗出现滚动条） -->
+    <section id="rules-view" class="card rules-view" hidden>
+      <div class="row-between">
+        <div class="rules-head-left">
+          <button id="rules-back-btn" class="btn btn-xs" type="button">← 返回</button>
+          <span class="label">已收录域名规则 (<span id="rules-total-head">0</span>)</span>
+        </div>
+        <div class="mini-seg" role="group" aria-label="规则过滤">
+          <button class="mini-btn rules-filter-btn" data-filter="all" aria-pressed="true" type="button">全部</button>
+          <button class="mini-btn rules-filter-btn" data-filter="direct" aria-pressed="false" type="button">直连</button>
+          <button class="mini-btn rules-filter-btn" data-filter="proxy" aria-pressed="false" type="button">代理</button>
+        </div>
+      </div>
+      <div id="rules-list" class="rules-list"></div>
+    </section>
+
+    <footer class="footer">
+      <div class="footer-row">
+        <span id="status-msg" class="status-msg" role="status" title=""></span>
+        <div class="footer-actions">
+          <button id="open-rules-btn" class="btn btn-xs" type="button">规则集 (0)</button>
+          <button id="reload-providers-btn" class="btn btn-xs" type="button" title="向 Mihomo 立即重载 wnc_direct / wnc_proxy">热重载</button>
+          <button id="reload-tab-btn" class="btn btn-xs" type="button" title="刷新当前标签页使新线路立即生效">刷新页</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

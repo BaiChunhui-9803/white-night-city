@@ -24,9 +24,9 @@ interface Turn {
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const recordTypes = /"(?:session_meta|turn_context|task_started|task_complete|turn_aborted|item_completed|user_message|token_usage_record|token_count)"/;
 const turnEvents = new Set(['task_started', 'task_complete', 'turn_aborted', 'item_completed', 'user_message', 'token_usage_record', 'token_count']);
-const exampleGroups: Record<string, { title: string; category: TaskCategory }> = {
-  '01a1eb6e-4e8f-7d02-a459-636f8ddcd015': { title: '个人主页 + mini 游戏问题集平台', category: 'minigame' },
-  '01a1e774-f12a-74b2-964a-714f27639f21': { title: '白夜城个人主页', category: 'misc' },
+const exampleTitles: Record<string, string> = {
+  '01a1eb6e-4e8f-7d02-a459-636f8ddcd015': '个人主页 + mini 游戏问题集平台',
+  '01a1e774-f12a-74b2-964a-714f27639f21': '白夜城个人主页',
 };
 const obj = (value: unknown): Obj => value && typeof value === 'object' ? value as Obj : {};
 const idOf = (value: unknown) => typeof value === 'string' && uuid.test(value) ? value.toLowerCase() : '';
@@ -144,13 +144,9 @@ function parentTask(id: string, parents: Map<string, string>) {
   return current;
 }
 
-export function taskMetadata(id: string, source?: { title: string; cwd: string }, providerLabel = 'Codex'): { title: string; category: TaskCategory } {
-  if (exampleGroups[id]) return exampleGroups[id];
-  const title = safeThreadTitle(source?.title ?? '') || (providerLabel + ' task ' + id.slice(-6));
-  const clue = title + ' ' + (source?.cwd ?? '');
-  const category = /副业|side[\s_-]*projects?|mini[\s_-]*game|mini\s*游戏|小游戏|问题集平台/i.test(clue) ? 'minigame'
-    : /课题|科研|论文|消融|文献|manuscript|paper\b|ablation|research/i.test(clue) ? 'research' : 'misc';
-  return { title, category };
+export function taskMetadata(id: string, source?: { title: string; cwd: string }, providerLabel = 'Codex'): { title: string; category: TaskCategory | null } {
+  const title = exampleTitles[id] ?? (safeThreadTitle(source?.title ?? '') || (providerLabel + ' task ' + id.slice(-6)));
+  return { title, category: null };
 }
 
 interface ScanCoverage { size: number; modified: number; from: number; until: number; partial: boolean; }
@@ -179,7 +175,7 @@ export async function syncDispatchCodex(dates: Dates, automatic = false): Promis
     const { files, limited } = logsSince(new Date(from));
     const { titles, parents } = readTaskIndex();
     const metrics: TurnMetric[] = [];
-    const labels = new Map<string, { title: string; category: TaskCategory }>();
+    const labels = new Map<string, { title: string; category: TaskCategory | null }>();
     const scanned = new Map<string, ScanCoverage>();
     let partial = limited, inspected = 0;
     let cap = 768 * 1024 * 1024;

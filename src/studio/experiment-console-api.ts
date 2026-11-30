@@ -4,12 +4,15 @@ import {
   linkExperiment, organizeExperiments, readExperimentBoard, restoreExperiment, submitExperiment, validateExperimentProject, validateExperimentSubmission,
 } from './experiment-console';
 import {
+  normalizeDistributedBatchId,
   readDistributedBoard,
   releaseGpuHold,
+  repairBlockedBatch,
   reportDistributedArm,
   requestGpuHold,
   retryBlockedArm,
   saveDistributedConfig,
+  syncCpuBatchFromServer,
   syncGpuHold,
 } from './experiment-distributed-store';
 import { experimentServerId } from './experiment-console-config';
@@ -99,6 +102,19 @@ export const POST: APIRoute = async (context) => {
     if (action === 'distributed-config') {
       const cfg = saveDistributedConfig(data ?? {});
       return json({ ok: true, config: cfg, distributed: readDistributedBoard(cfg.batch_id) });
+    }
+    if (action === 'distributed-sync-cpu') {
+      const targetBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v14_dyim_v3');
+      const syncBatch = targetBatch === 'v14_dyim_v3'
+        ? 'v14_dyim_v3'
+        : targetBatch === 'v12_dyim_v2' ? 'v12_dyim_v2' : 'v13_dyim_scale';
+      const synced = await syncCpuBatchFromServer(syncBatch);
+      return json({ ...synced, batch_id: syncBatch, distributed: readDistributedBoard(syncBatch) });
+    }
+    if (action === 'distributed-repair-blocked') {
+      const targetBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v14_dyim_v3');
+      const repair = await repairBlockedBatch(targetBatch);
+      return json({ ...repair, distributed: readDistributedBoard(targetBatch) });
     }
 
     const server = data?.server === undefined ? undefined : identifier(data.server, experimentServerId);

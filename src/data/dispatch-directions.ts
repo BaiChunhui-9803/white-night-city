@@ -42,7 +42,7 @@ export interface ConversationQAPage {
 }
 
 export const directionColors = ['#7bd8c1', '#e79cda', '#a8ca78', '#f0ac75', '#9b9ce9', '#e391a3', '#70bfd9', '#d0be82'];
-export const unassignedColor = '#74838a';
+export const unassignedColor = '#e26a63';
 
 export type ShareSegment = { name: string; color: string; share: number };
 export type DirectionSummary = ReturnType<typeof summarizeDirections>;
@@ -64,17 +64,26 @@ export function summarizeDirections(tasks: readonly TaskStats[], palette: readon
   { shares, basis }: Pick<DirectionReport, 'shares' | 'basis'>) {
   const carrying = new Set(tasks.map(({ directionId }) => directionId));
   const assigned = tasks.filter(({ directionId }) => directionId).length;
+  const unassigned = tasks.length - assigned;
   const visible = [...palette, ...directions.filter(({ id }) => carrying.has(id) && !palette.some((item) => item.id === id))];
   const totals = new Map(visible.map(({ id }) => [id, 0]));
-  let rest = 0;
+  let assignedShare = 0;
+  let unassignedShare = 0;
   for (const { id, directionId } of tasks) {
     const share = shares[id] ?? 0;
-    if (directionId && totals.has(directionId)) totals.set(directionId, totals.get(directionId)! + share);
-    else rest += share;
+    if (directionId && totals.has(directionId)) {
+      totals.set(directionId, totals.get(directionId)! + share);
+      assignedShare += share;
+    } else {
+      unassignedShare += share;
+    }
   }
-  const segments: ShareSegment[] = visible.map(({ id, name, color }) => ({ name, color, share: totals.get(id) ?? 0 }));
-  if (rest > 0 || assigned < tasks.length) segments.push({ name: 'Unassigned', color: unassignedColor, share: rest });
-  return { segments, assigned, total: tasks.length, basis };
+  const segments: ShareSegment[] = visible.map(({ id, name, color }) => ({
+    name,
+    color,
+    share: assignedShare > 0 ? (totals.get(id) ?? 0) / assignedShare : 0,
+  }));
+  return { segments, assigned, unassigned, unassignedShare, total: tasks.length, basis };
 }
 
 const percent = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 });

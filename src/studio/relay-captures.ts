@@ -1,5 +1,5 @@
 import { attendanceDuration, attendanceShifts, attendanceWeekDays, attendanceWeekRanges, type AttendanceReport } from '../data/attendance';
-import { categories, dayMilliseconds, type Dates, type GitHubCalendar, type Metric, type TaskCategory, type TaskStats } from '../data/dispatch';
+import { categories, dayMilliseconds, pendingCategoryColor, pendingCategoryLabel, type Dates, type GitHubCalendar, type Metric, type TaskCategory, type TaskStats } from '../data/dispatch';
 import { sharePercentages, type DirectionSummary, type ShareSegment } from '../data/dispatch-directions';
 import type { WorkReport } from '../data/dispatch-work';
 import type { ReportSection } from '../data/module-catalog';
@@ -71,17 +71,20 @@ async function codexOverview(tasks: TaskStats[], work: WorkReport, directions: D
     }
     for (const radius of [57, 81]) arc(radius, 0, Math.PI * 2, '#e7eeec', 17);
     let angle = -Math.PI / 2;
-    for (const id of categoryIds) {
-      const group = tasks.filter((task) => task.category === id && task[metric] > 0);
+    const rings: { title: string; color: string; group: TaskStats[] }[] = [
+      { title: pendingCategoryLabel, color: pendingCategoryColor, group: tasks.filter((task) => task.category === null && task[metric] > 0) },
+      ...categoryIds.map((id) => ({ title: categories[id].title, color: categories[id].color, group: tasks.filter((task) => task.category === id && task[metric] > 0) })),
+    ];
+    for (const { color, group } of rings) {
       const sum = total(group, metric);
       if (!sum) continue;
       const end = angle + sum / amount * Math.PI * 2;
-      arc(57, angle, end, categories[id].color, 17);
+      arc(57, angle, end, color, 17);
       let cursor = angle;
       for (const [part, task] of group.entries()) {
         const next = cursor + task[metric] / amount * Math.PI * 2;
         ctx.globalAlpha = .92 - part % 4 * .15;
-        arc(81, cursor, next, categories[id].color, 17);
+        arc(81, cursor, next, color, 17);
         ctx.globalAlpha = 1;
         cursor = next;
       }

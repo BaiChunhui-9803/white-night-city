@@ -29,6 +29,50 @@ function pct(part: number, total: number): string {
   return ((part / total) * 100).toFixed(1) + '%';
 }
 
+function formatDurationZh(totalSeconds: number | null | undefined): string {
+  if (totalSeconds === null || totalSeconds === undefined || !Number.isFinite(totalSeconds)) return '—';
+  const sec = Math.max(0, Math.round(totalSeconds));
+  if (sec < 60) return `${sec}秒`;
+  const days = Math.floor(sec / 86400);
+  const hours = Math.floor((sec % 86400) / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const remSec = sec % 60;
+  if (days > 0) return `${days}天 ${hours}小时 ${mins}分`;
+  if (hours > 0) return `${hours}小时 ${mins}分`;
+  return remSec > 0 && mins < 10 ? `${mins}分 ${remSec}秒` : `${mins}分钟`;
+}
+
+function formatClockZh(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '—';
+  const dt = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+}
+
+function formatVersionEtaShort(timing: DistributedBoardPayload['timing'], driftSec: number): string {
+  if (timing.status === 'completed') {
+    return timing.last_activity_at ? `已完成 (${formatClockZh(timing.last_activity_at)})` : '已完成';
+  }
+  if (timing.status === 'not_started') {
+    return timing.estimated_remaining_seconds !== null
+      ? `未启动 · 约 ${formatDurationZh(timing.estimated_remaining_seconds)}`
+      : '未启动';
+  }
+  if (timing.status === 'paused') {
+    return timing.estimated_remaining_seconds !== null
+      ? `暂停 · 续跑约 ${formatDurationZh(timing.estimated_remaining_seconds)}`
+      : '已暂停';
+  }
+  const rem = timing.estimated_remaining_seconds !== null
+    ? Math.max(0, timing.estimated_remaining_seconds - driftSec)
+    : null;
+  if (rem === null) return '估算中…';
+  const finishStr = timing.estimated_finish_at ? ` · ${formatClockZh(timing.estimated_finish_at)}` : '';
+  return `剩约 ${formatDurationZh(rem)}${finishStr}`;
+}
+
 export interface DistributedBoardHandle {
   view: HTMLElement;
   refresh: (batch?: DistributedBatchId) => Promise<void>;
@@ -38,6 +82,150 @@ export interface DistributedBoardHandle {
   destroy: () => void;
 }
 
+type MatrixViewMode = 'device' | 'flat';
+
+interface DeviceBucket {
+  key: string;
+  filterToken: string;
+  kind: 'gpu' | 'cpu' | 'queued';
+  badge: string;
+  title: string;
+  subtitle: string;
+  order: number;
+  arms: DistributedArmItem[];
+  counts: { running: number; blocked: number; completed: number; queued: number };
+}
+
+const MATRIX_VIEW_STORAGE_KEY = 'wnc-dist-matrix-view';
+
+function loadMatrixViewMode(): MatrixViewMode {
+  try {
+    const raw = window.localStorage.getItem(MATRIX_VIEW_STORAGE_KEY);
+    if (raw === 'flat' || raw === 'device') return raw;
+  } catch {
+    // ignore storage restriction
+  }
+  return 'device';
+}
+
+function saveMatrixViewMode(mode: MatrixViewMode): void {
+  try {
+    window.localStorage.setItem(MATRIX_VIEW_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+function classifyArmDevice(arm: DistributedArmItem): Omit<DeviceBucket, 'arms' | 'counts'> {
+  const host = arm.host_id ?? '';
+  if (arm.gpu !== null && Number.isInteger(arm.gpu)) {
+    const isLocal = host === 'local-win';
+    return {
+      key: isLocal ? `local-gpu-${arm.gpu}` : `gpu-${arm.gpu}`,
+      filterToken: isLocal ? `dev:local-gpu:${arm.gpu}` : `dev:gpu:${arm.gpu}`,
+      kind: 'gpu',
+      badge: isLocal ? `本机 GPU ${arm.gpu}` : `GPU ${arm.gpu}`,
+      title: isLocal ? `本机显卡 · GPU ${arm.gpu}` : `服务器显卡 · GPU ${arm.gpu}`,
+      subtitle: host || 'gpu-server',
+      order: isLocal ? 100 + arm.gpu : 10 + arm.gpu,
+    };
+  }
+  if (host) {
+    if (host === 'local-win') {
+      return {
+        key: 'cpu-local-win',
+        filterToken: 'dev:cpu:local-win',
+        kind: 'cpu',
+        badge: '本机 CPU',
+        title: '本机 Windows CPU',
+        subtitle: host,
+        order: 290,
+      };
+    }
+    if (host === 'gpu-server') {
+      return {
+        key: 'cpu-gpu-server',
+        filterToken: 'dev:cpu:gpu-server',
+        kind: 'cpu',
+        badge: 'CPU 核心',
+        title: '服务器 CPU · 核心队列',
+        subtitle: host,
+        order: 210,
+      };
+    }
+    if (host === 'gpu-server-cpu-ext') {
+      return {
+        key: 'cpu-gpu-server-cpu-ext',
+        filterToken: 'dev:cpu:gpu-server-cpu-ext',
+        kind: 'cpu',
+        badge: 'CPU 扩展',
+        title: '服务器 CPU · 扩展队列 (13 场景)',
+        subtitle: host,
+        order: 220,
+      };
+    }
+    if (host === 'gpu-server-repair-cpu') {
+      return {
+        key: 'cpu-gpu-server-repair-cpu',
+        filterToken: 'dev:cpu:gpu-server-repair-cpu',
+        kind: 'cpu',
+        badge: 'CPU 修复',
+        title: '服务器 CPU · 阻碍修复与 PK 恢复队列',
+        subtitle: host,
+        order: 230,
+      };
+    }
+    if (host === 'cpu-server') {
+      return {
+        key: 'cpu-cpu-server',
+        filterToken: 'dev:cpu:cpu-server',
+        kind: 'cpu',
+        badge: 'CPU 节点',
+        title: '独立 CPU 服务器',
+        subtitle: host,
+        order: 240,
+      };
+    }
+    return {
+      key: `cpu-${host}`,
+      filterToken: `dev:cpu:${host}`,
+      kind: 'cpu',
+      badge: 'CPU',
+      title: `CPU 执行节点 · ${host}`,
+      subtitle: host,
+      order: 260,
+    };
+  }
+  return {
+    key: 'unassigned-queued',
+    filterToken: 'dev:queued',
+    kind: 'queued',
+    badge: '等待队列',
+    title: '未分配设备 · 等待认领',
+    subtitle: '待空闲 GPU / CPU 调度器认领',
+    order: 900,
+  };
+}
+
+function groupArmsByDevice(arms: DistributedArmItem[]): DeviceBucket[] {
+  const map = new Map<string, DeviceBucket>();
+  for (const arm of arms) {
+    const meta = classifyArmDevice(arm);
+    let bucket = map.get(meta.key);
+    if (!bucket) {
+      bucket = {
+        ...meta,
+        arms: [],
+        counts: { running: 0, blocked: 0, completed: 0, queued: 0 },
+      };
+      map.set(meta.key, bucket);
+    }
+    bucket.arms.push(arm);
+    bucket.counts[arm.state]++;
+  }
+  return [...map.values()].sort((a, b) => a.order - b.order || a.key.localeCompare(b.key));
+}
+
 export function createDistributedBoard(
   signal: AbortSignal,
   onHoldsChange: (holds: GpuHoldRecord[]) => void,
@@ -45,13 +233,15 @@ export function createDistributedBoard(
   const section = element('section', 'experiment-section experiment-distributed');
   section.lang = 'zh-CN';
 
-  let batch: DistributedBatchId = 'v11_40k_10seed';
+  let batch: DistributedBatchId = 'v14_dyim_v3';
   let data: DistributedBoardPayload | null = null;
+  let fetchedAtMs = Date.now();
   let holds: GpuHoldRecord[] = [];
   let filterTrack = 'ALL';
   let filterState: 'ALL' | DistributedArmState = 'ALL';
   let filterScenario = 'ALL';
   let filterHost = 'ALL';
+  let matrixView: MatrixViewMode = loadMatrixViewMode();
   let selectedArmKey = '';
   let configOpen = false;
   let busy = false;
@@ -86,6 +276,7 @@ export function createDistributedBoard(
       const payload = await apiGet(batch);
       if (signal.aborted) return;
       data = payload;
+      fetchedAtMs = Date.now();
       holds = payload.gpu_holds;
       onHoldsChange(holds);
       render();
@@ -159,6 +350,37 @@ export function createDistributedBoard(
     }
   }
 
+  async function repairBlockedAll() {
+    if (busy) return;
+    busy = true;
+    statusError = false;
+    statusMessage = `正在按报错原因分类修复 ${batch} 全部阻碍任务并重新入队（不影响运行中会话）…`;
+    render();
+    try {
+      const res = await apiPost({ action: 'distributed-repair-blocked', batch_id: batch });
+      if (res.distributed) {
+        data = res.distributed as DistributedBoardPayload;
+        fetchedAtMs = Date.now();
+        holds = data.gpu_holds;
+        onHoldsChange(holds);
+      }
+      const found = Number(res.blocked_found ?? 0);
+      const cats = (res.by_category ?? {}) as Record<string, number>;
+      const catSummary = Object.entries(cats).map(([k, v]) => `${k}=${v}`).join(' · ');
+      const sessions = [res.gpu_session, res.cpu_session].filter(Boolean).join(' + ');
+      statusError = false;
+      statusMessage = found > 0
+        ? `已按报错根因修复并入队 ${found} 个阻碍任务（${catSummary || '已重置'}）${sessions ? `，隔离恢复会话：${sessions}` : ''}，并同步刷新 ${Number(res.synced_files ?? 0)} 个状态文件。`
+        : `远端无待修复阻碍任务；已同步并清理本地残留状态（更新 ${Number(res.synced_files ?? 0)} 个文件）。`;
+    } catch (err) {
+      statusError = true;
+      statusMessage = err instanceof Error ? err.message : '一键修复阻碍任务失败。';
+    } finally {
+      busy = false;
+      if (!signal.aborted) render();
+    }
+  }
+
   async function retryArm(armKey: string) {
     if (busy) return;
     busy = true;
@@ -211,7 +433,7 @@ export function createDistributedBoard(
           <span>执行节点：<strong>${esc(arm.host_id ?? '等待认领')}</strong></span>
           <span>队列方向：<strong>${dirLabel}</strong></span>
           <span>绑定设备：<strong>${arm.gpu !== null ? `GPU ${arm.gpu}` : 'CPU'}</strong></span>
-          <span>步数进度：<strong>${arm.steps.toLocaleString()} / ${arm.target_steps.toLocaleString()}</strong></span>
+          <span>${batch === 'v14_dyim_v3' ? '局数进度' : '步数进度'}：<strong>${arm.steps.toLocaleString()} / ${arm.target_steps.toLocaleString()}</strong></span>
           <span>All-9 胜率：<strong>${arm.all9_win_rate !== null ? `${arm.all9_win_rate.toFixed(2)}%` : '—'}</strong></span>
           <span>耗时：<strong>${arm.wall_seconds !== null ? `${arm.wall_seconds.toFixed(1)}s` : '—'}</strong></span>
         </div>
@@ -231,19 +453,43 @@ export function createDistributedBoard(
     const { total, completed, running, blocked, queued } = d.counts;
     const activeHolds = d.gpu_holds.filter((h) => h.status === 'requested' || h.status === 'active');
 
+    const allDeviceBuckets = groupArmsByDevice(d.arms);
+    const matchesDeviceFilter = (a: DistributedArmItem): boolean => {
+      if (filterHost === 'ALL') return true;
+      if (filterHost === 'local') return a.host_id === 'local-win' || (a.host_id === null && a.direction === 'forward');
+      if (filterHost === 'server') return a.direction === 'backward' || (a.host_id !== null && a.host_id !== 'local-win');
+      if (filterHost === 'dev:gpu-all') return a.gpu !== null;
+      if (filterHost === 'dev:cpu-all') return a.gpu === null && a.host_id !== null;
+      if (filterHost === 'dev:queued') return a.gpu === null && a.host_id === null;
+      return classifyArmDevice(a).filterToken === filterHost;
+    };
+
     const filtered = d.arms.filter((a) => {
       if (filterTrack !== 'ALL' && a.track !== filterTrack) return false;
       if (filterState !== 'ALL' && a.state !== filterState) return false;
       if (filterScenario !== 'ALL' && a.scenario !== filterScenario) return false;
-      if (filterHost === 'local' && a.direction !== 'forward' && a.host_id !== 'local-win') return false;
-      if (filterHost === 'server' && a.direction !== 'backward') return false;
+      if (!matchesDeviceFilter(a)) return false;
       return true;
     });
 
+    const filteredDeviceBuckets = groupArmsByDevice(filtered);
     const tracks = [...new Set(d.arms.map((a) => a.track))];
     const selectedArm = d.arms.find((a) => a.arm_key === selectedArmKey)
       ?? filtered.find((a) => a.state === 'blocked' || a.state === 'running')
       ?? filtered[0];
+
+    const renderCellButton = (arm: DistributedArmItem): string => {
+      const devTag = arm.gpu !== null ? `GPU ${arm.gpu}` : arm.host_id ? `CPU (${arm.host_id})` : '等待未分配';
+      return `
+        <button
+          type="button"
+          class="dist-cell"
+          data-dist-state="${arm.state}"
+          data-arm-key="${esc(arm.arm_key)}"
+          aria-current="${String(selectedArm?.arm_key === arm.arm_key)}"
+          title="#${arm.queue_index + 1} ${esc(arm.arm_key)} · ${STATE_META[arm.state].label} · [${esc(devTag)}]${arm.all9_win_rate !== null ? ` · All-9=${arm.all9_win_rate}%` : ''}"
+        ></button>`;
+    };
 
     const fwdTotal = d.convergence.forward_completed_arms + d.convergence.forward_running_arms + d.convergence.forward_blocked_arms;
     const bwdTotal = d.convergence.backward_completed_arms + d.convergence.backward_running_arms + d.convergence.backward_blocked_arms;
@@ -251,6 +497,23 @@ export function createDistributedBoard(
     const bwdPct = total ? (bwdTotal / total) * 100 : 0;
 
     const heldGpuSet = new Set(activeHolds.filter((h) => h.server_id === d.config.server_id).map((h) => h.gpu_index));
+
+    const driftSec = Math.max(0, Math.floor((Date.now() - fetchedAtMs) / 1000));
+    const timing = d.timing;
+    const liveElapsed = timing.status === 'running' ? timing.elapsed_seconds + driftSec : timing.elapsed_seconds;
+    const liveRem = timing.status === 'running' && timing.estimated_remaining_seconds !== null
+      ? Math.max(0, timing.estimated_remaining_seconds - driftSec)
+      : timing.estimated_remaining_seconds;
+    const etaHeadline = timing.status === 'completed'
+      ? `已完成（${formatClockZh(timing.estimated_finish_at ?? timing.last_activity_at)}）`
+      : timing.status === 'running'
+        ? `${formatClockZh(timing.estimated_finish_at)}（剩余约 ${formatDurationZh(liveRem)}）`
+        : timing.status === 'paused'
+          ? `暂停中（续跑约需 ${formatDurationZh(liveRem)}）`
+          : `未启动（预计约需 ${formatDurationZh(liveRem)}）`;
+    const elapsedSub = timing.started_at
+      ? `启动于 ${formatClockZh(timing.started_at)}${timing.status === 'completed' || timing.status === 'paused' ? ` · 末次更新 ${formatClockZh(timing.last_activity_at)}` : ' · 实时计时中'}${timing.cumulative_arm_seconds > 0 ? ` · 累计单核机时 ${formatDurationZh(timing.cumulative_arm_seconds)}` : ''}`
+      : '尚未产生执行记录';
 
     section.innerHTML = `
       <header class="experiment-panel-heading">
@@ -260,15 +523,51 @@ export function createDistributedBoard(
         </div>
         <div class="experiment-server-tools">
           <select class="dist-select" id="dist-batch-select" aria-label="选择实验批次">
+            <option value="v14_dyim_v3" ${batch === 'v14_dyim_v3' ? 'selected' : ''}>v14 DyIM-v3 可微势力场 + 单元融合（Core + Ext · ${batch === 'v14_dyim_v3' ? total : 618} arms · 按局数）</option>
+            <option value="v13_dyim_scale" ${batch === 'v13_dyim_scale' ? 'selected' : ''}>v13 DyIM-CHRL 大规模正式训练（10 种子 × 19 场景 + 消融 + PK · 1,920 arms）</option>
+            <option value="v12_dyim_v2" ${batch === 'v12_dyim_v2' ? 'selected' : ''}>v12 DyIM-CHRL 路线B对照与PK（CPU 服务器 · 20 arms）</option>
             <option value="v11_40k_10seed" ${batch === 'v11_40k_10seed' ? 'selected' : ''}>v11 正式扩展（10 种子 × 40k 步 · 1,480 arms）</option>
             <option value="v10_all13" ${batch === 'v10_all13' ? 'selected' : ''}>v10 初版验证（3 种子 × 8k 步 · 444 arms）</option>
           </select>
+          ${blocked > 0 ? `<button type="button" class="experiment-button dist-repair-btn" id="dist-repair-blocked-btn" ${busy ? 'disabled' : ''}>一键按报错修复并入队 (${blocked})</button>` : ''}
+          ${batch === 'v14_dyim_v3' || batch === 'v13_dyim_scale' || batch === 'v12_dyim_v2' ? `<button type="button" class="experiment-button experiment-primary" id="dist-sync-cpu-btn" ${busy ? 'disabled' : ''}>${batch === 'v14_dyim_v3' ? '同步 GPU/CPU 进度' : '同步 CPU 进度'}</button>` : ''}
           <button type="button" class="experiment-button" id="dist-refresh-btn" ${busy ? 'disabled' : ''}>刷新进度</button>
-          <a class="experiment-button" href="/experiment-panels/hrl-imcbs-state-encoding/?batch=sc2ba-migration-20261125&version=sc2ba-v10-all13-matrix-v1" target="_blank" rel="noopener">查看 v10/v11 曲线面板 ↗</a>
+          <a class="experiment-button" href="${batch === 'v14_dyim_v3' || batch === 'v13_dyim_scale' || batch === 'v12_dyim_v2' ? '/experiment-panels/dyim-chrl-v2/' : '/experiment-panels/hrl-imcbs-state-encoding/?batch=sc2ba-migration-20261125&version=sc2ba-v10-all13-matrix-v1'}" target="_blank" rel="noopener">${batch === 'v14_dyim_v3' || batch === 'v13_dyim_scale' || batch === 'v12_dyim_v2' ? '查看 DyIM-CHRL v2 面板 ↗' : '查看 v10/v11 曲线面板 ↗'}</a>
         </div>
       </header>
 
       ${statusMessage ? `<p class="experiment-message" data-error="${String(statusError)}">${esc(statusMessage)}</p>` : ''}
+
+      <div class="dist-versions-strip" aria-label="全部实验版本耗时概览">
+        ${(d.all_versions ?? []).map((v) => {
+          const vDot = v.timing.status === 'running' ? 'running' : v.timing.status === 'completed' ? 'completed' : v.blocked > 0 ? 'blocked' : 'queued';
+          const vElapsed = v.timing.status === 'running' ? v.timing.elapsed_seconds + driftSec : v.timing.elapsed_seconds;
+          return `
+            <button type="button" class="dist-ver-card" data-pick-batch="${esc(v.batch_id)}" aria-current="${String(batch === v.batch_id)}">
+              <div class="dist-ver-head">
+                <span class="dist-ver-title"><i class="dist-dot" data-dist-state="${vDot}"></i>${esc(v.short_label)}</span>
+                <span class="dist-ver-progress">${v.completed}/${v.total}${v.running > 0 ? ` · ${v.running}跑` : ''}</span>
+              </div>
+              <div class="dist-ver-times">
+                <span>已执行：<strong data-ver-elapsed="${esc(v.batch_id)}">${v.timing.status === 'not_started' ? '未启动' : formatDurationZh(vElapsed)}</strong></span>
+                <span>预计跑完：<strong data-ver-eta="${esc(v.batch_id)}">${esc(formatVersionEtaShort(v.timing, driftSec))}</strong></span>
+              </div>
+            </button>`;
+        }).join('')}
+      </div>
+
+      <div class="dist-timing-cards" aria-label="当前版本已执行时间与预计跑完时间">
+        <div class="dist-timing-card">
+          <span class="dist-timing-label">当前版本 · 已执行时间</span>
+          <strong class="dist-timing-value" data-timing-status="${timing.status}" data-live-elapsed>${timing.status === 'not_started' ? '未启动' : formatDurationZh(liveElapsed)}</strong>
+          <span class="dist-timing-sub">${esc(elapsedSub)}</span>
+        </div>
+        <div class="dist-timing-card">
+          <span class="dist-timing-label">当前版本 · 预计跑完时间</span>
+          <strong class="dist-timing-value" data-timing-status="${timing.status}" data-live-eta>${esc(etaHeadline)}</strong>
+          <span class="dist-timing-sub">${esc(timing.basis)}</span>
+        </div>
+      </div>
 
       <div class="dist-kpis">
         <button type="button" class="dist-kpi" data-dist-state="running" data-pick-state="running" aria-pressed="${String(filterState === 'running')}">
@@ -341,16 +640,27 @@ export function createDistributedBoard(
       </div>
 
       <div class="dist-filters">
+        <div class="dist-view-switch" role="group" aria-label="实验矩阵视图切换">
+          <button type="button" class="dist-view-btn" data-matrix-view="device" aria-pressed="${String(matrixView === 'device')}">按 GPU / CPU 分组</button>
+          <button type="button" class="dist-view-btn" data-matrix-view="flat" aria-pressed="${String(matrixView === 'flat')}">平铺队列矩阵</button>
+        </div>
         <select class="dist-select" id="dist-track-filter" aria-label="按实验轨道筛选">
           <option value="ALL" ${filterTrack === 'ALL' ? 'selected' : ''}>全部轨道 (${tracks.join(' + ')})</option>
           ${tracks.map((t) => `<option value="${esc(t)}" ${filterTrack === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
         </select>
         <select class="dist-select" id="dist-scen-filter" aria-label="按场景筛选">
-          <option value="ALL" ${filterScenario === 'ALL' ? 'selected' : ''}>全部 13 场景</option>
+          <option value="ALL" ${filterScenario === 'ALL' ? 'selected' : ''}>全部 ${d.scenarios.length} 场景</option>
           ${d.scenarios.map((s) => `<option value="${esc(s.scenario)}" ${filterScenario === s.scenario ? 'selected' : ''}>${esc(s.scenario)} (${s.completed}/${s.total})</option>`).join('')}
         </select>
-        <select class="dist-select" id="dist-host-filter" aria-label="按执行端筛选">
-          <option value="ALL" ${filterHost === 'ALL' ? 'selected' : ''}>本机 + 服务器全部</option>
+        <select class="dist-select" id="dist-host-filter" aria-label="按设备/执行端筛选">
+          <option value="ALL" ${filterHost === 'ALL' ? 'selected' : ''}>全部设备（本机 + 服务器）</option>
+          <option value="dev:gpu-all" ${filterHost === 'dev:gpu-all' ? 'selected' : ''}>仅 GPU（全部卡）</option>
+          <option value="dev:cpu-all" ${filterHost === 'dev:cpu-all' ? 'selected' : ''}>仅 CPU（全部节点）</option>
+          <option value="dev:queued" ${filterHost === 'dev:queued' ? 'selected' : ''}>仅等待队列（未分配）</option>
+          ${allDeviceBuckets
+            .filter((b) => b.kind !== 'queued')
+            .map((b) => `<option value="${esc(b.filterToken)}" ${filterHost === b.filterToken ? 'selected' : ''}>${esc(b.badge)} · ${esc(b.subtitle)} (${b.arms.length})</option>`)
+            .join('')}
           <option value="local" ${filterHost === 'local' ? 'selected' : ''}>仅看本机正序</option>
           <option value="server" ${filterHost === 'server' ? 'selected' : ''}>仅看服务器倒序</option>
         </select>
@@ -360,17 +670,45 @@ export function createDistributedBoard(
         <span class="dist-count-note">当前展示 <strong>${filtered.length}</strong> / ${total} arms（每格 = 1 个 scenario × regime × method × seed）</span>
       </div>
 
-      <div class="dist-matrix" role="list" aria-label="四色实验任务点阵">
-        ${filtered.map((arm) => `
-          <button
-            type="button"
-            class="dist-cell"
-            data-dist-state="${arm.state}"
-            data-arm-key="${esc(arm.arm_key)}"
-            aria-current="${String(selectedArm?.arm_key === arm.arm_key)}"
-            title="#${arm.queue_index + 1} ${esc(arm.arm_key)} · ${STATE_META[arm.state].label}${arm.host_id ? ` · ${arm.host_id}` : ''}${arm.all9_win_rate !== null ? ` · All-9=${arm.all9_win_rate}%` : ''}"
-          ></button>`).join('')}
-      </div>
+      ${matrixView === 'device' ? `
+        <div class="dist-device-groups" role="region" aria-label="按 GPU 卡与 CPU 分组的实验任务矩阵">
+          ${filteredDeviceBuckets.length ? filteredDeviceBuckets.map((g) => {
+            const gTotal = g.arms.length;
+            const focused = filterHost === g.filterToken;
+            return `
+              <section class="dist-device-card" data-device-kind="${g.kind}">
+                <header class="dist-device-head">
+                  <div class="dist-device-id">
+                    <span class="dist-device-badge" data-device-kind="${g.kind}">${esc(g.badge)}</span>
+                    <strong>${esc(g.title)}</strong>
+                    <small class="dist-device-sub">${esc(g.subtitle)}</small>
+                  </div>
+                  <div class="dist-device-stats">
+                    ${g.counts.running > 0 ? `<span class="dist-stat-chip" data-dist-state="running"><i class="dist-dot" data-dist-state="running"></i>运行 ${g.counts.running}</span>` : ''}
+                    ${g.counts.blocked > 0 ? `<span class="dist-stat-chip" data-dist-state="blocked"><i class="dist-dot" data-dist-state="blocked"></i>阻碍 ${g.counts.blocked}</span>` : ''}
+                    ${g.counts.completed > 0 ? `<span class="dist-stat-chip" data-dist-state="completed"><i class="dist-dot" data-dist-state="completed"></i>完成 ${g.counts.completed}</span>` : ''}
+                    ${g.counts.queued > 0 ? `<span class="dist-stat-chip" data-dist-state="queued"><i class="dist-dot" data-dist-state="queued"></i>等待 ${g.counts.queued}</span>` : ''}
+                    <span class="dist-device-total">共 ${gTotal}</span>
+                    <button type="button" class="experiment-button dist-device-focus" data-focus-device="${esc(g.filterToken)}" aria-pressed="${String(focused)}">${focused ? '显示全部设备' : '仅看此组'}</button>
+                  </div>
+                </header>
+                <div class="dist-mini-bar">
+                  <span data-dist-state="completed" style="width:${pct(g.counts.completed, gTotal)}"></span>
+                  <span data-dist-state="running" style="width:${pct(g.counts.running, gTotal)}"></span>
+                  <span data-dist-state="blocked" style="width:${pct(g.counts.blocked, gTotal)}"></span>
+                  <span data-dist-state="queued" style="width:${pct(g.counts.queued, gTotal)}"></span>
+                </div>
+                <div class="dist-matrix dist-matrix-group" role="list" aria-label="${esc(g.title)} 任务点阵">
+                  ${g.arms.map(renderCellButton).join('')}
+                </div>
+              </section>`;
+          }).join('') : '<p class="dist-hint">当前筛选条件下无匹配实验任务。</p>'}
+        </div>
+      ` : `
+        <div class="dist-matrix" role="list" aria-label="四色实验任务点阵">
+          ${filtered.map(renderCellButton).join('')}
+        </div>
+      `}
 
       ${renderInspector(selectedArm)}
 
@@ -407,7 +745,7 @@ export function createDistributedBoard(
         </form>
         <div class="dist-cmd-list">
           <div class="dist-cmd-item">
-            <div class="dist-cmd-head"><strong>1. 初始化 v11 有序清单（${d.counts.total} arms / ${d.convergence.total_groups} 配对组）</strong><button type="button" class="experiment-button" data-copy-cmd="init_manifest">复制</button></div>
+            <div class="dist-cmd-head"><strong>1. 初始化 ${esc(d.batch_id)} 有序清单（${d.counts.total} arms / ${d.convergence.total_groups} 配对组）</strong><button type="button" class="experiment-button" data-copy-cmd="init_manifest">复制</button></div>
             <code>${esc(d.commands.init_manifest)}</code>
           </div>
           <div class="dist-cmd-item">
@@ -428,6 +766,18 @@ export function createDistributedBoard(
     `;
 
     // Wire events
+    section.querySelectorAll<HTMLButtonElement>('[data-pick-batch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.pickBatch as DistributedBatchId;
+        if (!next || next === batch) return;
+        filterTrack = 'ALL';
+        filterState = 'ALL';
+        filterScenario = 'ALL';
+        filterHost = 'ALL';
+        selectedArmKey = '';
+        void refresh(next);
+      });
+    });
     section.querySelector<HTMLSelectElement>('#dist-batch-select')?.addEventListener('change', (ev) => {
       const next = (ev.target as HTMLSelectElement).value as DistributedBatchId;
       filterTrack = 'ALL';
@@ -438,6 +788,52 @@ export function createDistributedBoard(
       void refresh(next);
     });
     section.querySelector('#dist-refresh-btn')?.addEventListener('click', () => void refresh());
+    section.querySelector('#dist-repair-blocked-btn')?.addEventListener('click', () => void repairBlockedAll());
+    section.querySelectorAll<HTMLButtonElement>('[data-matrix-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextView = btn.dataset.matrixView as MatrixViewMode;
+        if (nextView !== 'flat' && nextView !== 'device') return;
+        if (matrixView === nextView) return;
+        matrixView = nextView;
+        saveMatrixViewMode(nextView);
+        render();
+      });
+    });
+    section.querySelectorAll<HTMLButtonElement>('[data-focus-device]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tok = btn.dataset.focusDevice || 'ALL';
+        filterHost = filterHost === tok ? 'ALL' : tok;
+        render();
+      });
+    });
+    section.querySelector('#dist-sync-cpu-btn')?.addEventListener('click', async () => {
+      if (busy) return;
+      const syncBatch = batch === 'v14_dyim_v3'
+        ? 'v14_dyim_v3'
+        : batch === 'v12_dyim_v2' ? 'v12_dyim_v2' : 'v13_dyim_scale';
+      const srcLabel = syncBatch === 'v14_dyim_v3' ? 'GPU/CPU 服务器' : 'CPU 服务器';
+      busy = true;
+      statusError = false;
+      statusMessage = `正在从 ${srcLabel} 拉取 ${syncBatch} 最新四色状态与评估结果…`;
+      render();
+      try {
+        const res = await apiPost({ action: 'distributed-sync-cpu', batch_id: syncBatch });
+        if (res.distributed) {
+          data = res.distributed as DistributedBoardPayload;
+          fetchedAtMs = Date.now();
+          holds = data.gpu_holds;
+          onHoldsChange(holds);
+        }
+        statusError = false;
+        statusMessage = `已从 ${srcLabel} 同步 ${Number(res.synced_files ?? 0)} 个状态/报告文件，${syncBatch} 看板与 DyIM-CHRL v2 面板均已更新。`;
+      } catch (err) {
+        statusError = true;
+        statusMessage = err instanceof Error ? err.message : `同步 ${srcLabel} 进度失败。`;
+      } finally {
+        busy = false;
+        if (!signal.aborted) render();
+      }
+    });
     section.querySelectorAll<HTMLButtonElement>('[data-pick-state]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const st = btn.dataset.pickState as DistributedArmState;
@@ -543,6 +939,30 @@ export function createDistributedBoard(
     });
   }
 
+  function tickLiveClocks() {
+    if (!data || signal.aborted) return;
+    const driftSec = Math.max(0, Math.floor((Date.now() - fetchedAtMs) / 1000));
+    if (data.timing.status === 'running') {
+      const el = section.querySelector<HTMLElement>('[data-live-elapsed]');
+      if (el) el.textContent = formatDurationZh(data.timing.elapsed_seconds + driftSec);
+      const etaEl = section.querySelector<HTMLElement>('[data-live-eta]');
+      if (etaEl && data.timing.estimated_remaining_seconds !== null) {
+        const rem = Math.max(0, data.timing.estimated_remaining_seconds - driftSec);
+        etaEl.textContent = `${formatClockZh(data.timing.estimated_finish_at)}（剩余约 ${formatDurationZh(rem)}）`;
+      }
+    }
+    for (const v of data.all_versions ?? []) {
+      if (v.timing.status !== 'running') continue;
+      const vel = section.querySelector<HTMLElement>(`[data-ver-elapsed="${v.batch_id}"]`);
+      if (vel) vel.textContent = formatDurationZh(v.timing.elapsed_seconds + driftSec);
+      const veta = section.querySelector<HTMLElement>(`[data-ver-eta="${v.batch_id}"]`);
+      if (veta) veta.textContent = formatVersionEtaShort(v.timing, driftSec);
+    }
+  }
+
+  const clockTimer = window.setInterval(tickLiveClocks, 10_000);
+  signal.addEventListener('abort', () => window.clearInterval(clockTimer), { once: true });
+
   void refresh();
 
   return {
@@ -552,6 +972,7 @@ export function createDistributedBoard(
     holdGpu,
     releaseGpu,
     destroy: () => {
+      window.clearInterval(clockTimer);
       section.remove();
     },
   };

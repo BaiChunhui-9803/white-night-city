@@ -1,5 +1,7 @@
-import { categories, type Metric, type TaskCategory, type TaskStats } from '../data/dispatch';
+import { categories, pendingCategoryColor, pendingCategoryLabel, type Metric, type TaskCategory, type TaskStats } from '../data/dispatch';
 import { element } from '../scripts/render-record';
+
+export type SunburstFilter = TaskCategory | 'pending' | null;
 
 const ns = 'http://www.w3.org/2000/svg';
 const TAU = Math.PI * 2;
@@ -77,12 +79,19 @@ function makeChart(metric: Metric, title: string, tasks: TaskStats[]) {
   graph.append(svg, inside);
   const detail = element('p', 'dispatch-chart-detail', total ? 'Inner: groups · Outer: tasks' : 'No recorded values in this period');
   let angle = 0;
-  for (const category of Object.keys(categories) as TaskCategory[]) {
-    const group = tasks.filter((item) => item.category === category && item[metric] > 0);
+  const groups: { key: TaskCategory | 'pending'; title: string; color: string; items: TaskStats[] }[] = [
+    { key: 'pending', title: pendingCategoryLabel, color: pendingCategoryColor, items: tasks.filter((item) => item.category === null && item[metric] > 0) },
+    ...(Object.keys(categories) as TaskCategory[]).map((category) => ({
+      key: category,
+      title: categories[category].title,
+      color: categories[category].color,
+      items: tasks.filter((item) => item.category === category && item[metric] > 0),
+    })),
+  ];
+  for (const { title: groupTitle, color, items: group } of groups) {
     const sum = group.reduce((n, item) => n + item[metric], 0);
     if (!sum) continue;
     const end = angle + sum / total * TAU;
-    const palette = categories[category];
     const show = (label: string, amount: number, level: 'GROUP' | 'TASK') => () => {
       detail.textContent = label + ' · ' + metricAmount(metric, amount);
       value.textContent = metricAmount(metric, amount, true);
@@ -93,11 +102,11 @@ function makeChart(metric: Metric, title: string, tasks: TaskStats[]) {
       detail.textContent = 'Inner: groups · Outer: tasks';
       centerLabel.textContent = totalLabel;
     };
-    segment(svg, ringSector(angle, end, 47, 73), palette.color, palette.title + ': ' + metricAmount(metric, sum), show(palette.title, sum, 'GROUP'), reset);
+    segment(svg, ringSector(angle, end, 47, 73), color, groupTitle + ': ' + metricAmount(metric, sum), show(groupTitle, sum, 'GROUP'), reset);
     let cursor = angle;
     for (const [index, task] of group.entries()) {
       const stop = cursor + task[metric] / total * TAU;
-      segment(svg, ringSector(cursor, stop, 77, 103), `color-mix(in srgb, ${palette.color} ${78 - index % 4 * 12}%, #17252d)`,
+      segment(svg, ringSector(cursor, stop, 77, 103), `color-mix(in srgb, ${color} ${78 - index % 4 * 12}%, #17252d)`,
         task.title + ': ' + metricAmount(metric, task[metric]), show(task.title, task[metric], 'TASK'), reset);
       cursor = stop;
     }
@@ -107,18 +116,25 @@ function makeChart(metric: Metric, title: string, tasks: TaskStats[]) {
   return figure;
 }
 
-export function renderSunbursts(target: HTMLElement, tasks: TaskStats[], selected: TaskCategory | null, onSelect: (value: TaskCategory | null) => void, leading: HTMLElement) {
+export function renderSunbursts(target: HTMLElement, tasks: TaskStats[], selected: SunburstFilter, onSelect: (value: SunburstFilter) => void, leading: HTMLElement) {
   const charts = element('div', 'dispatch-charts');
   const legend = element('div', 'dispatch-legend');
-  let focus = selected;
-  for (const category of Object.keys(categories) as TaskCategory[]) {
-    const { title, color } = categories[category];
+  const hasPending = tasks.some((task) => task.category === null);
+  let focus: SunburstFilter = selected === 'pending' && !hasPending ? null : selected;
+  const legendEntries: { id: TaskCategory | 'pending'; title: string; color: string; pending?: boolean }[] = [
+    ...(hasPending ? [{ id: 'pending' as const, title: pendingCategoryLabel, color: pendingCategoryColor, pending: true }] : []),
+    ...(Object.keys(categories) as TaskCategory[]).map((category) => ({
+      id: category, title: categories[category].title, color: categories[category].color,
+    })),
+  ];
+  for (const { id, title, color, pending } of legendEntries) {
     const key = element('button', '', title);
     key.type = 'button';
-    key.dataset.category = category;
+    key.dataset.category = id;
+    if (pending) key.dataset.pending = 'true';
     key.setAttribute('aria-pressed', 'false');
     key.addEventListener('click', () => {
-      focus = focus === category ? null : category;
+      focus = focus === id ? null : id;
       onSelect(focus);
       update();
     });
@@ -128,7 +144,9 @@ export function renderSunbursts(target: HTMLElement, tasks: TaskStats[], selecte
     legend.append(key);
   }
   function update() {
-    const shown = focus ? tasks.filter((task) => task.category === focus) : tasks;
+    const shown = focus === 'pending'
+      ? tasks.filter((task) => task.category === null)
+      : focus ? tasks.filter((task) => task.category === focus) : tasks;
     charts.replaceChildren(leading, ...options.map(([metric, title]) => makeChart(metric, title, shown)));
     for (const key of legend.querySelectorAll('button')) key.setAttribute('aria-pressed', String(key.dataset.category === focus));
   }

@@ -1,7 +1,7 @@
 import '../styles/dispatch.css';
 import { agentConversationHref, agentLabel, parseAgentFilter, type AgentFilter, type AgentProvider } from '../data/agents';
-import { calendarGrid, categories, dateCount, monthDates, portalDay, stepCalendarMonth, validDay,
-  type AgendaItem, type Dates, type DispatchState, type TaskCategory, type TrainingDayDetail } from '../data/dispatch';
+import { calendarGrid, categories, dateCount, monthDates, pendingCategoryLabel, portalDay, stepCalendarMonth, validDay,
+  type AgendaItem, type Dates, type DispatchState, type TaskCategory, type TaskStats, type TrainingDayDetail } from '../data/dispatch';
 import type { WorkReport } from '../data/dispatch-work';
 import { activeBiweeklyPeriod, biweeklyChangeKey, biweeklyPeriodLimit, parseBiweeklyPeriodId, type BiweeklyPeriod } from '../data/biweekly';
 import { directionWeights, summarizeDirections, type PersonalDirection } from '../data/dispatch-directions';
@@ -14,7 +14,7 @@ import { setPageQuery } from '../scripts/copy-link';
 import { showAgenda } from './dispatch-agenda-ui';
 import { mountAttendance } from './dispatch-attendance-ui';
 import { mountDispatchGit } from './dispatch-git-ui';
-import { renderSunbursts } from './dispatch-sunburst';
+import { renderSunbursts, type SunburstFilter } from './dispatch-sunburst';
 import { activityTotals, createDirections, personalOptions } from './dispatch-directions-ui';
 import { showTraining } from './dispatch-training-ui';
 import { createWorkAnalysis } from './dispatch-work-ui';
@@ -116,7 +116,7 @@ export function mountDispatch(board: HTMLElement) {
   let tickAgenda: (() => void) | undefined;
   let sequence = 0, pending = false, loading = false;
   let tasksOpen = false;
-  let chartGroup: TaskCategory | null = null;
+  let chartGroup: SunburstFilter = null;
   let refreshControls: RefreshControl[] = [];
   let policyRevision = 0;
   let trainingConfigured = false;
@@ -143,7 +143,13 @@ export function mountDispatch(board: HTMLElement) {
 
   function updateRelay() {
     const work = sameRange(state?.selectedPeriod, workForRelay?.period) ? workForRelay?.report : undefined;
-    personal.showPeriod(panel === 'activity' && state ? directionProgress(state, work) : undefined);
+    const allPeriodTasks = state ? periodTasks(state) : [];
+    const pendingCategoryTasks = allPeriodTasks.filter((task) => task.category === null);
+    const pendingDirectionTasks = allPeriodTasks.filter((task) => !task.directionId);
+    workAnalysis.setPending(panel === 'activity' && state ? pendingCategoryTasks : [], (id, category) => {
+      void act({ action: 'category', id, category }, 'Saving category…', () => 'Task category saved.');
+    });
+    personal.showPeriod(panel === 'activity' && state ? directionProgress(state, work) : undefined, pendingDirectionTasks);
     sendCodex.disabled = panel !== 'activity' || !work;
     sendCodex.title = sendCodex.disabled ? 'Wait for the biweekly timeline to load' : 'Capture the biweekly overview, directions and timeline';
   }
@@ -404,8 +410,13 @@ export function mountDispatch(board: HTMLElement) {
     details.addEventListener('toggle', () => { if (details.isConnected) tasksOpen = details.open; });
     const title = element('summary', '', 'Tasks and categories');
     title.append(element('span', 'dispatch-detail-period', data.selectedPeriod.from + ' – ' + data.selectedPeriod.to));
-    details.append(title);
     const tasks = periodTasks(data);
+    const pendingTasks = tasks.filter((task) => task.category === null || !task.directionId);
+    const assignedTasks = tasks.filter((task) => task.category !== null && Boolean(task.directionId));
+    if (pendingTasks.length) {
+      title.append(element('span', 'dispatch-pending-badge dispatch-summary-pending', `${pendingCategoryLabel} · ${pendingTasks.length}`));
+    }
+    details.append(title);
     if (!tasks.length) {
       details.append(element('p', 'dispatch-muted', 'No saved tasks match these dates.'));
     } else {
@@ -414,56 +425,84 @@ export function mountDispatch(board: HTMLElement) {
       scale.setAttribute('aria-label', 'Time since last recorded activity');
       scale.style.background = 'linear-gradient(90deg, ' + recencyScale.map(({ color }) => color).join(', ') + ')';
       for (const { label } of recencyScale) scale.append(element('span', '', label));
-      const wrap = element('div', 'dispatch-task-overflow');
-      const table = element('table', 'dispatch-task-table');
-      const header = table.createTHead().insertRow();
-      for (const label of ['Conversation', 'Activity totals', 'Last active', 'Category 1', 'Personal direction']) {
-        const heading = element('th', '', label);
-        heading.scope = 'col';
-        header.append(heading);
-      }
-      const rows = table.createTBody();
-      for (const task of tasks) {
-        const provider: AgentProvider = task.provider ?? 'codex';
-        const row = rows.insertRow();
-        const badge = element('span', 'dispatch-agent-badge', agentLabel(provider));
-        badge.dataset.agent = provider;
-        const title = element('a', '', task.title);
-        title.href = agentConversationHref(task.id, provider);
-        title.title = agentLabel(provider) + ' · ' + task.id;
-        row.insertCell().append(badge, ' ', title);
-        row.insertCell().append(element('small', '', activityTotals(task)));
-        const cell = row.insertCell();
-        if (task.lastActive && Number.isFinite(task.lastActive)) {
-          const age = element('time', 'dispatch-activity-age');
-          age.dataset.activeAt = String(task.lastActive);
-          age.dateTime = new Date(task.lastActive).toISOString();
-          age.title = beijingTime.format(new Date(task.lastActive)) + ' · Asia/Shanghai';
-          cell.append(age);
-        } else cell.textContent = '—';
-        const select = element('select', '');
-        select.setAttribute('aria-label', 'Category 1 for ' + task.title);
-        for (const id of Object.keys(categories) as TaskCategory[]) {
-          const option = element('option', '', categories[id].title);
-          option.value = id;
-          option.selected = id === task.category;
-          select.append(option);
+
+      const buildTaskTable = (list: TaskStats[]) => {
+        const wrap = element('div', 'dispatch-task-overflow');
+        const table = element('table', 'dispatch-task-table');
+        const header = table.createTHead().insertRow();
+        for (const label of ['Conversation', 'Activity totals', 'Last active', 'Category 1', 'Personal direction']) {
+          const heading = element('th', '', label);
+          heading.scope = 'col';
+          header.append(heading);
         }
-        select.addEventListener('change', () => {
-          void act({ action: 'category', id: task.id, category: select.value }, 'Saving category…', () => 'Task category saved.');
-        });
-        row.insertCell().append(select);
-        const direction = element('select');
-        direction.dataset.taskDirection = task.id;
-        direction.setAttribute('aria-label', 'Personal direction for ' + task.title);
-        personalOptions(direction, periodPalette(data), task.directionId, data.directions);
-        direction.addEventListener('change', () => void personal.assign(task.id, direction.value || null).then((saved) => {
-          if (!saved) direction.value = task.directionId ?? '';
-        }));
-        row.insertCell().append(direction);
+        const rows = table.createTBody();
+        for (const task of list) {
+          const provider: AgentProvider = task.provider ?? 'codex';
+          const row = rows.insertRow();
+          if (task.category === null || !task.directionId) row.dataset.pending = 'true';
+          const badge = element('span', 'dispatch-agent-badge', agentLabel(provider));
+          badge.dataset.agent = provider;
+          const link = element('a', '', task.title);
+          link.href = agentConversationHref(task.id, provider);
+          link.title = agentLabel(provider) + ' · ' + task.id;
+          row.insertCell().append(badge, ' ', link);
+          row.insertCell().append(element('small', '', activityTotals(task)));
+          const cell = row.insertCell();
+          if (task.lastActive && Number.isFinite(task.lastActive)) {
+            const age = element('time', 'dispatch-activity-age');
+            age.dataset.activeAt = String(task.lastActive);
+            age.dateTime = new Date(task.lastActive).toISOString();
+            age.title = beijingTime.format(new Date(task.lastActive)) + ' · Asia/Shanghai';
+            cell.append(age);
+          } else cell.textContent = '—';
+          const select = element('select', '');
+          select.setAttribute('aria-label', 'Category 1 for ' + task.title);
+          select.dataset.pending = String(task.category === null);
+          select.append(new Option(pendingCategoryLabel, ''));
+          for (const id of Object.keys(categories) as TaskCategory[]) {
+            const option = element('option', '', categories[id].title);
+            option.value = id;
+            option.selected = id === task.category;
+            select.append(option);
+          }
+          select.value = task.category ?? '';
+          select.addEventListener('change', () => {
+            void act({ action: 'category', id: task.id, category: select.value || null }, 'Saving category…', () => 'Task category saved.');
+          });
+          row.insertCell().append(select);
+          const direction = element('select');
+          direction.dataset.taskDirection = task.id;
+          direction.setAttribute('aria-label', 'Personal direction for ' + task.title);
+          personalOptions(direction, periodPalette(data), task.directionId, data.directions);
+          direction.addEventListener('change', () => void personal.assign(task.id, direction.value || null).then((saved) => {
+            if (!saved) direction.value = task.directionId ?? '';
+            else render();
+          }));
+          row.insertCell().append(direction);
+        }
+        wrap.append(table);
+        return wrap;
+      };
+
+      details.append(scale);
+      if (pendingTasks.length) {
+        const pendingPanel = element('section', 'dispatch-pending-panel');
+        const pHead = element('div', 'dispatch-pending-head');
+        const uncatCount = pendingTasks.filter((t) => t.category === null).length;
+        const undirCount = pendingTasks.filter((t) => !t.directionId).length;
+        const parts: string[] = [];
+        if (uncatCount) parts.push(`${uncatCount} 个未分大类`);
+        if (undirCount) parts.push(`${undirCount} 个未分具体方向`);
+        pHead.append(
+          element('span', 'dispatch-pending-badge', pendingCategoryLabel),
+          element('strong', '', `${pendingTasks.length} 个会话待分配（${parts.join(' · ')}）`),
+        );
+        pendingPanel.append(pHead, buildTaskTable(pendingTasks));
+        details.append(pendingPanel);
       }
-      wrap.append(table);
-      details.append(scale, wrap);
+      if (assignedTasks.length) {
+        details.append(buildTaskTable(assignedTasks));
+      }
     }
     content.append(details, element('p', 'dispatch-muted dispatch-metric-note',
       'Tasks are included when they have activity during the displayed biweekly period. Last active shows the latest saved event.'));

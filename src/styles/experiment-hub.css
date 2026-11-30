@@ -1590,9 +1590,95 @@ html.hub-document body {
   color: var(--hub-ink);
 }
 
+/* ==================== Synchronized Side-by-Side Scenario Inspector ==================== */
+.hub-paired-wrap {
+  display: grid;
+  gap: 10px;
+}
+
+.hub-paired-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hub-paired-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--hub-line-strong);
+  background: var(--hub-bg);
+  color: var(--hub-ink);
+  font: 500 11.5px/1.3 var(--font-monospace);
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+
+.hub-paired-pill:hover {
+  background: var(--hub-surface-2);
+  border-color: var(--hub-accent);
+}
+
+.hub-paired-pill[aria-pressed='true'] {
+  background: var(--hub-primary-soft);
+  border-color: var(--hub-primary);
+  color: var(--hub-ink);
+  font-weight: 600;
+}
+
+.hub-paired-badge {
+  padding: 1px 5px;
+  border: 1px solid var(--hub-line);
+  background: var(--hub-surface);
+  color: var(--hub-muted);
+  font: 500 10px/1.25 var(--font-monospace);
+}
+
+.hub-paired-pill[aria-pressed='true'] .hub-paired-badge {
+  border-color: var(--hub-primary);
+  color: var(--hub-primary);
+}
+
+.hub-paired-summary {
+  margin: 0;
+  padding: 8px 11px;
+  border-left: 3px solid var(--hub-accent);
+  background: var(--hub-surface-2);
+  font: 12px/1.5 var(--font-introduction);
+  color: var(--hub-ink);
+}
+
+.hub-paired-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.hub-paired-pane {
+  min-width: 0;
+  border: 1px solid var(--hub-line);
+  background: var(--hub-bg);
+  padding: 10px;
+}
+
+.hub-paired-pane > .hub-section {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.hub-paired-pane .hub-canvas {
+  min-width: 0 !important;
+  width: 100%;
+}
+
 @media (max-width: 1050px) {
   .hub-overview-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hub-workspace { grid-template-columns: minmax(205px, 240px) minmax(0, 1fr); }
+  .hub-paired-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 780px) {

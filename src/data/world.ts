@@ -78,10 +78,12 @@ export const places: CityPlace[] = [
     ],
   },
   {
-    id: 'creations', number: '05', district: 'personal', name: 'Studio', english: 'PERSONAL CREATIONS', category: 'Personal creations', icon: 'projects', accent: '#b49b78',
-    summary: 'Making things after hours.',
-    introduction: 'Personal builds, small experiments, and creative work. These projects exist on their own terms, separate from the research collection.',
+    id: 'creations', number: '05', district: 'personal', name: 'Studio', english: 'PERSONAL CREATIONS', category: 'Network, camera & services', icon: 'projects', accent: '#b49b78',
+    summary: 'Network diagnostics, local camera surveillance, agent skills, and site services.',
+    introduction: 'Personal systems and after-hours engineering: local Clash Verge traffic monitoring, Yawcam Ai webcam surveillance, agent skill maintenance, and site service controls.',
     cards: [
+      { label: 'NETWORK / TRAFFIC MONITOR', title: 'Split-Tunnel Audit & Traffic Monitor', text: 'Inspect Clash Verge routing chains, per-process Direct vs Proxy attribution, anomalous split-tunneling, and Global Extend Script rules.', tags: ['Clash Verge', 'Mihomo', 'Local'], href: '/#studio/network/monitor', linkText: 'Open Traffic Monitor' },
+      { label: 'NETWORK / CAMERA SERVICE', title: 'Local Camera & Yawcam Ai Service', text: 'Start and monitor the local Yawcam Ai NVR, preview USB webcams directly in browser, and scan LAN/VPN QR links for mobile viewing.', tags: ['Yawcam Ai', 'Webcam', 'Local'], href: '/#studio/network/camera', linkText: 'Open Camera Service' },
       { label: '2026 / PERSONAL BUILD', title: 'White Night City', text: 'Research and personal buildings hold the records of a city in perpetual night. A small cat guides each visit.', tags: ['Personal site', 'Ongoing'], href: '/', linkText: 'Return to the city' },
     ],
   },

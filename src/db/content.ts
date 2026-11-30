@@ -4,13 +4,13 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dispatch, laboratoryPlaceholder, manuscript, places, type CityPlace } from '../data/world.ts';
 import { researchProjects } from '../data/research-projects.ts';
-import { authorizationScene, companionScene, constructionLabels, MAX_BASEMENT_FLOORS, moduleCatalogScene, parseSceneHash, polishWorkbenchScene, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
+import { authorizationScene, cameraScene, companionScene, constructionLabels, MAX_BASEMENT_FLOORS, moduleCatalogScene, networkScene, parseSceneHash, polishWorkbenchScene, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
 export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
 const mediaDirectory = () => join(contentDirectory(), 'photos');
 const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
-const citySchemaVersion = 20;
+const citySchemaVersion = 24;
 
 type RoomSeed = Omit<Room, 'entries' | 'stage'>;
 type FloorSeed = Omit<Floor, 'rooms' | 'stage'> & { rooms: RoomSeed[] };
@@ -33,7 +33,7 @@ const recordFloorTitles: Partial<Record<CityPlace['id'], string>> = {
   about: 'Personal profile',
   journal: 'Journal entries',
   books: 'Books & excerpts',
-  creations: 'Personal projects',
+  creations: 'Network',
   links: 'Companion & connections',
   research: 'Academic background',
   questions: 'Research questions',
@@ -418,6 +418,107 @@ function addPolishWorkbenchFloor(db: DatabaseSync) {
     .run(polishWorkbenchScene.building, JSON.stringify(manuscript.cards), polishWorkbenchScene.building);
 }
 
+function rebuildStudioNetworkFloor(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v21 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'authorization', 'panels', 'companion', 'biweekly', 'experiment-console', 'roadmaps', 'module-catalog', 'report-builder', 'polish-workbench', 'network')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v21 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v21 RENAME TO rooms;
+  `);
+  const floorTitle = 'Network';
+  const floorDescription = 'Monitor local Clash Verge split-tunneling, per-process traffic attribution, routing anomalies, and Global Extend Script rules.';
+  const roomTitle = 'Traffic Monitor';
+  const roomDescription = 'Audit Clash Verge routing chains, inspect Direct vs Proxy traffic by app, flag split-tunnel anomalies, and synthesize Global Extend Script rules.';
+  db.prepare(`UPDATE floors SET title = ?, description = ?, stage = 'construction' WHERE building_id = ? AND slug IN ('records', ?)`)
+    .run(floorTitle, floorDescription, networkScene.building, networkScene.floor);
+  const floor = db.prepare(`SELECT id FROM floors WHERE building_id = ? AND slug IN ('records', ?) ORDER BY CASE WHEN slug = ? THEN 0 ELSE 1 END LIMIT 1`)
+    .get(networkScene.building, networkScene.floor, networkScene.floor) as { id?: number } | undefined;
+  if (typeof floor?.id === 'number') {
+    const existingMonitor = db.prepare('SELECT id FROM rooms WHERE floor_id = ? AND slug = ?').get(floor.id, networkScene.room) as { id?: number } | undefined;
+    const existingArchive = db.prepare("SELECT id FROM rooms WHERE floor_id = ? AND slug = 'archive'").get(floor.id) as { id?: number } | undefined;
+    if (existingMonitor && typeof existingMonitor.id === 'number') {
+      db.prepare(`UPDATE rooms SET title = ?, description = ?, workspace = 'network', stage = 'construction' WHERE id = ?`)
+        .run(roomTitle, roomDescription, existingMonitor.id);
+    } else if (existingArchive && typeof existingArchive.id === 'number') {
+      db.prepare(`UPDATE rooms SET slug = ?, title = ?, description = ?, workspace = 'network', stage = 'construction' WHERE id = ?`)
+        .run(networkScene.room, roomTitle, roomDescription, existingArchive.id);
+    } else {
+      db.prepare(`INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+        SELECT ?, ?, COALESCE(MAX(position), -1) + 1, ?, ?, 'record', 'network', 'construction'
+        FROM rooms WHERE floor_id = ?`)
+        .run(floor.id, networkScene.room, roomTitle, roomDescription, floor.id);
+    }
+  }
+  const studio = places.find((item) => item.id === networkScene.building);
+  if (studio) {
+    db.prepare(`UPDATE buildings SET category = ?, summary = ?, introduction = ?, cards = ? WHERE id = ?`)
+      .run(studio.category, studio.summary, studio.introduction, JSON.stringify(studio.cards), studio.id);
+  }
+}
+
+function addStudioCameraRoomAndRenameNetworkFloor(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v23 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'authorization', 'panels', 'companion', 'biweekly', 'experiment-console', 'roadmaps', 'module-catalog', 'report-builder', 'polish-workbench', 'network', 'camera')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v23 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v23 RENAME TO rooms;
+  `);
+
+  const floorDescription = 'Monitor local Clash Verge split-tunneling, per-process traffic, and local Yawcam Ai webcam surveillance.';
+  const existingNetworkFloor = db.prepare('SELECT id FROM floors WHERE building_id = ? AND slug = ?')
+    .get(networkScene.building, networkScene.floor) as { id?: number } | undefined;
+  const legacyRecordsFloor = db.prepare("SELECT id FROM floors WHERE building_id = ? AND slug = 'records'")
+    .get(networkScene.building) as { id?: number } | undefined;
+
+  let floorId: number | undefined = existingNetworkFloor?.id;
+  if (typeof floorId !== 'number' && typeof legacyRecordsFloor?.id === 'number') {
+    db.prepare(`UPDATE floors SET slug = ?, title = 'Network', description = ?, stage = 'construction' WHERE id = ?`)
+      .run(networkScene.floor, floorDescription, legacyRecordsFloor.id);
+    floorId = legacyRecordsFloor.id;
+  } else if (typeof floorId === 'number') {
+    db.prepare(`UPDATE floors SET title = 'Network', description = ?, stage = 'construction' WHERE id = ?`)
+      .run(floorDescription, floorId);
+  }
+
+  if (typeof floorId === 'number') {
+    const camTitle = 'Camera Service';
+    const camDesc = 'Control the local Yawcam Ai NVR, test USB cameras directly in browser, and scan LAN/VPN QR links for mobile viewing.';
+    const existingCamera = db.prepare('SELECT id FROM rooms WHERE floor_id = ? AND slug = ?')
+      .get(floorId, cameraScene.room) as { id?: number } | undefined;
+    if (typeof existingCamera?.id === 'number') {
+      db.prepare(`UPDATE rooms SET title = ?, description = ?, workspace = 'camera', stage = 'construction' WHERE id = ?`)
+        .run(camTitle, camDesc, existingCamera.id);
+    } else {
+      db.prepare(`INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+        SELECT ?, ?, COALESCE(MAX(position), -1) + 1, ?, ?, 'record', 'camera', 'construction'
+        FROM rooms WHERE floor_id = ?`)
+        .run(floorId, cameraScene.room, camTitle, camDesc, floorId);
+    }
+  }
+
+  const studio = places.find((item) => item.id === networkScene.building);
+  if (studio) {
+    db.prepare(`UPDATE buildings SET category = ?, summary = ?, introduction = ?, cards = ? WHERE id = ?`)
+      .run(studio.category, studio.summary, studio.introduction, JSON.stringify(studio.cards), studio.id);
+  }
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
@@ -459,6 +560,8 @@ function database() {
         );
       `);
       if (version < 20) addPolishWorkbenchFloor(db);
+      if (version < 22) rebuildStudioNetworkFloor(db);
+      if (version < 24) addStudioCameraRoomAndRenameNetworkFloor(db);
       if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
       db.exec(`PRAGMA user_version = ${citySchemaVersion}`);
       db.exec('COMMIT; PRAGMA foreign_keys = ON');

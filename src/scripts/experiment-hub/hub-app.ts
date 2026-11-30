@@ -1,4 +1,4 @@
-import type { HubBatch, HubProjectPayload, HubRecord, HubSection, HubTable } from '../../data/experiment-hub-types';
+import type { HubBatch, HubPairedComparisonSpec, HubProjectPayload, HubRecord, HubSection, HubTable } from '../../data/experiment-hub-types';
 import { renderBarChart, renderBoxplot, renderHeatmap, renderLineChart, renderLiveMM } from './charts';
 import { buildActionToolbar, copyText, dataChoices, el } from './exports';
 import { renderCombatCases, renderLayers3D, renderResearchTree } from './interactive';
@@ -436,6 +436,94 @@ class ExperimentHubApp extends HTMLElement {
     return sec;
   }
 
+  private renderPairedComparison(
+    spec: HubPairedComparisonSpec,
+    registerRedraw: (fn: () => void) => void,
+    makeLink: (anchor?: string, extra?: Record<string, string>) => string,
+  ): HTMLElement {
+    const sec = el('section', 'hub-section');
+    sec.id = spec.id;
+    const head = el('div', 'hub-section-head');
+    const tbox = el('div');
+    tbox.append(el('h3', '', spec.title));
+    if (spec.subtitle) tbox.append(el('p', 'hub-section-sub', spec.subtitle));
+    head.append(tbox, buildActionToolbar({ linkUrl: () => makeLink(spec.id) }));
+
+    const wrap = el('div', 'hub-paired-wrap');
+    const tabs = el('div', 'hub-paired-tabs');
+    tabs.setAttribute('role', 'group');
+    tabs.setAttribute('aria-label', '同步场景实例切换');
+    const summaryEl = el('p', 'hub-paired-summary');
+    const grid = el('div', 'hub-paired-grid');
+
+    let activeIdx = 0;
+    let activeRedraws: (() => void)[] = [];
+    registerRedraw(() => {
+      for (const fn of activeRedraws) fn();
+    });
+
+    const pillButtons: HTMLButtonElement[] = [];
+
+    const renderActive = () => {
+      const item = spec.items[activeIdx];
+      if (!item) return;
+      pillButtons.forEach((btn, idx) => btn.setAttribute('aria-pressed', String(idx === activeIdx)));
+      if (item.summary) {
+        summaryEl.hidden = false;
+        summaryEl.textContent = item.summary;
+      } else {
+        summaryEl.hidden = true;
+      }
+
+      activeRedraws = [];
+      const regPane = (fn: () => void) => activeRedraws.push(fn);
+      grid.replaceChildren();
+
+      const leftPane = el('div', 'hub-paired-pane');
+      leftPane.append(renderLineChart(item.curve, regPane, () => makeLink(spec.id, { scene: item.id })));
+      grid.append(leftPane);
+
+      const rightPane = el('div', 'hub-paired-pane');
+      if (item.boxplot) {
+        rightPane.append(renderBoxplot(item.boxplot, regPane, () => makeLink(spec.id, { scene: item.id })));
+      } else if (item.barChart) {
+        rightPane.append(renderBarChart(item.barChart, regPane, () => makeLink(spec.id, { scene: item.id })));
+      }
+      grid.append(rightPane);
+
+      requestAnimationFrame(() => {
+        for (const fn of activeRedraws) fn();
+      });
+    };
+
+    const urlScene = new URLSearchParams(location.search).get('scene');
+    if (urlScene) {
+      const matched = spec.items.findIndex((it) => it.id === urlScene);
+      if (matched >= 0) activeIdx = matched;
+    }
+
+    spec.items.forEach((item, idx) => {
+      const btn = el('button', 'hub-paired-pill');
+      btn.type = 'button';
+      btn.dataset.pairedScene = item.id;
+      btn.setAttribute('aria-pressed', String(idx === activeIdx));
+      btn.append(el('span', '', item.label));
+      if (item.badge) btn.append(el('span', 'hub-paired-badge', item.badge));
+      btn.addEventListener('click', () => {
+        if (activeIdx === idx) return;
+        activeIdx = idx;
+        renderActive();
+      });
+      pillButtons.push(btn);
+      tabs.append(btn);
+    });
+
+    wrap.append(tabs, summaryEl, grid);
+    sec.append(head, wrap);
+    renderActive();
+    return sec;
+  }
+
   private renderSelectedDetail(detailCard: HTMLElement) {
     this.redrawCallbacks = [];
     const found = this.allRecords().find(({ batch, record }) => `${batch.id}/${record.id}` === this.selectedKey);
@@ -500,6 +588,11 @@ class ExperimentHubApp extends HTMLElement {
     // Live MM charts (v08/v09)
     if (record.liveMM?.scenes.length) {
       children.push(renderLiveMM(record.liveMM, `${batch.id}-${record.id}`, registerRedraw, () => makeLink('release-live')));
+    }
+
+    // Synchronized Side-by-Side Scenario Inspector (Curve + Boxplot/Final Eval)
+    if (record.pairedComparison?.items.length) {
+      children.push(this.renderPairedComparison(record.pairedComparison, registerRedraw, makeLink));
     }
 
     // Boxplots

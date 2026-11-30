@@ -7,6 +7,8 @@ export const categories = {
   minigame: { title: 'Side projects', color: '#f0c85f' },
   misc: { title: 'Miscellaneous', color: '#72a6f4' },
 } as const;
+export const pendingCategoryLabel = '待分配';
+export const pendingCategoryColor = '#e26a63';
 export type TaskCategory = keyof typeof categories;
 export type Metric = 'milliseconds' | 'exchanges' | 'tokens';
 export interface Dates { from: string; to: string; }
@@ -14,7 +16,7 @@ export interface TaskStats {
   id: string;
   provider?: AgentProvider;
   title: string;
-  category: TaskCategory;
+  category: TaskCategory | null;
   directionId: string | null;
   milliseconds: number;
   exchanges: number;

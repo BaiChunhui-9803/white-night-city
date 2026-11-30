@@ -75,9 +75,13 @@ const weightedTest = directionWeights([assignedExample, otherTask], { long: .21,
 assert.equal(weightedTest.basis, 'weighted');
 const contribution = summarizeDirections([assignedExample, otherTask], [], [goal], weightedTest);
 assert.equal(contribution.assigned, 1);
+assert.equal(contribution.unassigned, 1);
 assert.equal(contribution.total, 2);
-assert.equal(contribution.segments[1].color, unassignedColor);
-assert.deepEqual(sharePercentages(contribution.segments), ['70%', '30%']);
+assert.equal(contribution.segments.length, 1, 'Unassigned conversations are not shown as an Unassigned tag/segment.');
+assert.equal(contribution.segments[0].name, goal.name);
+assert.ok(Math.abs(contribution.unassignedShare - .3) < 1e-12);
+assert.deepEqual(sharePercentages(contribution.segments), ['100%']);
+assert.ok(unassignedColor.startsWith('#'));
 const id = '01a1eb6e-4e8f-7d02-a459-636f8ddcd015';
 const turnId = '01a1eb6e-0001-7d02-a459-636f8ddcd015';
 const dates = { from: '2026-11-18', to: '2026-11-18' };
@@ -104,11 +108,15 @@ const metric = { ...turns[0], taskId: id, threadId: id, main: true };
 storeCodex([metric], metadata, 1, false);
 storeCodex([metric], metadata, 1, false);
 assert.deepEqual(codexStats(dates).tasks.map(({ milliseconds, exchanges, tokens, category }) => ({ milliseconds, exchanges, tokens, category })),
-  [{ milliseconds: 40000, exchanges: 1, tokens: 160, category: 'minigame' }]);
+  [{ milliseconds: 40000, exchanges: 1, tokens: 160, category: null }]);
 categorizeTask(id, 'research');
 storeCodex([metric], metadata, 1, false);
 assert.equal(codexStats(dates).tasks[0].category, 'research');
 assert.equal(codexStats(dates).tasks[0].lastActive, end);
+categorizeTask(id, null);
+assert.equal(codexStats(dates).tasks[0].category, null, 'Clearing category returns a task to pending assignment.');
+categorizeTask(id, 'research');
+assert.equal(codexStats(dates).tasks[0].category, 'research');
 
 const logThread = '01a1eb6e-4e8f-7d02-a459-636f8ddcd016';
 const codexHome = join(space.path, 'codex');
@@ -268,6 +276,9 @@ try {
     UPDATE rooms SET floor_id = (SELECT id FROM floors WHERE building_id = 'creations' AND slug = 'skills'), position = 1
     WHERE workspace = 'agency';
     DELETE FROM floors WHERE building_id = 'creations' AND slug = 'services';
+    UPDATE floors SET slug = 'records', title = 'Personal projects' WHERE building_id = 'creations' AND slug = 'network';
+    DELETE FROM rooms WHERE workspace = 'camera';
+    UPDATE rooms SET slug = 'archive', title = 'Personal creations', workspace = NULL WHERE workspace = 'network';
     DELETE FROM rooms WHERE workspace IN ('companion', 'experiment-console');
     DELETE FROM buildings WHERE id = 'writing';
     PRAGMA user_version = 5;
@@ -343,7 +354,10 @@ const workReport = buildWorkReport(workRange, [workPunches(holiday), workPunches
   { conversationId: 'research', title: 'Research fixture', category: 'research', started: at(workDate, '13:10'), ended: at(workDate, '14:10'), exchanges: 1, tokens: 100, usageAt: at(workDate, '13:30') },
   { conversationId: 'game', title: 'Game fixture', category: 'minigame', started: at(workDate, '18:40'), ended: at(workDate, '19:40'), exchanges: 1, tokens: 100, usageAt: at(workDate, '19:20') },
   { conversationId: 'misc', title: 'Misc fixture', category: 'misc', started: 0, ended: 0, exchanges: 0, tokens: 100, usageAt: at(weekend, '10:00') },
+  { conversationId: 'pending-chat', title: 'Pending fixture', category: null, started: 0, ended: 0, exchanges: 0, tokens: 900, usageAt: at(weekend, '11:00') },
 ], at('2026-10-11', '00:00'));
+assert.deepEqual(workReport.pendingConversationIds, ['pending-chat'], 'Pending conversations are tracked separately without polluting Work-weighted focus shares.');
+assert.ok(workReport.conversationShares['pending-chat'] > 0, 'Pending conversations still keep individual conversation share weights.');
 assert.deepEqual(workReport.days[0].work, [], 'A holiday stays off even with punches.');
 assert.deepEqual(workReport.days[3].work, [], 'A weekend stays off even on a make-up workday.');
 assert.deepEqual(workReport.days[2].work, [[0, hour]], 'The preceding weekday evening can extend into the next date.');
@@ -567,7 +581,7 @@ const agOnly = codexStats(dates, undefined, 'antigravity').tasks;
 assert.equal(agOnly.length, 1, 'Child subagent rolls up into the main Antigravity task.');
 assert.equal(agOnly[0].id, agMain);
 assert.equal(agOnly[0].provider, 'antigravity');
-assert.equal(agOnly[0].category, 'research');
+assert.equal(agOnly[0].category, null, 'Newly synced Antigravity sessions start pending instead of auto-assigning a work-weighted focus category.');
 assert.equal(agOnly[0].exchanges, 1);
 assert.equal(agOnly[0].milliseconds, 120_000);
 assert.equal(agOnly[0].tokens, 1000 + 500 + 200 + 400 + 1500 + 300 + 300 + 100 + 100);

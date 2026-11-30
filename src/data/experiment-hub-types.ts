@@ -137,6 +137,23 @@ export interface HubBarChartSpec {
   }[];
 }
 
+export interface HubPairedScenarioItem {
+  id: string;
+  label: string;
+  badge?: string;
+  summary?: string;
+  curve: HubLineChartSpec;
+  boxplot?: HubBoxplotSpec;
+  barChart?: HubBarChartSpec;
+}
+
+export interface HubPairedComparisonSpec {
+  id: string;
+  title: string;
+  subtitle?: string;
+  items: HubPairedScenarioItem[];
+}
+
 export interface HubLiveMMProgress {
   overview: boolean;
   steps: number[];
@@ -290,6 +307,7 @@ export interface HubRecord {
   boxplots?: HubBoxplotSpec[];
   heatmaps?: HubHeatmapSpec[];
   barCharts?: HubBarChartSpec[];
+  pairedComparison?: HubPairedComparisonSpec;
   liveMM?: HubLiveMMProgress;
   layers3d?: HubLayersSpec;
   combatCases?: HubCasesSpec;

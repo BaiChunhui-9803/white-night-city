@@ -169,7 +169,7 @@ export function dateRange(from: unknown, to: unknown): Dates {
 
 export function storeCodex(
   rows: TurnMetric[],
-  metadata: Map<string, { title: string; category: TaskCategory }>,
+  metadata: Map<string, { title: string; category: TaskCategory | null }>,
   files: number,
   limited: boolean,
   provider: AgentProvider = 'codex',
@@ -179,9 +179,15 @@ export function storeCodex(
     db.exec('BEGIN IMMEDIATE');
     const task = db.prepare(`
       INSERT INTO codex_tasks (id, title, category, provider) VALUES (?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET title = excluded.title, category = excluded.category, provider = excluded.provider
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        provider = excluded.provider,
+        category = CASE
+          WHEN codex_tasks.category IN ('research', 'minigame', 'misc') THEN codex_tasks.category
+          ELSE excluded.category
+        END
     `);
-    for (const [id, data] of metadata) task.run(id, data.title, data.category, provider);
+    for (const [id, data] of metadata) task.run(id, data.title, data.category ?? 'unassigned', provider);
     const store = db.prepare(`
       INSERT INTO codex_turns (task_id, thread_id, turn_id, started_ms, ended_ms, usage_ms, exchange, tokens, main, observed_ms)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -213,7 +219,7 @@ export function codexTasksIn(db: DatabaseSync, dates: Dates, agent: AgentFilter 
   const filter = agent === 'all' ? '' : ' AND m.provider = ?';
   const params = agent === 'all' ? [from, until] : [from, until, agent];
   return db.prepare(`
-      SELECT t.task_id AS id, m.provider, m.title, COALESCE(m.category_override, m.category) AS category, d.direction_id AS directionId,
+      SELECT t.task_id AS id, m.provider, m.title, NULLIF(COALESCE(m.category_override, m.category), 'unassigned') AS category, d.direction_id AS directionId,
         SUM(CASE WHEN t.main = 1 AND t.started_ms > 0 AND t.ended_ms > from_ms AND t.started_ms < until_ms
             THEN MAX(0, MIN(t.ended_ms, until_ms) - MAX(t.started_ms, from_ms)) ELSE 0 END) AS milliseconds,
         SUM(CASE WHEN t.main = 1 AND t.ended_ms >= from_ms AND t.ended_ms < until_ms THEN t.exchange ELSE 0 END) AS exchanges,
@@ -336,11 +342,15 @@ export function conversationTurns(task: string, dates: Dates, offset: number, li
   } finally { db.close(); }
 }
 
-export function categorizeTask(id: string, category: string) {
-  if (!Object.hasOwn(categories, category)) throw new DispatchInputError('Choose one of the three task groups.');
+export function categorizeTask(id: string, category: string | null) {
+  const pending = category === null || category === '' || category === 'unassigned';
+  if (!pending && !Object.hasOwn(categories, category)) throw new DispatchInputError('Choose one of the three task groups or pending assignment.');
   const db = dispatchDatabase();
   try {
-    if (!db.prepare('UPDATE codex_tasks SET category_override = ? WHERE id = ?').run(category, id).changes) {
+    const result = pending
+      ? db.prepare("UPDATE codex_tasks SET category = 'unassigned', category_override = NULL WHERE id = ?").run(id)
+      : db.prepare('UPDATE codex_tasks SET category_override = ? WHERE id = ?').run(category, id);
+    if (!result.changes) {
       throw new DispatchInputError('The task is not in the local catalogue.');
     }
   } finally { db.close(); }
@@ -353,7 +363,7 @@ export function codexWorkTurns(dates: Dates, agent: AgentFilter = 'all') {
     const filter = agent === 'all' ? '' : ' AND m.provider = ?';
     const params = agent === 'all' ? [from, until] : [from, until, agent];
     return db.prepare(`
-      SELECT t.task_id AS conversationId, m.title, COALESCE(m.category_override, m.category) AS category,
+      SELECT t.task_id AS conversationId, m.title, NULLIF(COALESCE(m.category_override, m.category), 'unassigned') AS category,
         t.started_ms AS started, CASE WHEN t.main = 1 THEN t.ended_ms ELSE 0 END AS ended,
         CASE WHEN t.main = 1 THEN t.exchange ELSE 0 END AS exchanges,
         t.tokens, t.usage_ms AS usageAt

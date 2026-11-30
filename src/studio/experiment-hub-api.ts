@@ -3,6 +3,7 @@ import { buildExperimentHub, normalizeHubProjectId } from './experiment-hub';
 import {
   compilePolishLocalPdf,
   createPolishProject,
+  ingestPolishAnnotations,
   ingestPolishSlots,
   ingestPolishVariant,
   listPolishProjects,
@@ -131,6 +132,10 @@ export const POST: APIRoute = async (context) => {
         task_ref: typeof body.task_ref === 'string' ? body.task_ref : undefined,
         slots: (body.slots as Record<string, { tex?: string; note?: string } | string> | undefined),
       });
+      return json({ ok: true, ...res });
+    }
+    if (action === 'ingest-annotations') {
+      const res = ingestPolishAnnotations(projectId ?? '', body as { generated_by?: string; slots?: Record<string, unknown> } & Record<string, unknown>);
       return json({ ok: true, ...res });
     }
     if (action === 'save-draft') {

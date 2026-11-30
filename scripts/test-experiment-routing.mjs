@@ -29,6 +29,7 @@ const root = resolve('work');
 mkdirSync(root, { recursive: true });
 using temporary = mkdtempDisposableSync(join(root, 'experiment-routing-'));
 process.env.WNC_CONTENT_DIR = temporary.path;
+process.env.WNC_SC2BA_ROOT = join(temporary.path, 'sc2ba-fixture');
 
 const oldTraining = { id: 'wnc_' + '1'.repeat(32), map: '3s5z', algorithm: 'mappo', mode: 'train', label: 'fixture',
   seeds: [1], steps: 9600, allow_mmm2_training: false };
@@ -222,5 +223,49 @@ assert.equal(dist.convergence.backward_completed_arms, 1);
 assert.equal(dist.convergence.backward_blocked_arms, 1);
 retryBlockedArm('v11_40k_10seed', 'MMM/pool-algos8/im-hash/seed_1010');
 assert.equal(readDistributedBoard('v11_40k_10seed').counts.blocked, 0);
+
+const v12Cfg = saveDistributedConfig({ batch_id: 'v12_dyim_v2', cpu_workers: 8, enable_cpu_server: true });
+assert.equal(v12Cfg.batch_id, 'v12_dyim_v2');
+assert.equal(v12Cfg.cpu_workers, 8);
+reportDistributedArm({ batch_id: 'v12_dyim_v2', arm_key: 'MM8/fixed-bot/dyim-312/seed_101', state: 'running', host_id: 'cpu-server', direction: 'backward', steps: 16000, target_steps: 40000 });
+reportDistributedArm({ batch_id: 'v12_dyim_v2', arm_key: '3m/pool-all9/pymarl-qmix/seed_101', state: 'completed', host_id: 'cpu-server', direction: 'backward', steps: 160000, target_steps: 160000, all9_win_rate: 72.5 });
+const v12Board = readDistributedBoard('v12_dyim_v2');
+assert.equal(v12Board.batch_id, 'v12_dyim_v2');
+assert.equal(v12Board.counts.total, 20);
+assert.equal(v12Board.counts.running, 1);
+assert.equal(v12Board.counts.completed, 1);
+assert.equal(v12Board.counts.queued, 18);
+
+const v13Cfg = saveDistributedConfig({ batch_id: 'v13_dyim_scale', cpu_workers: 24, enable_cpu_server: true });
+assert.equal(v13Cfg.batch_id, 'v13_dyim_scale');
+assert.equal(v13Cfg.cpu_workers, 24);
+reportDistributedArm({ batch_id: 'v13_dyim_scale', arm_key: '3m/pool-all9/dyim-chrl/seed_101', state: 'running', host_id: 'cpu-server', direction: 'forward', steps: 20000, target_steps: 160000 });
+reportDistributedArm({ batch_id: 'v13_dyim_scale', arm_key: 'MM4dist/fixed-bot/dyim-chrl/seed_101', state: 'completed', host_id: 'cpu-server', direction: 'forward', steps: 120000, target_steps: 120000, all9_win_rate: 91.2 });
+const v13Board = readDistributedBoard('v13_dyim_scale');
+assert.equal(v13Board.batch_id, 'v13_dyim_scale');
+assert.equal(v13Board.counts.total, 1920);
+assert.equal(v13Board.scenarios.length, 19);
+assert.equal(v13Board.counts.running, 1);
+assert.equal(v13Board.counts.completed, 1);
+assert.equal(v13Board.counts.queued, 1918);
+assert.equal(v13Board.timing.status, 'running');
+assert.ok(Number.isFinite(v13Board.timing.elapsed_seconds) && v13Board.timing.elapsed_seconds >= 0);
+assert.ok(typeof v13Board.timing.estimated_remaining_seconds === 'number' && v13Board.timing.estimated_remaining_seconds > 0);
+assert.ok(typeof v13Board.timing.estimated_finish_at === 'string' && v13Board.timing.estimated_finish_at.length > 0);
+assert.equal(v13Board.all_versions.length, 5);
+assert.deepEqual(v13Board.all_versions.map((v) => v.batch_id), ['v14_dyim_v3', 'v13_dyim_scale', 'v12_dyim_v2', 'v11_40k_10seed', 'v10_all13']);
+
+const v14Cfg = saveDistributedConfig({ batch_id: 'v14_dyim_v3', server_id: 'gpu', server_workers: 32, server_gpus: [4] });
+assert.equal(v14Cfg.batch_id, 'v14_dyim_v3');
+assert.equal(v14Cfg.server_workers, 32);
+reportDistributedArm({ batch_id: 'v14_dyim_v3', arm_key: '3m/pool-all9/dyim-v3/seed_101', state: 'running', host_id: 'gpu-server', direction: 'forward', steps: 2000, target_steps: 12000 });
+reportDistributedArm({ batch_id: 'v14_dyim_v3', arm_key: 'MM8m/fixed-bot/dyim-v3/seed_101', state: 'completed', host_id: 'gpu-server', direction: 'forward', steps: 20000, target_steps: 20000, all9_win_rate: 94.0 });
+const v14Board = readDistributedBoard('v14_dyim_v3');
+assert.equal(v14Board.batch_id, 'v14_dyim_v3');
+assert.equal(v14Board.counts.total, 309);
+assert.equal(v14Board.scenarios.length, 6);
+assert.equal(v14Board.counts.running, 1);
+assert.equal(v14Board.counts.completed, 1);
+assert.equal(v14Board.counts.queued, 307);
 
 console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, persisted priorities, GPU holds, and four-color distributed queue.');

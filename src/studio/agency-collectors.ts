@@ -11,6 +11,7 @@ import { needsCommitHistoryCache, syncRepositoryCommitHistories } from './github
 import { readGitHubCalendar, savedGitHubCalendar } from './github-contributions.ts';
 import { watchBackgroundRefresh } from './refresh-control.ts';
 import { startExperimentBackground } from './experiment-console.ts';
+import { startNetworkCollector } from './network-collector.ts';
 
 export function startAgencyCollectors(onError?: (service: RefreshService) => void) {
   const jobs: Record<Exclude<RefreshService, 'experiment-servers'>, () => Promise<unknown>> = {
@@ -33,5 +34,6 @@ export function startAgencyCollectors(onError?: (service: RefreshService) => voi
   const stops = (Object.entries(jobs) as [RefreshService, () => Promise<unknown>][])
     .map(([service, run]) => watchBackgroundRefresh(service, run, { needsInitial: initial[service], onError: () => onError?.(service) }));
   stops.push(startExperimentBackground(() => onError?.('experiment-servers')));
+  stops.push(startNetworkCollector());
   return () => stops.forEach((stop) => stop());
 }
