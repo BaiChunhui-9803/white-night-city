@@ -2307,7 +2307,7 @@ export function mountNetworkMonitor(target: HTMLElement) {
     const acts = element('div', 'net-row-actions');
     acts.style.marginTop = '4px';
     const canDomainQuick = Boolean(row.host && !/^[\d.]+$/.test(row.host) && !row.host.includes(':'));
-    if (isMerged) {
+    if (logMerge && isMerged) {
       const expandBtn = element('button', 'net-button net-button-xs', `展开明细 (${mergedCount})`);
       expandBtn.type = 'button';
       expandBtn.title = '切换到逐条明细并定位该目标的所有请求记录';
@@ -2355,19 +2355,20 @@ export function mountNetworkMonitor(target: HTMLElement) {
       });
       acts.append(closeBtn);
     }
+    const deleteAsGroup = logMerge && isMerged;
     const closedInRow = isMerged ? Math.max(0, mergedCount - mergedActive) : (row.active ? 0 : 1);
     if (closedInRow > 0) {
       const delBtn = element(
         'button',
         'net-button net-button-danger net-button-xs',
-        isMerged && mergedActive > 0 ? `删已结束 (${closedInRow})` : '删除',
+        deleteAsGroup && mergedActive > 0 ? `删已结束 (${closedInRow})` : '删除',
       );
       delBtn.type = 'button';
-      delBtn.title = isMerged
+      delBtn.title = deleteAsGroup
         ? `删除该合并组内 ${closedInRow} 条已结束的历史日志（保留进行中连接）`
         : '删除该条历史日志';
       delBtn.addEventListener('click', () => {
-        const payload = isMerged
+        const payload = deleteAsGroup
           ? {
               action: 'delete-log-entries',
               scope: 'group',

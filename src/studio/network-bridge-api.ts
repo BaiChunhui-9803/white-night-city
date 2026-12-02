@@ -1,6 +1,6 @@
 import type { APIContext, APIRoute } from 'astro';
 import {
-  buildNetworkSnapshot,
+  buildNetworkBridgeSummary,
   changeProxyMode,
   closeDomainConnections,
   switchProxyNode,
@@ -75,7 +75,7 @@ function normalizeHostParam(raw: string | null): string {
 }
 
 async function buildBridgePayload(hostRaw: string, forcePoll = false) {
-  const snapshot = await buildNetworkSnapshot({ window: '24h', limit: 20 }, { pollIfStale: true, forceRuntime: forcePoll });
+  const snapshot = await buildNetworkBridgeSummary({ pollIfStale: true, forceRuntime: forcePoll });
   const host = normalizeHostParam(hostRaw);
   const rootDomain = host ? extractSuggestedRootDomain(host) : '';
 

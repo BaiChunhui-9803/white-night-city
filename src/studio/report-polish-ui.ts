@@ -2,7 +2,7 @@ import '../styles/report-polish.css';
 import { agentConversationHref, agentLabel, type AgentProvider } from '../data/agents';
 import { experimentPanelPath } from '../data/experiment-panels';
 import { experimentProjectHref } from '../data/experiment-project-links';
-import { panelScene, polishWorkbenchScene, roadmapScene, sceneHash } from '../data/interiors';
+import { draftWorkbenchScene, panelScene, polishWorkbenchScene, roadmapScene, sceneHash } from '../data/interiors';
 import {
   buildSlotMultiSkillDiff,
   renderKeywordHighlightsHtml,
@@ -16,6 +16,7 @@ import type {
   PolishSlotState,
   PolishSourceId,
   PolishWorkbenchPayload,
+  WorkbenchStage,
 } from './report-polish-store';
 
 type PolishHighlightMode = 'keywords' | 'detailed' | 'off';
@@ -45,6 +46,13 @@ const KNOWN_SHORT_LABELS: Record<string, string> = {
   'anti-defensive-writing-en': '去防御叙事(EN)',
   'academic-humanizer': '学术自然度',
   'ieee-journal-synthesis': 'IEEE综合润色',
+  'research-paper-writing': '彭思达写作',
+  'ml-paper-writing': 'ML顶会叙事',
+  'academic-paper': '学术全流',
+  'scientific-writing': '严谨实证',
+  sciwrite: 'SciWrite精简',
+  'sciwrite-humanizer': '斯坦福精简+去AI味',
+  'oral-paper-skill': 'Oral钩子',
 };
 
 const REVIEW_STATUS_META: Record<PolishReviewStatus, { label: string; icon: string }> = {
@@ -117,6 +125,26 @@ const REF_MAP: Record<string, string> = {
   'sec:setup': 'IV',
   'sec:results': 'V',
   'sec:conclusion': 'VI',
+  'fig:evolution': '1',
+  'fig:arch_overall': '2',
+  'fig:mod_atif_dual': '3',
+  'fig:mod_vq_cls': '4',
+  'fig:mm6_curves_box': '5',
+  'fig:smac_curves_box': '6',
+  'fig:pk_and_mech': '7',
+  'fig:running_queues': '8',
+  'tab:master_19': '1',
+  'tab:running_v14': '2',
+  'tab:running_v15': '3',
+  'eq:atif': '1',
+  'eq:engage_attn': '2',
+  'eq:bisim': '3',
+  'eq:cls5d': '4',
+  'eq:film': '5',
+  'fig:mm8_im': '3',
+  'fig:pk_5x5': '7',
+  'sec:experiments': 'III',
+  'eq:cross_attn': '2',
 };
 
 function escapeHtml(str: string): string {
@@ -165,11 +193,13 @@ function replaceBalancedMacro(src: string, cmd: string, wrap: (inner: string) =>
 
 function renderTexPreviewHtml(tex: string): string {
   let s = escapeHtml(tex ?? '');
+  s = s.replace(/\\noindent\s*/g, '');
   s = s.replace(/\\IEEEPARstart\{([^{}]*)\}\{([^{}]*)\}/g, '<strong>$1</strong>$2');
   s = s.replace(/\\textbf\{\\color\{cGreen\}([^{}]*)\}/g, '<strong style="color:var(--pw-ok)">$1</strong>');
-  s = s.replace(/\\textbf\{\\color\{cRed\}([^{}]*)\}/g, '<strong style="color:var(--pw-warn)">$1</strong>');
+  s = s.replace(/\\textbf\{\\color\{(?:cRed|red)\}([^{}]*)\}/g, '<strong style="color:var(--pw-warn, #ef4444)">$1</strong>');
   s = s.replace(/\\textbf\{\\color\{[^}]*\}([^{}]*)\}/g, '<strong>$1</strong>');
   s = s.replace(/\\textcolor\{blue\}\{([^{}]*)\}/g, '<span class="pw-rev-blue">$1</span>');
+  s = s.replace(/\\textcolor\{(?:red|cRed)\}\{([^{}]*)\}/g, '<span style="color:var(--pw-warn, #ef4444)">$1</span>');
   s = replaceBalancedMacro(s, 'rev', (inner) => `<span class="pw-rev-blue">${inner}</span>`);
   for (let i = 0; i < 3; i++) {
     s = s.replace(/\\textbf\{([^{}]*)\}/g, '<strong>$1</strong>');
@@ -201,8 +231,15 @@ function plainText(tex: string): string {
   return (div.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
-function plainCharCount(tex: string): number {
-  return plainText(tex).replace(/\s+/g, '').length;
+function formatLengthLabel(tex: string): string {
+  const txt = plainText(tex);
+  if (!txt) return '0 字';
+  const cjk = (txt.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  const words = txt.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).length;
+  if (words >= 12 && cjk < words * 0.4) {
+    return `${words} 词`;
+  }
+  return `${txt.replace(/\s+/g, '').length} 字`;
 }
 
 function lintLatexSlot(tex: string): string[] {
@@ -250,13 +287,78 @@ function attachmentKindLabel(kind: PolishAttachment['kind']): string {
 }
 
 function buildLlmTaskPrompt(payload: PolishWorkbenchPayload): string {
+  const isDraft = payload.stage === 'draft';
   const mounted = payload.attachments.length
     ? payload.attachments.map((a) => `- [${attachmentKindLabel(a.kind)}] ${a.label}${a.repository ? ` (${a.repository})` : ''}${a.panel ? ` [panel:${a.panel}]` : ''}${a.note ? ` — ${a.note}` : ''}`).join('\n')
     : '- （暂未挂载关联项目）';
+  const projectHint = payload.project_id || '<your-draft-project-id>';
   const slotSample = payload.slots.length
     ? `当前已有 ${payload.slots.length} 个段落槽位（${payload.slots[0].id}..${payload.slots[payload.slots.length - 1].id}），源文件位于：${payload.workbench_dir}\\slots_source.json`
-    : `当前项目尚无原文槽位，请先通过 slots_source.json 或接口 action="ingest-slots" 写入待润色段落数组。`;
-  return `请作为外部大模型润色任务，为白夜城 Manuscript 润色定稿工作台中的稿件项目「${payload.title}」(projectId="${payload.project_id}") 产出润色变体：
+    : (isDraft
+      ? `当前项目尚无段落槽位，请先通过 action="create-project"（stage: "draft"）和 action="ingest-slots" 写入各节写作提纲 / 基线草稿槽位数组。`
+      : `当前项目尚无原文槽位，请先通过 slots_source.json 或接口 action="ingest-slots" 写入待润色段落数组。`);
+
+  if (isDraft) {
+    return `请作为外部大模型论文初稿撰写任务，为白夜城 Manuscript「初稿撰写整理工作台」中的项目「${payload.title}」(projectId="${projectHint}", stage="draft") 产出多 Skill 候选初稿：
+
+1. 关联上下文（已挂载项目 / Git / 实验 Panel / 调研会话）：
+${mounted}
+
+2. 写作提纲 / 基线草稿槽位来源：
+${slotSample}
+
+3. 输出落地方式（与润色工作台 100% 兼容，平台自身不直接调用大模型）：
+   - 方式 A（直接写本地文件）：写入 ${payload.workbench_dir}\\variants\\<skill_id>.json
+   - 方式 B（推送本地 HTTP 接口）：POST http://127.0.0.1:4321/studio/experiment-hub.json
+     ① 若尚未建项，先创建初稿项目（action: "create-project", stage: "draft"）：
+     {
+       "action": "create-project",
+       "stage": "draft",
+       "id": "${projectHint}",
+       "title": "论文/汇报初稿标题",
+       "report_dir": "E:\\\\path\\\\to\\\\paper_dir",
+       "final_tex_name": "manuscript_draft.tex"
+     }
+     ② 写入段落大纲 / 基线槽位（action: "ingest-slots"，支持可选 original_zh 中文对照）：
+     {
+       "action": "ingest-slots",
+       "projectId": "${projectHint}",
+       "slots": [
+         { "id": "P01", "section": "Abstract", "label": "摘要", "original_tex": "写作要点/基线草稿…", "original_zh": "可选中文要点" }
+       ]
+     }
+     ③ 为每个写作 Skill 分别写入候选初稿（action: "ingest-variant"，推荐 skill_id：research-paper-writing / ml-paper-writing / academic-paper / scientific-writing / sciwrite / oral-paper-skill）：
+     {
+       "action": "ingest-variant",
+       "projectId": "${projectHint}",
+       "skill_id": "research-paper-writing",
+       "skill_name": "彭思达写作 · 结构与贡献合一",
+       "summary": "6句摘要结构：背景+矛盾+3模块优势+核心实验结论",
+       "provider": "antigravity",
+       "slots": {
+         "P01": { "tex": "候选初稿单段 LaTeX 正文（不含空行与外层 \\\\item）", "note": "结构与写作取向说明", "zh": "可选中文对照翻译" }
+       }
+     }
+     ④ 写入「关键字建议」对比标注（文件：${payload.workbench_dir}\\annotations.json 或 action: "ingest-annotations"）：
+     {
+       "action": "ingest-annotations",
+       "projectId": "${projectHint}",
+       "generated_by": "antigravity",
+       "slots": {
+         "P01": {
+           "advice": "一句话综合建议：各写作 Skill 的结构优势与融合取向",
+           "highlights": {
+             "original": [{ "phrase": "基线缺口短语", "kind": "issue", "reason": "需补充证据或收束篇幅" }],
+             "research-paper-writing": [{ "phrase": "贡献凝练短语", "kind": "term", "reason": "模块与技术优势合一" }]
+           }
+         }
+       }
+     }
+
+4. 约束：所有数据、指标与 \\ref{...} / \\cite{...} 必须严格忠于实验证据，严禁编造数据；确保花括号与数学 $ 符号配平，% 与 # 已转义；关键字标注 kind 仅限 issue/term/logic/concise，每张卡片精选 2–3 处精确可见子串。`;
+  }
+
+  return `请作为外部大模型润色任务，为白夜城 Manuscript 润色定稿工作台中的稿件项目「${payload.title}」(projectId="${projectHint}") 产出润色变体：
 
 1. 关联上下文（已挂载项目 / Git / 实验 Panel）：
 ${mounted}
@@ -270,7 +372,7 @@ ${slotSample}
      ① 写入润色变体（action: "ingest-variant"）：
      {
        "action": "ingest-variant",
-       "projectId": "${payload.project_id}",
+       "projectId": "${projectHint}",
        "skill_id": "your-skill-id",
        "skill_name": "润色风格名称",
        "summary": "本次润色策略摘要",
@@ -282,7 +384,7 @@ ${slotSample}
      ② 写入「关键字建议」高亮标注（文件：${payload.workbench_dir}\\annotations.json 或 action: "ingest-annotations"）：
      {
        "action": "ingest-annotations",
-       "projectId": "${payload.project_id}",
+       "projectId": "${projectHint}",
        "generated_by": "codex",
        "slots": {
          "P01": {
@@ -300,6 +402,7 @@ ${slotSample}
 
 export interface MountPolishOptions {
   embeddedInCity?: boolean;
+  stage?: WorkbenchStage;
   initialPayload?: PolishWorkbenchPayload;
   initialProjectId?: string;
 }
@@ -307,6 +410,7 @@ export interface MountPolishOptions {
 class ReportPolishWorkbenchController {
   private host: HTMLElement;
   private embeddedInCity: boolean;
+  private stage: WorkbenchStage;
   private payload: PolishWorkbenchPayload | null = null;
   private draft: Record<string, PolishSlotState> = {};
   private catalog: PolishPlatformCatalog | null = null;
@@ -326,6 +430,7 @@ class ReportPolishWorkbenchController {
   private statusTone: 'idle' | 'ok' | 'err' = 'idle';
   private statusText = '已就绪：待处理段落点击卡片可直接选用；正在处理/已完成段落需点击「点此选用」才会替换编辑框，点击「确认本段完成」将自动保存入库。';
   private lastCompileLog = '';
+  private promotedPolishId = '';
   private busy = false;
   private destroyed = false;
   private toastEl: HTMLElement | null = null;
@@ -334,6 +439,10 @@ class ReportPolishWorkbenchController {
   constructor(host: HTMLElement, options: MountPolishOptions) {
     this.host = host;
     this.embeddedInCity = Boolean(options.embeddedInCity);
+    this.stage = options.stage ?? options.initialPayload?.stage ?? 'polish';
+    if (this.stage === 'draft') {
+      this.statusText = '初稿撰写整理工作台已就绪：对比多 Skill 候选初稿并融合编辑，完成后可编译本地初稿 PDF，或一键推入润色工作台。';
+    }
     try {
       this.collapseDone = localStorage.getItem(COLLAPSE_DONE_STORAGE_KEY) === '1';
       const savedMode = localStorage.getItem(HIGHLIGHT_MODE_STORAGE_KEY);
@@ -357,10 +466,15 @@ class ReportPolishWorkbenchController {
       this.render();
       void this.refreshLive(options.initialProjectId ?? options.initialPayload.project_id);
     } else {
-      this.host.innerHTML = '<div class="pw-shell pw-embedded"><div class="pw-status-banner">正在加载 Manuscript 润色定稿工作台…</div></div>';
+      const loadingLabel = this.stage === 'draft' ? '正在加载 Manuscript 初稿撰写整理工作台…' : '正在加载 Manuscript 润色定稿工作台…';
+      this.host.innerHTML = `<div class="pw-shell pw-embedded"><div class="pw-status-banner">${loadingLabel}</div></div>`;
       const queryProject = new URLSearchParams(location.search).get('project') ?? options.initialProjectId;
       void this.refreshLive(queryProject ?? undefined);
     }
+  }
+
+  private isDraft(): boolean {
+    return this.stage === 'draft';
   }
 
   destroy() {
@@ -411,6 +525,7 @@ class ReportPolishWorkbenchController {
   }
 
   private shortLabel(src: string): string {
+    if (src === 'original') return this.isDraft() ? '写作提纲 / 基线' : '原文';
     if (KNOWN_SHORT_LABELS[src]) return KNOWN_SHORT_LABELS[src];
     const pack = this.payload?.variants[src];
     return pack?.skill_name?.split('(')[0]?.trim().slice(0, 14) || src;
@@ -419,7 +534,14 @@ class ReportPolishWorkbenchController {
   private variantStyleKey(src: string, idx: number): string {
     if (src === 'original') return 'original';
     if (src === 'zh-academic-paraphraser' || src === 'anti-defensive-writing' || src === 'academic-humanizer') return src;
-    const palette = ['zh-academic-paraphraser', 'anti-defensive-writing', 'academic-humanizer'];
+    const palette = [
+      'zh-academic-paraphraser',
+      'anti-defensive-writing',
+      'academic-humanizer',
+      'skill-teal',
+      'skill-coral',
+      'skill-indigo',
+    ];
     return palette[idx % palette.length];
   }
 
@@ -454,21 +576,21 @@ class ReportPolishWorkbenchController {
           };
     }
     this.dirty = false;
-    if (data.slots.length === 0 && this.openDrawer === 'none') {
+    if (data.project_id && data.slots.length === 0 && this.openDrawer === 'none') {
       this.openDrawer = 'llm-api';
     }
   }
 
   private async refreshLive(projectId?: string) {
     try {
-      const url = projectId
-        ? `${API_URL}?action=report-polish&project=${encodeURIComponent(projectId)}`
-        : `${API_URL}?action=report-polish`;
+      const params = new URLSearchParams({ action: this.isDraft() ? 'report-draft' : 'report-polish', stage: this.stage });
+      if (projectId) params.set('project', projectId);
+      const url = `${API_URL}?${params.toString()}`;
       const resp = await fetch(url, { cache: 'no-store' });
       if (!resp.ok) {
         const err = (await resp.json().catch(() => ({}))) as { error?: string };
         if (!this.payload && !this.destroyed) {
-          this.host.innerHTML = `<div class="pw-shell pw-embedded"><div class="pw-status-banner" data-tone="err">${escapeHtml(err.error || '润色工作台加载失败。')}</div></div>`;
+          this.host.innerHTML = `<div class="pw-shell pw-embedded"><div class="pw-status-banner" data-tone="err">${escapeHtml(err.error || (this.isDraft() ? '初稿整理工作台加载失败。' : '润色工作台加载失败。'))}</div></div>`;
         }
         return;
       }
@@ -655,6 +777,20 @@ class ReportPolishWorkbenchController {
         payload?: PolishWorkbenchPayload;
       };
       if (this.destroyed) return;
+      if (body.action === 'promote-to-polish') {
+        if (!resp.ok || data.ok === false) {
+          this.statusTone = 'err';
+          this.statusText = data.error || '推入润色工作台失败。';
+          this.showTopNotice(`⚠ ${this.statusText}`, 'err', 6000);
+        } else {
+          const promotedId = data.payload?.project_id ?? '';
+          this.promotedPolishId = promotedId;
+          this.statusTone = 'ok';
+          this.statusText = `已将当前初稿定本推入润色工作台（新建润色项目：${data.payload?.title ?? promotedId}），可点击顶部「前往润色工作台 →」继续多 Skill 润色。`;
+          this.showTopNotice(`✓ 已推入润色工作台：${promotedId}`, 'ok', 6000);
+        }
+        return;
+      }
       if (data.payload) this.hydrateDraft(data.payload);
       if (data.log) this.lastCompileLog = data.log;
       if (!resp.ok || data.ok === false) {
@@ -664,7 +800,9 @@ class ReportPolishWorkbenchController {
       } else if (body.action === 'create-project') {
         this.openDrawer = 'llm-api';
         this.statusTone = 'ok';
-        this.statusText = `已创建稿件槽位项目「${this.payload?.title}」，现在可挂载项目/面板并等待外部大模型任务导入槽位与润色 JSON。`;
+        this.statusText = this.isDraft()
+          ? `已创建初稿整理项目「${this.payload?.title}」，现在可挂载项目/面板并等待外部写作 Skill 导入大纲槽位与多版候选初稿 JSON。`
+          : `已创建稿件槽位项目「${this.payload?.title}」，现在可挂载项目/面板并等待外部大模型任务导入槽位与润色 JSON。`;
         this.showTopNotice(`✓ 已创建项目「${this.payload?.title}」`, 'ok', 4200);
       } else if (body.action === 'update-attachments') {
         this.statusTone = 'ok';
@@ -673,12 +811,16 @@ class ReportPolishWorkbenchController {
       } else if (body.action === 'ingest-slots') {
         this.openDrawer = 'none';
         this.statusTone = 'ok';
-        this.statusText = `已接入 ${data.slotCount ?? 0} 个原文段落槽位，可继续导入多个大模型 Skill 润色变体。`;
+        this.statusText = this.isDraft()
+          ? `已接入 ${data.slotCount ?? 0} 个初稿段落槽位，可继续导入多个写作 Skill 候选初稿变体。`
+          : `已接入 ${data.slotCount ?? 0} 个原文段落槽位，可继续导入多个大模型 Skill 润色变体。`;
         this.showTopNotice(`✓ ${this.statusText}`, 'ok', 4200);
       } else if (body.action === 'ingest-variant') {
         this.openDrawer = 'none';
         this.statusTone = 'ok';
-        this.statusText = `已接入外部大模型润色变体「${data.skillId}」（覆盖 ${data.ingestedSlots ?? 0} 段），已同步加入对比列。`;
+        this.statusText = this.isDraft()
+          ? `已接入外部写作 Skill 候选初稿「${data.skillId}」（覆盖 ${data.ingestedSlots ?? 0} 段），已同步加入对比列。`
+          : `已接入外部大模型润色变体「${data.skillId}」（覆盖 ${data.ingestedSlots ?? 0} 段），已同步加入对比列。`;
         this.showTopNotice(`✓ ${this.statusText}`, 'ok', 4200);
       } else if (body.action === 'ingest-annotations') {
         this.openDrawer = 'none';
@@ -727,23 +869,25 @@ class ReportPolishWorkbenchController {
 
   private renderDrawer(): string {
     if (!this.payload || this.openDrawer === 'none') return '';
+    const isDraft = this.isDraft();
+    const hasProject = Boolean(this.payload.project_id);
 
     if (this.openDrawer === 'new-project') {
       return `
         <section class="pw-drawer">
           <div class="pw-drawer-head">
-            <strong>新建润色定稿项目（预留零模型槽位与大模型输入接口）</strong>
+            <strong>${isDraft ? '新建初稿整理项目（预留多 Skill 候选初稿槽位与零模型本地编译接口）' : '新建润色定稿项目（预留零模型槽位与大模型输入接口）'}</strong>
             <button type="button" class="pw-btn" data-close-drawer>收起</button>
           </div>
           <form id="pw-new-project-form" class="pw-form-grid">
-            <label>稿件标题 *<input name="title" class="pw-input" required maxlength="120" placeholder="如：IEEE ToG 初稿润色与定稿" /></label>
-            <label>项目 ID（可选，自动生成）<input name="id" class="pw-input" maxlength="64" pattern="[a-z0-9][a-z0-9_\\-]{1,63}" placeholder="如：ieee-tog-draft-v1" /></label>
+            <label>${isDraft ? '初稿项目标题 *' : '稿件标题 *'}<input name="title" class="pw-input" required maxlength="120" placeholder="${isDraft ? '如：DyIM-CHRL IEEE Transactions 英文初稿整理' : '如：IEEE ToG 初稿润色与定稿'}" /></label>
+            <label>项目 ID（可选，自动生成）<input name="id" class="pw-input" maxlength="64" pattern="[a-z0-9][a-z0-9_\\-]{1,63}" placeholder="${isDraft ? '如：dyim-ieee-draft-v1' : '如：ieee-tog-draft-v1'}" /></label>
             <label>本地稿件目录（可选绝对路径，留空自动创建于 local-content）<input name="report_dir" class="pw-input" placeholder="如：E:\\Binich\\...\\paper_v2" /></label>
-            <label>定稿 .tex 文件名（可选）<input name="final_tex_name" class="pw-input" placeholder="如：manuscript_final.tex" /></label>
-            <label style="grid-column:1/-1;">项目说明<input name="description" class="pw-input" maxlength="400" placeholder="说明目标期刊/汇报场合与拟接入的润色 Skill 列表" /></label>
+            <label>${isDraft ? '初稿输出 .tex 文件名（可选）' : '定稿 .tex 文件名（可选）'}<input name="final_tex_name" class="pw-input" placeholder="${isDraft ? '如：manuscript_draft.tex' : '如：manuscript_final.tex'}" /></label>
+            <label style="grid-column:1/-1;">项目说明<input name="description" class="pw-input" maxlength="400" placeholder="${isDraft ? '说明论文目标期刊/章节范围与拟对比的写作 Skill（如 research-paper-writing / ml-paper-writing / sciwrite）' : '说明目标期刊/汇报场合与拟接入的润色 Skill 列表'}" /></label>
             <div style="grid-column:1/-1;display:flex;gap:8px;align-items:center;">
-              <button type="submit" class="pw-btn pw-btn-primary" ${this.busy ? 'disabled' : ''}>创建并切换至新项目</button>
-              <span class="pw-muted-note">创建后可挂载平台已有 Git 项目 / 实验 Panel，再由外部大模型任务写入槽位与润色 JSON。</span>
+              <button type="submit" class="pw-btn pw-btn-primary" ${this.busy ? 'disabled' : ''}>${isDraft ? '创建并切换至初稿项目' : '创建并切换至新项目'}</button>
+              <span class="pw-muted-note">${isDraft ? '创建后可挂载平台 Git / 实验 Panel / 调研会话，再由多写作 Skill 并行写入大纲槽位与候选初稿 JSON。' : '创建后可挂载平台已有 Git 项目 / 实验 Panel，再由外部大模型任务写入槽位与润色 JSON。'}</span>
             </div>
           </form>
         </section>`;
@@ -811,7 +955,19 @@ class ReportPolishWorkbenchController {
     }
 
     const promptText = buildLlmTaskPrompt(this.payload);
-    const sampleVariantJson = JSON.stringify({
+    const sampleVariantJson = JSON.stringify(isDraft ? {
+      skill_id: 'research-paper-writing',
+      skill_name: '彭思达写作 · 结构与贡献合一',
+      summary: '由外部写作 Skill 产出的逐段候选初稿',
+      provider: 'antigravity',
+      slots: {
+        [this.payload.slots[0]?.id || 'P01']: {
+          tex: '替换为该写作 Skill 产出的单段初稿 LaTeX 正文…',
+          note: '简述本段叙事结构与优势',
+          zh: '可选：英文初稿对应的中文对照翻译',
+        },
+      },
+    } : {
       skill_id: 'custom-polish-v1',
       skill_name: '外部大模型润色示例',
       summary: '由外部 Codex / Antigravity 任务产出的逐段润色结果',
@@ -824,20 +980,32 @@ class ReportPolishWorkbenchController {
       },
     }, null, 2);
     const sampleSlotsJson = JSON.stringify({
-      title: this.payload.title,
+      title: this.payload.title || (isDraft ? '论文初稿标题' : '稿件标题'),
       slots: [
-        { id: 'P01', section: '1. 引言', label: '研究背景与问题', original_tex: '在此填入原文段落 LaTeX 内容…' },
+        {
+          id: 'P01',
+          section: isDraft ? 'Abstract' : '1. 引言',
+          label: isDraft ? '摘要（150–200词）' : '研究背景与问题',
+          original_tex: isDraft ? '在此填入本段写作要点、数据约束或基线草稿…' : '在此填入原文段落 LaTeX 内容…',
+        },
       ],
     }, null, 2);
     const sampleAnnotationsJson = JSON.stringify({
-      generated_by: 'codex',
+      generated_by: isDraft ? 'antigravity' : 'codex',
       slots: {
         [this.payload.slots[0]?.id || 'P01']: {
-          advice: '综合建议：以学术自然度为主干，保留去防御叙事中的核心论断。',
-          highlights: {
-            original: [{ phrase: '原文待优化词', kind: 'issue', reason: '表述偏泛，可更具体' }],
-            'academic-humanizer': [{ phrase: '精准替换词', kind: 'term', reason: '去除空泛修饰' }],
-          },
+          advice: isDraft
+            ? '综合建议：以 research-paper-writing 的贡献框架为主干，吸收 sciwrite 的精炼句式。'
+            : '综合建议：以学术自然度为主干，保留去防御叙事中的核心论断。',
+          highlights: isDraft
+            ? {
+                original: [{ phrase: '基线缺口词', kind: 'issue', reason: '篇幅偏长或缺少对比锚点' }],
+                'research-paper-writing': [{ phrase: '贡献凝练词', kind: 'term', reason: '模块与技术优势合一' }],
+              }
+            : {
+                original: [{ phrase: '原文待优化词', kind: 'issue', reason: '表述偏泛，可更具体' }],
+                'academic-humanizer': [{ phrase: '精准替换词', kind: 'term', reason: '去除空泛修饰' }],
+              },
         },
       },
     }, null, 2);
@@ -846,37 +1014,39 @@ class ReportPolishWorkbenchController {
       : this.ingestMode === 'slots'
         ? sampleSlotsJson
         : sampleAnnotationsJson;
-    const ingestHint = this.ingestMode === 'variant'
-      ? '导入后自动注册为新的对比卡片列，支持任意自定义 skill_id。'
-      : this.ingestMode === 'slots'
-        ? '导入原文槽位后即可分发给多个润色 Skill 并开始对比。'
-        : '导入后即可在顶部栏切换至「关键字建议」模式查看无删除线的精炼高亮与综合建议。';
+    const ingestHint = !hasProject
+      ? '请先点击上方「+ 新建初稿」创建项目，或由外部大模型直接调用 action="create-project" (stage: "draft")。'
+      : this.ingestMode === 'variant'
+        ? (isDraft ? '导入后自动注册为新的候选初稿对比列，支持任意写作 skill_id。' : '导入后自动注册为新的对比卡片列，支持任意自定义 skill_id。')
+        : this.ingestMode === 'slots'
+          ? (isDraft ? '导入写作提纲 / 基线槽位后，即可分发给多个论文写作 Skill 并行起草对比。' : '导入原文槽位后即可分发给多个润色 Skill 并开始对比。')
+          : '导入后即可在顶部栏切换至「关键字建议」模式查看无删除线的精炼高亮与综合建议。';
 
     return `
       <section class="pw-drawer">
         <div class="pw-drawer-head">
-          <strong>外部大模型任务对接接口（平台不直接调用大模型，专注接收、对比、精修与零模型编译）</strong>
+          <strong>${isDraft ? '外部论文写作 Skill 对接接口（与润色工作台同一 JSON 规范，平台不直接调用大模型）' : '外部大模型任务对接接口（平台不直接调用大模型，专注接收、对比、精修与零模型编译）'}</strong>
           <button type="button" class="pw-btn" data-close-drawer>收起</button>
         </div>
         <div class="pw-api-grid">
           <div class="pw-api-card">
             <div class="pw-editor-label">
-              <span>1) 发给外部大模型（Codex / Antigravity）的标准任务提示词</span>
+              <span>1) 发给外部大模型（Antigravity / Codex）的标准${isDraft ? '初稿撰写' : '润色'}提示词</span>
               <button type="button" class="pw-btn" id="pw-copy-prompt">复制提示词</button>
             </div>
             <pre class="pw-code-box" id="pw-llm-prompt">${escapeHtml(promptText)}</pre>
             <p class="pw-muted-note">
               本地文件接口：<code>${escapeHtml(this.payload.workbench_dir)}\\variants\\&lt;skill_id&gt;.json</code> ｜ <code>annotations.json</code> ｜
-              HTTP：<code>ingest-slots</code> / <code>ingest-variant</code> / <code>ingest-annotations</code>
+              HTTP：<code>create-project(stage="${this.stage}")</code> / <code>ingest-slots</code> / <code>ingest-variant</code> / <code>ingest-annotations</code>
             </p>
           </div>
           <div class="pw-api-card">
             <div class="pw-editor-label">
               <span>2) 手动导入大模型产出的 JSON（文件或粘贴）</span>
               <span style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="pw-pill" data-ingest-mode="variant" aria-pressed="${String(this.ingestMode === 'variant')}">导入润色变体</button>
+                <button type="button" class="pw-pill" data-ingest-mode="variant" aria-pressed="${String(this.ingestMode === 'variant')}">${isDraft ? '导入候选初稿' : '导入润色变体'}</button>
                 <button type="button" class="pw-pill" data-ingest-mode="annotations" aria-pressed="${String(this.ingestMode === 'annotations')}">导入关键字标注</button>
-                <button type="button" class="pw-pill" data-ingest-mode="slots" aria-pressed="${String(this.ingestMode === 'slots')}">导入原文槽位</button>
+                <button type="button" class="pw-pill" data-ingest-mode="slots" aria-pressed="${String(this.ingestMode === 'slots')}">${isDraft ? '导入提纲/基线槽位' : '导入原文槽位'}</button>
               </span>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -886,7 +1056,7 @@ class ReportPolishWorkbenchController {
             <textarea id="pw-ingest-json" class="pw-textarea" spellcheck="false" style="min-height:130px;" placeholder="${escapeHtml(ingestSample)}"></textarea>
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <span class="pw-muted-note">${ingestHint}</span>
-              <button type="button" class="pw-btn pw-btn-primary" id="pw-ingest-submit" ${this.busy ? 'disabled' : ''}>导入至当前项目</button>
+              <button type="button" class="pw-btn pw-btn-primary" id="pw-ingest-submit" ${this.busy || !hasProject ? 'disabled' : ''}>导入至当前项目</button>
             </div>
           </div>
         </div>
@@ -931,7 +1101,20 @@ class ReportPolishWorkbenchController {
     const savedScrollTop = scrollEl ? scrollEl.scrollTop : window.scrollY;
 
     const theme = this.currentTheme();
-    const standaloneHref = `/experiment-panels/report-polish-workbench/?project=${encodeURIComponent(payload.project_id)}`;
+    const isDraft = this.isDraft();
+    const hasProject = Boolean(payload.project_id);
+    const standaloneBase = isDraft ? '/experiment-panels/manuscript-draft-workbench/' : '/experiment-panels/report-polish-workbench/';
+    const standaloneHref = hasProject
+      ? `${standaloneBase}?project=${encodeURIComponent(payload.project_id)}`
+      : standaloneBase;
+    const peerScene = isDraft ? polishWorkbenchScene : draftWorkbenchScene;
+    const peerLabel = isDraft ? '润色工作台' : '初稿工作台';
+    const currentScene = isDraft ? draftWorkbenchScene : polishWorkbenchScene;
+    const promotedHref = this.promotedPolishId
+      ? (this.embeddedInCity
+          ? `/${sceneHash(polishWorkbenchScene)}`
+          : `/experiment-panels/report-polish-workbench/?project=${encodeURIComponent(this.promotedPolishId)}`)
+      : '';
     const colsCount = Math.max(2, Math.min(4, sources.length));
 
     const sectionList = [...new Set(payload.slots.map((s) => s.section))];
@@ -956,30 +1139,35 @@ class ReportPolishWorkbenchController {
       || Object.values(payload.variants).some((v) => Object.values(v.slots).some((sv) => Boolean(sv.zh?.trim())));
 
     this.host.innerHTML = `
-      <div class="pw-shell ${this.embeddedInCity ? 'pw-embedded' : 'pw-standalone'}${this.highlightMode === 'off' ? ' pw-diff-off' : ''}${this.showDeletions ? '' : ' pw-hide-del'}" data-pw-theme="${theme}" data-hl-mode="${this.highlightMode}">
+      <div class="pw-shell ${this.embeddedInCity ? 'pw-embedded' : 'pw-standalone'}${this.highlightMode === 'off' ? ' pw-diff-off' : ''}${this.showDeletions ? '' : ' pw-hide-del'}" data-pw-theme="${theme}" data-hl-mode="${this.highlightMode}" data-pw-stage="${this.stage}">
         <header class="pw-topbar">
           <div class="pw-topbar-inner">
             <div class="pw-row">
               <div class="pw-project-bar">
-                <select id="pw-project-select" class="pw-select pw-project-select" aria-label="选择稿件润色项目">
-                  ${payload.projects.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === payload.project_id ? 'selected' : ''}>${escapeHtml(p.title)} (${p.slot_count} 段 · ${p.variant_count} 润色版)</option>`).join('')}
+                <span class="pw-stage-pill" data-stage="${this.stage}">${isDraft ? '初稿整理' : '润色定稿'}</span>
+                <select id="pw-project-select" class="pw-select pw-project-select" aria-label="${isDraft ? '选择初稿整理项目' : '选择稿件润色项目'}">
+                  ${payload.projects.length
+                    ? payload.projects.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === payload.project_id ? 'selected' : ''}>${escapeHtml(p.title)} (${p.slot_count} 段 · ${p.variant_count} ${isDraft ? '候选初稿' : '润色版'})</option>`).join('')
+                    : `<option value="">${isDraft ? '尚无初稿项目（点击右侧「+ 新建初稿」）' : '尚无润色项目'}</option>`}
                 </select>
-                <button type="button" class="pw-btn" data-toggle-drawer="new-project" aria-pressed="${String(this.openDrawer === 'new-project')}">+ 新建稿件</button>
-                <button type="button" class="pw-btn" data-toggle-drawer="mount" aria-pressed="${String(this.openDrawer === 'mount')}">挂载 (${payload.attachments.length})</button>
+                <button type="button" class="pw-btn" data-toggle-drawer="new-project" aria-pressed="${String(this.openDrawer === 'new-project')}">${isDraft ? '+ 新建初稿' : '+ 新建稿件'}</button>
+                <button type="button" class="pw-btn" data-toggle-drawer="mount" aria-pressed="${String(this.openDrawer === 'mount')}" ${hasProject ? '' : 'disabled'}>挂载 (${payload.attachments.length})</button>
                 <button type="button" class="pw-btn" data-toggle-drawer="llm-api" aria-pressed="${String(this.openDrawer === 'llm-api')}">大模型接口</button>
               </div>
 
               <div class="pw-actions">
-                <span class="pw-progress-chips" aria-label="校稿完成统计">
+                <span class="pw-progress-chips" aria-label="${isDraft ? '初稿整理完成统计' : '校稿完成统计'}">
                   <span class="pw-review-chip" data-status="done">✓ 已完成 <strong id="pw-stat-done">${doneCount}</strong></span>
                   <span class="pw-review-chip" data-status="editing">● 正在处理 <strong id="pw-stat-editing">${editingCount}</strong></span>
                   <span class="pw-review-chip" data-status="pending">○ 待处理 <strong id="pw-stat-pending">${pendingCount}</strong></span>
                 </span>
                 ${this.embeddedInCity
                   ? `<a class="pw-btn" href="/${sceneHash(roadmapScene)}">路线图</a>
+                     <a class="pw-btn" href="/${sceneHash(peerScene)}">${peerLabel}</a>
                      <a class="pw-btn" href="/experiment-panels/">实验面板</a>
                      <a class="pw-btn" href="${standaloneHref}" target="_blank" rel="noopener">独立宽屏 ↗</a>`
-                  : `<a class="pw-btn" href="/${sceneHash(polishWorkbenchScene)}">← Manuscript</a>
+                  : `<a class="pw-btn" href="/${sceneHash(currentScene)}">← Manuscript</a>
+                     <a class="pw-btn" href="/${sceneHash(peerScene)}">${peerLabel}</a>
                      <a class="pw-btn" href="/experiment-panels/">实验面板</a>
                      <a class="pw-btn" href="/${sceneHash(panelScene)}">Laboratory</a>
                      <a class="pw-btn" href="/">白夜城</a>`}
@@ -990,12 +1178,14 @@ class ReportPolishWorkbenchController {
             <div class="pw-row">
               <div class="pw-actions">
                 <input type="text" id="pw-rev-name" class="pw-input" placeholder="版本备注（可选）" value="${escapeHtml(savedRevName)}" style="width:170px;" />
-                <button type="button" class="pw-btn pw-btn-save" id="pw-save-btn" ${this.busy || !payload.slots.length ? 'disabled' : ''}>保存入库（SQLite + .tex）${this.dirty ? ' *' : ''}</button>
-                <button type="button" class="pw-btn pw-btn-primary" id="pw-compile-btn" ${this.busy || !payload.slots.length || lintErrors > 0 ? 'disabled' : ''}>生成 .tex 并编译本地 PDF</button>
-                <button type="button" class="pw-btn" id="pw-sync-btn" ${this.busy || !payload.slots.length ? 'disabled' : ''} title="若你在本地 TeXstudio / VS Code 编辑了定稿 .tex 的 SLOT 区间，点此反向同步入库">从本地 .tex 同步</button>
-                <a class="pw-btn" href="${payload.output_tex_url}" target="_blank" rel="noopener">下载 .tex ↓</a>
-                ${payload.output_pdf_exists
-                  ? `<a class="pw-btn pw-btn-ok" href="${payload.output_pdf_url}&t=${Date.now()}" target="_blank" rel="noopener">定稿 PDF (${payload.output_pdf_size_kb} KB) ↗</a>`
+                <button type="button" class="pw-btn pw-btn-save" id="pw-save-btn" ${this.busy || !hasProject || !payload.slots.length ? 'disabled' : ''}>保存入库（SQLite + .tex）${this.dirty ? ' *' : ''}</button>
+                <button type="button" class="pw-btn pw-btn-primary" id="pw-compile-btn" ${this.busy || !hasProject || !payload.slots.length || lintErrors > 0 ? 'disabled' : ''}>${isDraft ? '生成初稿 .tex 并编译 PDF' : '生成 .tex 并编译本地 PDF'}</button>
+                <button type="button" class="pw-btn" id="pw-sync-btn" ${this.busy || !hasProject || !payload.slots.length ? 'disabled' : ''} title="若你在本地 TeXstudio / VS Code 编辑了输出 .tex 的 SLOT 区间，点此反向同步入库">从本地 .tex 同步</button>
+                ${isDraft ? `<button type="button" class="pw-btn pw-btn-promote" id="pw-promote-btn" ${this.busy || !hasProject || !payload.slots.length || lintErrors > 0 ? 'disabled' : ''} title="将当前各段初稿定本推进至「润色定稿工作台」作为新润色项目的基准原文">推入润色工作台 →</button>` : ''}
+                ${promotedHref ? `<a class="pw-btn pw-btn-ok" href="${promotedHref}">前往润色工作台 ↗</a>` : ''}
+                ${hasProject && payload.output_tex_url ? `<a class="pw-btn" href="${payload.output_tex_url}" target="_blank" rel="noopener">下载 .tex ↓</a>` : ''}
+                ${hasProject && payload.output_pdf_exists
+                  ? `<a class="pw-btn pw-btn-ok" href="${payload.output_pdf_url}&t=${Date.now()}" target="_blank" rel="noopener">${isDraft ? '初稿 PDF' : '定稿 PDF'} (${payload.output_pdf_size_kb} KB) ↗</a>`
                   : ''}
               </div>
 
@@ -1092,18 +1282,18 @@ class ReportPolishWorkbenchController {
                 ${this.highlightMode === 'keywords' ? `
                   <div class="pw-diff-legend">
                     <span class="pw-diff-mode-tag">大模型关键字建议（无删除线）</span>
-                    <span class="pw-diff-swatch"><mark class="pw-kw" data-kw-kind="issue">原文痛点 / 待改</mark></span>
-                    <span class="pw-diff-swatch"><mark class="pw-kw" data-kw-kind="term">核心措辞 / 精准替换</mark></span>
-                    <span class="pw-diff-swatch"><mark class="pw-kw" data-kw-kind="logic">叙事张力 / 逻辑增效</mark></span>
-                    <span class="pw-diff-swatch"><mark class="pw-kw" data-kw-kind="concise">去冗余 / 自然流畅</mark></span>
+                    <span class="pw-diff-swatch"><mark class="pw-kw" data-kw-kind="issue">${isDraft ? '基线缺口 / 待补证据' : '原文痛点 / 待改'}</mark></span>
+                    <span class="pw-diff-swatch"><mark class="pw-kw" data-kw-kind="term">${isDraft ? '核心表述 / 贡献凝练' : '核心措辞 / 精准替换'}</mark></span>
+                    <span class="pw-diff-swatch"><mark class="pw-kw" data-kw-kind="logic">${isDraft ? '论证主线 / 段落推进' : '叙事张力 / 逻辑增效'}</mark></span>
+                    <span class="pw-diff-swatch"><mark class="pw-kw" data-kw-kind="concise">${isDraft ? '精炼表达 / 信息密度' : '去冗余 / 自然流畅'}</mark></span>
                     ${annotatedCount > 0
-                      ? `<span class="pw-diff-tip">已载入 ${annotatedCount}/${payload.slots.length} 段大模型建议 · 悬停高亮词看修改理由 · 可随时在顶部栏切至「详细校对」</span>`
+                      ? `<span class="pw-diff-tip">已载入 ${annotatedCount}/${payload.slots.length} 段大模型建议 · 悬停高亮词看理由 · 可随时在顶部栏切至「详细校对」</span>`
                       : `<span class="pw-diff-tip">当前项目尚未导入关键字标注，可在顶部「大模型接口 → 导入关键字标注」导入，或切至「详细校对」</span>`}
                   </div>
                 ` : this.highlightMode === 'detailed' ? `
                   <div class="pw-diff-toggles">
                     <span class="pw-diff-mode-tag">详细逐字校对</span>
-                    <label class="pw-diff-switch" title="是否在卡片中以内联淡红删除线显示被删去的原文词句（划词复制时自动忽略删除线）">
+                    <label class="pw-diff-switch" title="是否在卡片中以内联淡红删除线显示被删去的基准词句（划词复制时自动忽略删除线）">
                       <input type="checkbox" id="pw-diff-deletions-switch" ${this.showDeletions ? 'checked' : ''} />
                       <span>显示删减</span>
                     </label>
@@ -1113,8 +1303,8 @@ class ReportPolishWorkbenchController {
                     <span class="pw-diff-swatch"><mark class="pw-diff-ins">新增补充</mark></span>
                     <span class="pw-diff-swatch"><del class="pw-diff-del">精简删去</del></span>
                     <span class="pw-diff-swatch"><mark class="pw-diff-rewrite">整句重构</mark></span>
-                    <span class="pw-diff-swatch"><span class="pw-orig-hot">原文共性修改点</span></span>
-                    <span class="pw-diff-tip">悬停句号 ①② 可跨四栏同步对照同一句 · 悬停高亮词查看对应原文</span>
+                    <span class="pw-diff-swatch"><span class="pw-orig-hot">${isDraft ? '基线共性改写点' : '原文共性修改点'}</span></span>
+                    <span class="pw-diff-tip">悬停句号 ①② 可跨栏同步对照同一句 · 悬停高亮词查看对应基准句</span>
                   </div>
                 ` : `
                   <div class="pw-diff-legend">
@@ -1124,8 +1314,19 @@ class ReportPolishWorkbenchController {
               </div>
             </section>` : `
             <section class="pw-empty-box">
-              <h3>当前稿件尚无段落槽位，等待外部大模型任务接入</h3>
-              <p>本房间不直接运行大模型；请在上方「大模型接口」中复制任务提示词交给 Codex / Antigravity，或直接导入 <code>slots_source.json</code> 与润色变体 <code>variants/&lt;skill_id&gt;.json</code>。</p>
+              <h3>${isDraft
+                ? (hasProject ? '当前初稿项目尚无段落槽位，等待多 Skill 写作结果接入' : '欢迎使用初稿撰写整理工作台（多 Skill 对比与初稿定本拼装）')
+                : '当前稿件尚无段落槽位，等待外部大模型任务接入'}</h3>
+              <p>${isDraft
+                ? '与润色工作台保持同一套 <code>slots_source.json</code> + <code>variants/&lt;skill_id&gt;.json</code> + <code>annotations.json</code> 接口规范，专用于<strong>论文初稿阶段</strong>并行对比 <code>research-paper-writing</code>、<code>ml-paper-writing</code>、<code>academic-paper</code>、<code>scientific-writing</code>、<code>sciwrite</code>、<code>oral-paper-skill</code> 等多 Skill 候选段落、融合精修并零大模型编译初稿 PDF；确认完成后可一键推入同级楼层的「润色定稿工作台」。'
+                : '本房间不直接运行大模型；请在上方「大模型接口」中复制任务提示词交给 Codex / Antigravity，或直接导入 <code>slots_source.json</code> 与润色变体 <code>variants/&lt;skill_id&gt;.json</code>。'}</p>
+              ${isDraft ? `
+                <div class="pw-empty-actions">
+                  ${!hasProject ? '<button type="button" class="pw-btn pw-btn-primary" data-empty-open="new-project">+ 新建初稿整理项目</button>' : ''}
+                  <button type="button" class="pw-btn" data-empty-open="llm-api">查看多 Skill 接入规范与导入 JSON</button>
+                  <a class="pw-btn" href="/${sceneHash(polishWorkbenchScene)}">前往润色定稿工作台 →</a>
+                </div>
+              ` : ''}
             </section>`}
 
           ${this.lastCompileLog ? `
@@ -1240,17 +1441,26 @@ class ReportPolishWorkbenchController {
       shell?.classList.toggle('pw-hide-del', !this.showDeletions);
     });
 
+    this.host.querySelectorAll<HTMLButtonElement>('[data-empty-open]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.emptyOpen as 'new-project' | 'llm-api';
+        this.openDrawer = target;
+        this.render();
+      });
+    });
+
     this.host.querySelector<HTMLFormElement>('#pw-new-project-form')?.addEventListener('submit', (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.currentTarget as HTMLFormElement);
       void this.postAction({
         action: 'create-project',
+        stage: this.stage,
         title: String(fd.get('title') ?? ''),
         id: String(fd.get('id') ?? ''),
         report_dir: String(fd.get('report_dir') ?? ''),
         final_tex_name: String(fd.get('final_tex_name') ?? ''),
         description: String(fd.get('description') ?? ''),
-      }, '正在创建新稿件槽位项目并初始化零模型目录…');
+      }, this.isDraft() ? '正在创建初稿整理项目并初始化零模型目录…' : '正在创建新稿件槽位项目并初始化零模型目录…');
     });
 
     const mountKind = this.host.querySelector<HTMLSelectElement>('#pw-mount-kind');
@@ -1392,7 +1602,21 @@ class ReportPolishWorkbenchController {
     });
 
     this.host.querySelector('#pw-sync-btn')?.addEventListener('click', () => {
-      void this.postAction({ action: 'sync-from-tex' }, '正在解析本地定稿 .tex 的 SLOT 区间并同步回 SQLite…');
+      void this.postAction({ action: 'sync-from-tex' }, '正在解析本地 .tex 的 SLOT 区间并同步回 SQLite…');
+    });
+
+    this.host.querySelector('#pw-promote-btn')?.addEventListener('click', async () => {
+      if (!payload.project_id || !payload.slots.length || this.busy) return;
+      if (!window.confirm(`确定将初稿项目「${payload.title}」的当前定本（共 ${payload.slots.length} 段）推入「润色定稿工作台」作为新的润色项目原文吗？`)) {
+        return;
+      }
+      if (this.dirty) {
+        await this.postAction(
+          { action: 'save-draft', slots: this.draft, revisionName: '推入润色前自动保存' },
+          '正在先保存当前初稿改动…',
+        );
+      }
+      await this.postAction({ action: 'promote-to-polish' }, '正在将初稿定本推进至润色定稿工作台…');
     });
 
     this.host.querySelector('#pw-restore-btn')?.addEventListener('click', () => {
@@ -1461,9 +1685,10 @@ class ReportPolishWorkbenchController {
 
   private buildSlotCard(slot: PolishSlotSource, sources: PolishSourceId[]): HTMLElement {
     const payload = this.payload!;
+    const isDraft = this.isDraft();
     const st = this.draft[slot.id];
-    const origChars = plainCharCount(slot.original_tex);
-    const curChars = plainCharCount(st.final_tex);
+    const origLen = formatLengthLabel(slot.original_tex);
+    const curLen = formatLengthLabel(st.final_tex);
     const lintIssues = lintLatexSlot(st.final_tex);
     const collapsed = this.isSlotCollapsed(slot.id);
     const reviewStatus = st.review_status;
@@ -1492,7 +1717,7 @@ class ReportPolishWorkbenchController {
         <div class="pw-badges">
           <span class="pw-badge" data-src="${activeStyle}">版本：${escapeHtml(this.shortLabel(st.selected_source))}</span>
           <span class="pw-badge" data-edited="true" ${st.custom_edited ? '' : 'hidden'}>已自定义编辑</span>
-          <span class="pw-badge" data-chars>${origChars} 字 → ${curChars} 字</span>
+          <span class="pw-badge" data-chars>${origLen} → ${curLen}</span>
           ${reviewStatus === 'done' && collapsed
             ? '<button type="button" class="pw-btn pw-btn-xs" data-reopen-editing>取消完成</button>'
             : ''}
@@ -1520,7 +1745,9 @@ class ReportPolishWorkbenchController {
             const available = src === 'original' || Boolean(vTex);
             const active = st.selected_source === src;
             const styleKey = this.variantStyleKey(src, Math.max(0, idx - 1));
-            const note = src === 'original' ? '当前基准原文' : (vSlot?.note || (available ? pack?.summary || '' : '等待外部大模型任务写入…'));
+            const note = src === 'original'
+              ? (isDraft ? '当前段落写作提纲 / 基线草稿' : '当前基准原文')
+              : (vSlot?.note || (available ? pack?.summary || '' : (isDraft ? '等待外部写作 Skill 写入候选初稿…' : '等待外部大模型任务写入…')));
             const stat = this.highlightMode === 'detailed' && src !== 'original' ? diffBundle?.stats[src] : undefined;
             const statBits: string[] = [];
             if (stat) {
@@ -1531,7 +1758,7 @@ class ReportPolishWorkbenchController {
             }
             const kwList = this.highlightMode === 'keywords' ? (slotAnn?.highlights?.[src] ?? []) : [];
             const renderedBody = !available
-              ? '<em style="color:var(--pw-muted)">等待外部大模型任务通过接口写入该段润色结果…</em>'
+              ? `<em style="color:var(--pw-muted)">${isDraft ? '等待外部写作 Skill 通过接口写入该段候选初稿…' : '等待外部大模型任务通过接口写入该段润色结果…'}</em>`
               : this.highlightMode === 'keywords'
                 ? renderKeywordHighlightsHtml(vTex, kwList)
                 : this.highlightMode === 'detailed'
@@ -1542,7 +1769,7 @@ class ReportPolishWorkbenchController {
             return `
               <div class="pw-variant" data-src="${styleKey}" data-raw-src="${escapeHtml(src)}" data-active="${String(active)}" data-card-locked="${String(cardLocked)}">
                 <div class="pw-var-head">
-                  <span class="pw-var-name">${escapeHtml(this.shortLabel(src))}${available ? ` (${plainCharCount(vTex)}字)` : ''}${statBits.length ? ` <span class="pw-var-diff-stat">${statBits.join('·')}</span>` : ''}${kwList.length ? ` <span class="pw-var-diff-stat">${kwList.length} 处要点</span>` : ''}</span>
+                  <span class="pw-var-name">${escapeHtml(this.shortLabel(src))}${available ? ` (${formatLengthLabel(vTex)})` : ''}${statBits.length ? ` <span class="pw-var-diff-stat">${statBits.join('·')}</span>` : ''}${kwList.length ? ` <span class="pw-var-diff-stat">${kwList.length} 处要点</span>` : ''}</span>
                   <button
                     type="button"
                     class="pw-pick-btn"
@@ -1563,7 +1790,7 @@ class ReportPolishWorkbenchController {
         <div class="pw-editor-wrap">
           <div class="pw-editor-col">
             <div class="pw-editor-label">
-              <span>定稿编辑框（直接写入 <code>% === SLOT:${escapeHtml(slot.id)}:START ===</code>，支持自定义精修）</span>
+              <span>${isDraft ? '初稿定本编辑框' : '定稿编辑框'}（直接写入 <code>% === SLOT:${escapeHtml(slot.id)}:START ===</code>，支持自定义精修）</span>
               <span style="display:flex;gap:6px;">
                 <button type="button" class="pw-btn pw-btn-xs" data-bold title="给选中的文字加上 \\textbf{}">加粗选中</button>
                 <button type="button" class="pw-btn pw-btn-xs" data-reset>重置为「${escapeHtml(this.shortLabel(st.selected_source))}」</button>
@@ -1711,7 +1938,7 @@ class ReportPolishWorkbenchController {
 
       editedBadge.hidden = !edited;
       preview.innerHTML = renderTexPreviewHtml(val);
-      charBadge.textContent = `${origChars} 字 → ${plainCharCount(val)} 字`;
+      charBadge.textContent = `${origLen} → ${formatLengthLabel(val)}`;
       const issues = lintLatexSlot(val);
       lintEl.className = issues.length ? 'pw-lint-warn' : 'pw-lint-ok';
       lintEl.textContent = issues.length ? `⚠ LaTeX 提示：${issues.join('；')}` : '✓ LaTeX 槽位语法检查通过';

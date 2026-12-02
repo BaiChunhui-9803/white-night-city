@@ -26,6 +26,10 @@ const DARK_PALETTE: CanvasPalette = {
     violet: '#c6a0ee',
     indigo: '#9db2f2',
     rose: '#f08e9a',
+    teal: '#5fd3bc',
+    coral: '#f49776',
+    gold: '#e6cf73',
+    slate: '#8ba2b2',
     muted: '#90a6b3',
   },
 };
@@ -44,6 +48,10 @@ const LIGHT_PALETTE: CanvasPalette = {
     violet: '#7647b5',
     indigo: '#3e5ab5',
     rose: '#be374e',
+    teal: '#0f766e',
+    coral: '#c2412d',
+    gold: '#9a740a',
+    slate: '#586d80',
     muted: '#5f7386',
   },
 };

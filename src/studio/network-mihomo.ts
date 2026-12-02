@@ -802,6 +802,7 @@ export async function reloadMihomoRuleProviders(options: {
   providerNames?: readonly string[];
 }): Promise<{ ok: boolean; reloaded: string[]; missing: string[]; error: string | null }> {
   const wanted = options.providerNames?.length ? [...options.providerNames] : ['wnc_direct', 'wnc_proxy'];
+  const optionalProviders = options.providerNames?.length ? [] : ['wnc_process_direct', 'wnc_process_proxy'];
   const candidates = buildCandidates(
     options.controllerMode,
     options.controllerUrl,
@@ -826,6 +827,11 @@ export async function reloadMihomoRuleProviders(options: {
       const putRes = await requestMihomoJson<unknown>(target, `/providers/rules/${encodeURIComponent(name)}`, 'PUT', 4000);
       if (putRes.ok) reloaded.push(name);
       else lastError = putRes.error || lastError;
+    }
+    for (const name of optionalProviders) {
+      if (!Object.prototype.hasOwnProperty.call(existing, name)) continue;
+      const putRes = await requestMihomoJson<unknown>(target, `/providers/rules/${encodeURIComponent(name)}`, 'PUT', 4000);
+      if (putRes.ok) reloaded.push(name);
     }
     return {
       ok: reloaded.length > 0,

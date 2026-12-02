@@ -1,5 +1,5 @@
 import type { APIContext, APIRoute } from 'astro';
-import { listExpectations, renderDomainRuleSetYaml } from './network-store.ts';
+import { listExpectations, renderDomainRuleSetYaml, renderProcessRuleSetYaml } from './network-store.ts';
 
 export const prerender = false;
 
@@ -14,11 +14,15 @@ export const GET: APIRoute = async (context) => {
     return new Response('Forbidden', { status: 403 });
   }
   const kind = String(context.params.kind ?? '').toLowerCase();
-  if (kind !== 'direct.yaml' && kind !== 'proxy.yaml') {
+  let yaml: string | null = null;
+  if (kind === 'direct.yaml' || kind === 'proxy.yaml') {
+    yaml = renderDomainRuleSetYaml(listExpectations(), kind === 'direct.yaml' ? 'direct' : 'proxy');
+  } else if (kind === 'process-direct.yaml' || kind === 'process-proxy.yaml') {
+    yaml = renderProcessRuleSetYaml(listExpectations(), kind === 'process-direct.yaml' ? 'direct' : 'proxy');
+  }
+  if (yaml === null) {
     return new Response('Not found', { status: 404 });
   }
-  const route = kind === 'direct.yaml' ? 'direct' : 'proxy';
-  const yaml = renderDomainRuleSetYaml(listExpectations(), route);
   return new Response(yaml, {
     status: 200,
     headers: {

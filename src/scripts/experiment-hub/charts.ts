@@ -107,11 +107,20 @@ export function renderLineChart(
     downloads: [
       canvasPngChoice(canvas, spec.id),
       ...dataChoices(spec.id, () => {
+        const hasBand = currentSeries().some((s) => s.points.some((pt) => pt.yLow !== undefined && pt.yHigh !== undefined));
         const rows: (string | number)[][] = [];
         for (const s of currentSeries()) {
-          for (const pt of s.points) rows.push([s.label, pt.x, pt.xLabel ?? String(pt.x), pt.y, pt.detail ?? '']);
+          for (const pt of s.points) {
+            if (hasBand) {
+              rows.push([s.label, pt.x, pt.xLabel ?? String(pt.x), pt.y, pt.yLow ?? '', pt.yHigh ?? '', pt.detail ?? '']);
+            } else {
+              rows.push([s.label, pt.x, pt.xLabel ?? String(pt.x), pt.y, pt.detail ?? '']);
+            }
+          }
         }
-        return { columns: ['series', 'x', 'x_label', 'y', 'detail'], rows };
+        return hasBand
+          ? { columns: ['series', 'x', 'x_label', 'y', 'y_low', 'y_high', 'detail'], rows }
+          : { columns: ['series', 'x', 'x_label', 'y', 'detail'], rows };
       }),
     ],
   }));
@@ -130,7 +139,11 @@ export function renderLineChart(
     if (!allPts.length) return;
 
     const xs = allPts.map((p) => p.x);
-    const ys = allPts.map((p) => p.y);
+    const ys = allPts.flatMap((p) => [
+      p.y,
+      ...(p.yLow !== undefined ? [p.yLow] : []),
+      ...(p.yHigh !== undefined ? [p.yHigh] : []),
+    ]);
     const minX = Math.min(...xs);
     const maxX = Math.max(...xs);
     const unit = currentYUnit();
@@ -151,8 +164,9 @@ export function renderLineChart(
     const ySpan = Math.max(1e-6, actualYMax - actualYMin);
     const xSpan = Math.max(1e-6, maxX - minX);
 
-    const pad = { left: 56, right: 20, top: 24, bottom: 38 };
+    const pad = { left: 56, right: 32, top: 24, bottom: 38 };
     const toX = (val: number) => pad.left + ((val - minX) / xSpan) * (width - pad.left - pad.right);
+    const clampY = (val: number) => Math.max(actualYMin, Math.min(actualYMax, val));
     const toY = (val: number) => height - pad.bottom - ((val - actualYMin) / ySpan) * (height - pad.top - pad.bottom);
 
     ctx.font = '11px Consolas, monospace';
@@ -172,34 +186,101 @@ export function renderLineChart(
     ctx.fillStyle = pal.text;
     ctx.fillText(currentYLabel(), pad.left, 11);
 
-    // X ticks from first series
-    const refPts = series[0].points;
-    const maxTicks = Math.max(2, Math.floor((width - pad.left - pad.right) / 68));
+    // X ticks from the series spanning the widest X range, with pixel-distance collision guard
+    const refSeries = series.reduce((best, s) => {
+      const bMax = best.points.length ? best.points[best.points.length - 1].x : -Infinity;
+      const sMax = s.points.length ? s.points[s.points.length - 1].x : -Infinity;
+      return sMax > bMax ? s : best;
+    }, series[0]);
+    const refPts = refSeries.points;
+    const plotW = Math.max(60, width - pad.left - pad.right);
+    const maxTicks = Math.max(2, Math.floor(plotW / 86));
     const stride = Math.max(1, Math.ceil(refPts.length / maxTicks));
-    ctx.textAlign = 'center';
+    const endX = refPts.length ? toX(refPts[refPts.length - 1].x) : width - pad.right;
+    let lastTickX = -Infinity;
     refPts.forEach((pt, idx) => {
-      if (idx % stride !== 0 && idx !== refPts.length - 1) return;
+      const isLast = idx === refPts.length - 1;
+      if (idx % stride !== 0 && !isLast) return;
       const x = toX(pt.x);
+      if (!isLast && endX - x < 64) return;
+      if (!isLast && x - lastTickX < 64) return;
+      const label = pt.xLabel ?? String(pt.x);
       ctx.fillStyle = pal.text;
-      ctx.fillText(pt.xLabel ?? String(pt.x), x, height - 16);
+      if (isLast) {
+        ctx.textAlign = 'right';
+        ctx.fillText(label, Math.min(width - 6, x + 22), height - 16);
+      } else if (idx === 0) {
+        ctx.textAlign = 'left';
+        ctx.fillText(label, Math.max(4, x - 14), height - 16);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(label, x, height - 16);
+      }
+      lastTickX = x;
     });
 
+    // Pass 1: Translucent mean ± SD error bands rendered beneath all lines
     for (const s of series) {
+      const color = seriesColor(s.colorKey);
+      let segStart = -1;
+      const flushBand = (startIdx: number, endIdx: number) => {
+        if (endIdx - startIdx < 1) return;
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.16;
+        ctx.beginPath();
+        for (let i = startIdx; i <= endIdx; i++) {
+          const pt = s.points[i];
+          const x = toX(pt.x);
+          const yHi = toY(clampY(pt.yHigh!));
+          if (i === startIdx) ctx.moveTo(x, yHi);
+          else ctx.lineTo(x, yHi);
+        }
+        for (let i = endIdx; i >= startIdx; i--) {
+          const pt = s.points[i];
+          ctx.lineTo(toX(pt.x), toY(clampY(pt.yLow!)));
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      for (let i = 0; i < s.points.length; i++) {
+        const hasBandPt = s.points[i].yLow !== undefined && s.points[i].yHigh !== undefined;
+        if (hasBandPt && segStart === -1) segStart = i;
+        else if (!hasBandPt && segStart !== -1) {
+          flushBand(segStart, i - 1);
+          segStart = -1;
+        }
+      }
+      if (segStart !== -1) flushBand(segStart, s.points.length - 1);
+    }
+
+    // Pass 2: Crisp mean curves on top
+    for (const s of series) {
+      if (!s.points.length) continue;
       const color = seriesColor(s.colorKey);
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.25;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
       if (s.dashed) ctx.setLineDash([5, 4]);
       ctx.beginPath();
       s.points.forEach((pt, idx) => {
         const x = toX(pt.x);
-        const y = toY(pt.y);
+        const y = toY(clampY(pt.y));
         if (idx === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
       ctx.stroke();
       ctx.setLineDash([]);
-      for (const pt of s.points) drawDot(ctx, toX(pt.x), toY(pt.y), 3.1);
+      const hideDenseDots = Boolean(s.hideDots) || s.points.length > 35;
+      if (hideDenseDots) {
+        const lastPt = s.points[s.points.length - 1];
+        drawDot(ctx, toX(lastPt.x), toY(clampY(lastPt.y)), 3.3);
+      } else {
+        for (const pt of s.points) drawDot(ctx, toX(pt.x), toY(clampY(pt.y)), 3.1);
+      }
     }
 
     const latestSummaries = series.map((s) => {
@@ -453,7 +534,7 @@ export function renderBarChart(
     const vals = spec.groups.flatMap((g) => g.bars.map((b) => b.value));
     const yMin = spec.yMin ?? Math.min(0, ...vals);
     const yMax = spec.yMax ?? Math.ceil(Math.max(10, ...vals) * 1.12);
-    const pad = { left: 54, right: 16, top: 24, bottom: 38 };
+    const pad = { left: 54, right: 16, top: 36, bottom: 44 };
     const toY = (v: number) => height - pad.bottom - ((v - yMin) / Math.max(1e-6, yMax - yMin)) * (height - pad.top - pad.bottom);
 
     ctx.font = '11px Consolas, monospace';
@@ -471,19 +552,40 @@ export function renderBarChart(
     }
     ctx.textAlign = 'left';
     ctx.fillStyle = pal.text;
-    ctx.fillText(spec.yLabel, pad.left, 11);
+    ctx.fillText(spec.yLabel, pad.left, 10);
 
     const groupW = (width - pad.left - pad.right) / Math.max(1, spec.groups.length);
     const yZero = toY(0);
+    let prevLabelY = Infinity;
+    let prevLabelX = -Infinity;
     spec.groups.forEach((g, gIdx) => {
       const cx = pad.left + (gIdx + 0.5) * groupW;
       ctx.textAlign = 'center';
       ctx.fillStyle = pal.text;
-      ctx.fillText(g.label, cx, height - 16);
+      ctx.font = '10.5px Consolas, monospace';
+      const maxLabelW = Math.max(44, groupW - 8);
+      if (ctx.measureText(g.label).width > maxLabelW) {
+        // Wrap cleanly into 2 lines: algorithm name on line 1, "(n/3)" seed count on line 2
+        const mSeed = g.label.match(/^(.*?)\s*(\([^)]*\))$/);
+        let line1 = mSeed ? mSeed[1].replace(/\s*\(Ours\)$/, '').trim() : g.label;
+        const line2 = mSeed ? mSeed[2] : '';
+        if (ctx.measureText(line1).width > maxLabelW) {
+          line1 = line1.replace(/^PyMARL\s+/i, '');
+        }
+        ctx.fillText(line1, cx, height - 25);
+        if (line2) {
+          ctx.font = '9.5px Consolas, monospace';
+          ctx.fillText(line2, cx, height - 11);
+        }
+      } else {
+        ctx.fillText(g.label, cx, height - 18);
+      }
+
       const bCount = g.bars.length;
-      const bw = Math.min(34, (groupW * 0.78) / Math.max(1, bCount));
+      const barGap = groupW < 72 ? 2 : 3;
+      const bw = Math.max(4, Math.min(34, (groupW * 0.78 - barGap * Math.max(0, bCount - 1)) / Math.max(1, bCount)));
       g.bars.forEach((b, bIdx) => {
-        const x = cx + (bIdx - (bCount - 1) / 2) * (bw + 3);
+        const x = cx + (bIdx - (bCount - 1) / 2) * (bw + barGap);
         const yVal = toY(b.value);
         const top = Math.min(yVal, yZero);
         const h = Math.max(1.5, Math.abs(yZero - yVal));
@@ -491,10 +593,18 @@ export function renderBarChart(
         ctx.globalAlpha = 0.85;
         ctx.fillRect(x - bw / 2, top, bw, h);
         ctx.globalAlpha = 1;
+        if (bw < 8.5 && bCount > 2 && bIdx === 0) return;
         ctx.fillStyle = pal.textStrong;
-        ctx.font = '10px Consolas, monospace';
-        const labelY = b.value >= 0 ? top - 8 : top + h + 9;
-        ctx.fillText(`${b.value > 0 && spec.zeroLine ? '+' : ''}${b.value}`, x, labelY);
+        ctx.font = bw < 13 ? '8.5px Consolas, monospace' : bw < 22 ? '9px Consolas, monospace' : '10px Consolas, monospace';
+        const valText = bw < 13 ? `${b.value > 0 && spec.zeroLine ? '+' : ''}${Math.round(b.value)}` : `${b.value > 0 && spec.zeroLine ? '+' : ''}${b.value}`;
+        let labelY = b.value >= 0 ? top - 6 : top + h + 9;
+        // Stagger adjacent top value labels across bars & groups when narrow and similar in height
+        if (b.value >= 0 && Math.abs(x - prevLabelX) < 22 && Math.abs(labelY - prevLabelY) < 9) {
+          labelY = Math.max(20, labelY - 9);
+        }
+        ctx.fillText(valText, x, labelY);
+        prevLabelX = x;
+        prevLabelY = labelY;
       });
     });
   };

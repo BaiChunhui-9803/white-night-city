@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { places } from '../src/data/world.ts';
 import { buildingSlug } from '../src/data/building-addresses.ts';
-import { agencyScene, authorizationScene, cameraScene, networkScene, panelScene, parseSceneHash, polishWorkbenchScene, roadmapScene, sceneHash } from '../src/data/interiors.ts';
+import { agencyScene, authorizationScene, cameraScene, draftWorkbenchScene, networkScene, panelScene, parseSceneHash, polishWorkbenchScene, roadmapScene, sceneHash } from '../src/data/interiors.ts';
 import { sites, doorAt, CAT_START, DOOR_STEP, STREET_LINKS, seamAt, routeToDoor, routeLength, pointOnRoute } from '../src/lib/city-layout.ts';
 import { RecordStore } from '../src/scripts/record-store.ts';
 
@@ -31,6 +31,10 @@ assert.deepEqual(parseSceneHash('#studio/records/camera'), cameraScene);
 assert.deepEqual(parseSceneHash('#studio/network/camera'), cameraScene);
 assert.equal(sceneHash(cameraScene), '#studio/network/camera');
 assert.deepEqual(parseSceneHash('#manuscript/planning/roadmaps'), roadmapScene);
+assert.deepEqual(parseSceneHash('#manuscript/polishing/drafting'), draftWorkbenchScene);
+assert.deepEqual(parseSceneHash('#manuscript/drafting/workbench'), draftWorkbenchScene);
+assert.deepEqual(parseSceneHash('#manuscript/drafting'), { building: 'writing', floor: 'polishing' });
+assert.equal(sceneHash(draftWorkbenchScene), '#manuscript/polishing/drafting');
 assert.deepEqual(parseSceneHash('#manuscript/polishing/workbench'), polishWorkbenchScene);
 assert.equal(sceneHash(polishWorkbenchScene), '#manuscript/polishing/workbench');
 assert.equal(parseSceneHash('#updates').building, 'journal');

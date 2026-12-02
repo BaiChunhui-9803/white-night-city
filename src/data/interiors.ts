@@ -24,7 +24,7 @@ export interface Room {
   slug: string;
   title: string;
   description: string;
-  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'authorization' | 'biweekly' | 'module-catalog' | 'network' | 'camera' | 'companion' | 'experiment-console' | 'roadmaps' | 'report-builder' | 'polish-workbench' | 'reserved';
+  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'authorization' | 'biweekly' | 'module-catalog' | 'network' | 'camera' | 'companion' | 'experiment-console' | 'roadmaps' | 'report-builder' | 'draft-workbench' | 'polish-workbench' | 'reserved';
   entries: TimelineEntry[];
   stage: ConstructionStage;
 }
@@ -58,6 +58,7 @@ export const panelScene = { building: 'projects', floor: 'records', room: 'archi
 export const companionScene = { building: 'links', floor: 'records', room: 'companion' } as const;
 export const roadmapScene = { building: 'writing', floor: 'planning', room: 'roadmaps' } as const;
 export const reportBuilderScene = { ...roadmapScene, room: 'reports' } as const;
+export const draftWorkbenchScene = { building: 'writing', floor: 'polishing', room: 'drafting' } as const;
 export const polishWorkbenchScene = { building: 'writing', floor: 'polishing', room: 'workbench' } as const;
 export const entryScene = (building: PlaceId): ScenePath => building === companionScene.building ? companionScene : { building };
 export const sceneHash = (path: ScenePath) => '#' + [buildingSlug(path.building), path.floor, path.room].filter(Boolean).join('/');
@@ -76,5 +77,10 @@ export function parseSceneHash(hash: string): ScenePath | null {
   if (building === agencyScene.building && floor === 'skills' && room === agencyScene.room) return agencyScene;
   if (building === agencyScene.building && floor === 'skills' && room === 'antigravity') return { building, floor, room: 'codex' };
   if (building === panelScene.building && floor === panelScene.floor && room === 'panel') return panelScene;
+  if (building === polishWorkbenchScene.building && floor === 'drafting') {
+    if (!room) return { building, floor: polishWorkbenchScene.floor };
+    if (room === 'workbench' || room === draftWorkbenchScene.room) return draftWorkbenchScene;
+    return { building, floor: polishWorkbenchScene.floor, room };
+  }
   return room ? { building, floor, room } : { building, floor };
 }

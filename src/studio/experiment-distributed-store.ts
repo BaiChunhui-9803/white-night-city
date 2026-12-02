@@ -6,11 +6,28 @@ import { contentDirectory } from '../db/content.ts';
 import { experimentConsoleConfigs, experimentIdentityPath, type ExperimentSshConfig } from './experiment-console-config.ts';
 import { resolveHubRoots } from './experiment-hub.ts';
 import { passwordSshBuffer } from './experiment-password-ssh.ts';
+import {
+  readServerPerfHistory,
+  recordPerfFromTelemetry,
+  type PerfSampleSource,
+  type ServerPerfHistoryPayload,
+} from './experiment-perf-store.ts';
 
 export type DistributedArmState = 'running' | 'blocked' | 'completed' | 'queued';
-export type DistributedBatchId = 'v14_dyim_v3' | 'v13_dyim_scale' | 'v12_dyim_v2' | 'v11_40k_10seed' | 'v10_all13';
+export type DistributedBatchId =
+  | 'v17_custom_formations'
+  | 'v16_pymarl_baselines'
+  | 'v15_anneal_eval'
+  | 'v14_dyim_v3'
+  | 'v13_dyim_scale'
+  | 'v12_dyim_v2'
+  | 'v11_40k_10seed'
+  | 'v10_all13';
 
 export function normalizeDistributedBatchId(raw: unknown): DistributedBatchId {
+  if (raw === 'v17_custom_formations' || raw === 'v17') return 'v17_custom_formations';
+  if (raw === 'v16_pymarl_baselines' || raw === 'v16') return 'v16_pymarl_baselines';
+  if (raw === 'v15_anneal_eval' || raw === 'v15') return 'v15_anneal_eval';
   if (raw === 'v14_dyim_v3' || raw === 'v14') return 'v14_dyim_v3';
   if (raw === 'v13_dyim_scale' || raw === 'v13') return 'v13_dyim_scale';
   if (raw === 'v12_dyim_v2' || raw === 'v12') return 'v12_dyim_v2';
@@ -222,6 +239,32 @@ function openDb(): DatabaseSync {
 }
 
 function defaultConfig(batchId: DistributedBatchId): DistributedDispatchConfig {
+  if (batchId === 'v17_custom_formations' || batchId === 'v16_pymarl_baselines') {
+    return {
+      batch_id: batchId,
+      local_workers: 1,
+      server_id: 'gpu',
+      server_gpus: [4],
+      server_workers: 12,
+      enable_cpu_server: true,
+      cpu_workers: 36,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (batchId === 'v15_anneal_eval') {
+    return {
+      batch_id: batchId,
+      local_workers: 1,
+      server_id: 'gpu',
+      server_gpus: [4],
+      server_workers: 8,
+      enable_cpu_server: false,
+      cpu_workers: 16,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
   if (batchId === 'v14_dyim_v3') {
     return {
       batch_id: batchId,
@@ -497,14 +540,30 @@ export function reportDistributedArm(input: Record<string, unknown>): { ok: true
   const scenario = String(input.scenario ?? armKey.split('/')[0] ?? '').trim().slice(0, 64);
   const regime = String(input.regime ?? armKey.split('/')[1] ?? '').trim().slice(0, 64);
   const method = String(input.method ?? armKey.split('/')[2] ?? '').trim().slice(0, 64);
-  const defaultTrack = batchId === 'v14_dyim_v3'
+  const defaultTrack = batchId === 'v17_custom_formations'
+    ? (method === 'dyim-v3-zero'
+      ? 'v17-P0-ZeroAnneal'
+      : ['5m_vs_6m', '10m_vs_11m', 'MMM2'].includes(scenario)
+        ? 'v17-P0-UnderBudget'
+        : !scenario.includes('_tight') && !scenario.includes('_surr') && !scenario.includes('_rand')
+          ? 'v17-P0-EgateSMAC'
+          : ['dyim-v3-egate', 'dyim-v3', 'onpolicy-mappo', 'pymarl-qmix'].includes(method)
+            ? (regime === 'pool-all9' ? 'v17-P1-Pool' : 'v17-P1-Bot')
+            : (regime === 'pool-all9' ? 'v17-P2-Pool' : 'v17-P2-Bot'))
+    : batchId === 'v16_pymarl_baselines'
+    ? (scenario.startsWith('MM') && scenario !== 'MM8m'
+      ? 'v16-Ext-Legacy5'
+      : (V14_SC2BA_CORE5 as readonly string[]).includes(scenario) || scenario === 'MM8m'
+        ? 'v16-Core'
+        : 'v16-Ext-SC2BA8')
+    : (batchId === 'v15_anneal_eval' || batchId === 'v14_dyim_v3')
     ? (method === 'arena-pk'
-      ? 'v14-PK'
+      ? (batchId === 'v15_anneal_eval' ? 'v15-PK' : 'v14-PK')
       : method.startsWith('ab-')
-        ? 'v14-Ablation'
+        ? (batchId === 'v15_anneal_eval' ? 'v15-Ablation' : 'v14-Ablation')
         : method.startsWith('im-')
-          ? 'v14-Sensitivity'
-          : 'v14-Main')
+          ? (batchId === 'v15_anneal_eval' ? 'v15-Sensitivity' : 'v14-Sensitivity')
+          : (batchId === 'v15_anneal_eval' ? 'v15-Main' : 'v14-Main'))
     : batchId === 'v13_dyim_scale'
     ? (method === 'arena-pk'
       ? 'v13-PK'
@@ -553,6 +612,7 @@ export function reportDistributedArm(input: Record<string, unknown>): { ok: true
   } finally {
     db.close();
   }
+  invalidateVersionSummaryCache(batchId);
   return { ok: true, arm_key: armKey, state };
 }
 
@@ -567,6 +627,7 @@ export function retryBlockedArm(batchIdInput: unknown, armKeyInput: unknown): { 
   } finally {
     db.close();
   }
+  invalidateVersionSummaryCache(batchId);
   return { ok: true, arm_key: armKey };
 }
 
@@ -713,7 +774,148 @@ function buildCanonicalV14Groups(): { trainSteps: number; seeds: number[]; metho
   };
 }
 
+const V16_PYMARL_METHODS = ['pymarl-vdn', 'pymarl-iql', 'pymarl-qtran', 'pymarl-coma'] as const;
+const V14_EXT_LEGACY5 = ['MM4', 'MM4dist', 'MM4distm', 'MM4m', 'MM8'] as const;
+const V14_EXT_SC2BA8 = ['5z_vs_3s', '3z_vs_3s', '8m', '5m_vs_6m', '10m_vs_11m', '3s5z_vs_3s6z', '25m', 'MMM2'] as const;
+const V14_ALL_EP_BUDGETS: Record<string, number> = {
+  'MM4': 4000, 'MM4dist': 4000, 'MM4distm': 4000, 'MM4m': 8000, 'MM8': 10000, 'MM8m': 20000,
+  '3m': 12000, '8m': 12000, '25m': 15000, '2s3z': 15000, '3s5z': 20000, '1c3s5z': 20000, 'MMM': 15000,
+  '5m_vs_6m': 12000, '10m_vs_11m': 15000, 'MMM2': 15000, '3s5z_vs_3s6z': 20000, '3z_vs_3s': 10000, '5z_vs_3s': 8000,
+};
+
+function buildCanonicalV16Groups(): { trainSteps: number; seeds: number[]; methods: string[]; groups: ManifestGroup[] } {
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  const totalEp = (sc: string) => {
+    const base = V14_ALL_EP_BUDGETS[sc] ?? 15000;
+    return base + (base <= 4000 ? 2000 : 4000);
+  };
+  for (const seed of V14_SEEDS) {
+    for (const sc of V14_SC2BA_CORE5) {
+      for (const regime of ['pool-all9', 'fixed-bot'] as const) {
+        for (const method of V16_PYMARL_METHODS) {
+          groups.push({ index: idx++, track: 'v16-Core', scenario: sc, regime, seed, methods: [method], train_steps: totalEp(sc) });
+        }
+      }
+    }
+    for (const sc of V14_LEGACY_CORE1) {
+      for (const method of V16_PYMARL_METHODS) {
+        groups.push({ index: idx++, track: 'v16-Core', scenario: sc, regime: 'fixed-bot', seed, methods: [method], train_steps: totalEp(sc) });
+      }
+    }
+    for (const sc of V14_EXT_LEGACY5) {
+      for (const method of V16_PYMARL_METHODS) {
+        groups.push({ index: idx++, track: 'v16-Ext-Legacy5', scenario: sc, regime: 'fixed-bot', seed, methods: [method], train_steps: totalEp(sc) });
+      }
+    }
+    for (const sc of V14_EXT_SC2BA8) {
+      for (const regime of ['pool-all9', 'fixed-bot'] as const) {
+        for (const method of V16_PYMARL_METHODS) {
+          groups.push({ index: idx++, track: 'v16-Ext-SC2BA8', scenario: sc, regime, seed, methods: [method], train_steps: totalEp(sc) });
+        }
+      }
+    }
+  }
+  return {
+    trainSteps: 24000,
+    seeds: [...V14_SEEDS],
+    methods: [...V16_PYMARL_METHODS],
+    groups,
+  };
+}
+
+const V17_P0_ZERO_ANNEAL_SCENARIOS = ['3m', '8m', '25m', 'MMM', '3s5z', '1c3s5z'] as const;
+const V17_P0_EGATE_SMAC_SCENARIOS = ['3m', '2s3z', 'MMM', '3s5z', '1c3s5z'] as const;
+const V17_P0_UNDERBUDGET_EPISODES: Record<string, number> = {
+  '5m_vs_6m': 24000,
+  '10m_vs_11m': 28000,
+  MMM2: 30000,
+};
+const V17_CUSTOM_SCENARIOS = [
+  '8m_rand', '8m_randm', 'MMM_rand', 'MMM_randm', '3s5z_rand', '3s5z_randm', '1c3s5z_rand', '1c3s5z_randm',
+  '8m_tight', '8m_tightm', '8m_surr', '8m_surrm',
+  'MMM_tight', 'MMM_tightm', 'MMM_surr', 'MMM_surrm',
+  '3s5z_tight', '3s5z_tightm', '3s5z_surr', '3s5z_surrm',
+  '1c3s5z_tight', '1c3s5z_tightm', '1c3s5z_surr', '1c3s5z_surrm',
+] as const;
+const V17_P1_METHODS = ['dyim-v3-egate', 'onpolicy-mappo', 'pymarl-qmix'] as const;
+const V17_P2_METHODS = ['pymarl-vdn', 'pymarl-iql', 'pymarl-qtran', 'pymarl-coma'] as const;
+
+function buildCanonicalV17Groups(): { trainSteps: number; seeds: number[]; methods: string[]; groups: ManifestGroup[] } {
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  const v14Ep: Record<string, number> = { '3m': 12000, '8m': 12000, '2s3z': 15000, '25m': 15000, MMM: 15000, '3s5z': 20000, '1c3s5z': 20000 };
+  const totalEp = (sc: string) => (sc.startsWith('8m_') ? 12000 : 15000);
+  // Priority 0 (51 arms): Small-scale pilots & brand-new experiments run FIRST
+  for (const seed of V14_SEEDS) {
+    for (const sc of V17_P0_ZERO_ANNEAL_SCENARIOS) {
+      groups.push({ index: idx++, track: 'v17-P0-ZeroAnneal', scenario: sc, regime: 'pool-all9', seed, methods: ['dyim-v3-zero'], train_steps: (v14Ep[sc] ?? 15000) + 4000 + 3000 });
+    }
+  }
+  for (const seed of V14_SEEDS) {
+    for (const sc of V17_P0_EGATE_SMAC_SCENARIOS) {
+      groups.push({ index: idx++, track: 'v17-P0-EgateSMAC', scenario: sc, regime: 'pool-all9', seed, methods: ['dyim-v3-egate'], train_steps: (v14Ep[sc] ?? 15000) + 4000 });
+    }
+  }
+  for (const seed of V14_SEEDS) {
+    for (const [sc, ep] of Object.entries(V17_P0_UNDERBUDGET_EPISODES)) {
+      for (const method of ['dyim-v3-egate', 'onpolicy-mappo'] as const) {
+        groups.push({ index: idx++, track: 'v17-P0-UnderBudget', scenario: sc, regime: 'pool-all9', seed, methods: [method], train_steps: ep });
+      }
+    }
+  }
+  // Priority 1 (432 arms): DyIM-egate, R-MAPPO, QMIX x 3 seeds on 24 custom mirrored/random formations
+  for (const [regime, track] of [['fixed-bot', 'v17-P1-Bot'], ['pool-all9', 'v17-P1-Pool']] as const) {
+    for (const seed of V14_SEEDS) {
+      for (const sc of V17_CUSTOM_SCENARIOS) {
+        for (const method of V17_P1_METHODS) {
+          groups.push({ index: idx++, track, scenario: sc, regime, seed, methods: [method], train_steps: totalEp(sc) });
+        }
+      }
+    }
+  }
+  // Priority 2 (576 arms): VDN, IQL, QTRAN, COMA x 3 seeds (unlocks when P0+P1 remaining <= 5%)
+  for (const [regime, track] of [['fixed-bot', 'v17-P2-Bot'], ['pool-all9', 'v17-P2-Pool']] as const) {
+    for (const seed of V14_SEEDS) {
+      for (const sc of V17_CUSTOM_SCENARIOS) {
+        for (const method of V17_P2_METHODS) {
+          groups.push({ index: idx++, track, scenario: sc, regime, seed, methods: [method], train_steps: totalEp(sc) });
+        }
+      }
+    }
+  }
+  return {
+    trainSteps: 15000,
+    seeds: [...V14_SEEDS],
+    methods: ['dyim-v3-zero', ...V17_P1_METHODS, ...V17_P2_METHODS],
+    groups,
+  };
+}
+
 function buildCanonicalGroups(batchId: DistributedBatchId): { trainSteps: number; seeds: number[]; methods: string[]; groups: ManifestGroup[] } {
+  if (batchId === 'v17_custom_formations') {
+    return buildCanonicalV17Groups();
+  }
+  if (batchId === 'v16_pymarl_baselines') {
+    return buildCanonicalV16Groups();
+  }
+  if (batchId === 'v15_anneal_eval') {
+    const base = buildCanonicalV14Groups();
+    const groups = base.groups
+      .filter((g) => !g.methods.includes('arena-pk'))
+      .map((g, idx) => ({
+        ...g,
+        index: idx,
+        track: g.track.startsWith('v14-') ? `v15-${g.track.slice(4)}` : g.track,
+        train_steps: g.train_steps + (g.train_steps <= 4000 ? 2000 : 4000),
+      }));
+    return {
+      trainSteps: base.trainSteps + 4000,
+      seeds: base.seeds,
+      methods: base.methods.filter((m) => m !== 'arena-pk'),
+      groups,
+    };
+  }
   if (batchId === 'v14_dyim_v3') return buildCanonicalV14Groups();
   if (batchId === 'v13_dyim_scale') return buildCanonicalV13Groups();
   if (batchId === 'v12_dyim_v2') return buildCanonicalV12Groups();
@@ -764,6 +966,34 @@ function readJsonSafe<T>(filePath: string): T | null {
   }
 }
 
+function readLatestEpisodeFromLogs(armDir: string): { episodes: number; mtimeMs: number } | null {
+  let bestEp = -1;
+  let bestMtime = 0;
+  for (const fn of ['codebook_evolution.jsonl', 'train_log.jsonl']) {
+    const p = join(armDir, fn);
+    if (!existsSync(p)) continue;
+    try {
+      const st = statSync(p);
+      if (st.size <= 0) continue;
+      const raw = readFileSync(p, 'utf8');
+      const tail = raw.length > 4096 ? raw.slice(-4096) : raw;
+      const lines = tail.split(/\r?\n/).filter((l) => l.trim().startsWith('{'));
+      if (!lines.length) continue;
+      const last = JSON.parse(lines[lines.length - 1]) as { episodes?: unknown; total_episodes?: unknown };
+      const ep = typeof last.episodes === 'number'
+        ? last.episodes
+        : (typeof last.total_episodes === 'number' ? last.total_episodes : -1);
+      if (ep > bestEp) {
+        bestEp = Math.round(ep);
+        bestMtime = st.mtimeMs;
+      }
+    } catch {
+      // ignore partial line write
+    }
+  }
+  return bestEp >= 0 ? { episodes: bestEp, mtimeMs: bestMtime } : null;
+}
+
 function parseIsoMs(raw: string | null | undefined): number | null {
   if (!raw) return null;
   const ms = Date.parse(raw);
@@ -790,6 +1020,9 @@ function fmtSecCompact(sec: number): string {
 }
 
 const ALL_DISTRIBUTED_BATCHES: readonly { id: DistributedBatchId; shortLabel: string }[] = [
+  { id: 'v17_custom_formations', shortLabel: 'v17 镜像自定义' },
+  { id: 'v16_pymarl_baselines', shortLabel: 'v16 PyMARL基准' },
+  { id: 'v15_anneal_eval', shortLabel: 'v15 退火+冻结' },
   { id: 'v14_dyim_v3', shortLabel: 'v14 DyIM-v3' },
   { id: 'v13_dyim_scale', shortLabel: 'v13 大规模' },
   { id: 'v12_dyim_v2', shortLabel: 'v12 对照PK' },
@@ -797,17 +1030,28 @@ const ALL_DISTRIBUTED_BATCHES: readonly { id: DistributedBatchId; shortLabel: st
   { id: 'v10_all13', shortLabel: 'v10 初版验证' },
 ];
 
+const versionSummaryCache = new Map<DistributedBatchId, { expiresAt: number; summary: DistributedVersionSummary }>();
+
+function invalidateVersionSummaryCache(batchId?: DistributedBatchId): void {
+  if (batchId) versionSummaryCache.delete(batchId);
+  else versionSummaryCache.clear();
+}
+
 function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<DistributedBoardPayload, 'all_versions'> {
   const roots = resolveHubRoots();
   const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+  const isV17 = batchId === 'v17_custom_formations';
+  const isV16 = batchId === 'v16_pymarl_baselines';
+  const isV15 = batchId === 'v15_anneal_eval';
   const isV14 = batchId === 'v14_dyim_v3';
+  const isEpBatch = isV17 || isV16 || isV15 || isV14;
   const isV13 = batchId === 'v13_dyim_scale';
   const isV12 = batchId === 'v12_dyim_v2';
-  const isHrlV2 = isV14 || isV13 || isV12;
+  const isHrlV2 = isV17 || isV16 || isV15 || isV14 || isV13 || isV12;
   const runsDir = isHrlV2 ? join(sc2baRoot, 'hrl_v2', 'runs', batchId) : join(sc2baRoot, 'bch', 'runs', batchId);
   const manifestPath = join(
     runsDir,
-    isV14 ? 'v14_queue_manifest.json' : isV13 ? 'v13_queue_manifest.json' : isV12 ? 'v12_queue_manifest.json' : 'v11_queue_manifest.json',
+    isV17 ? 'v17_queue_manifest.json' : isV16 ? 'v16_queue_manifest.json' : isV15 ? 'v15_queue_manifest.json' : isV14 ? 'v14_queue_manifest.json' : isV13 ? 'v13_queue_manifest.json' : isV12 ? 'v12_queue_manifest.json' : 'v11_queue_manifest.json',
   );
   const manifestRaw = readJsonSafe<{
     created_at?: string;
@@ -900,6 +1144,9 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
   let queueIndex = 0;
   const armsRoot = join(runsDir, 'arms');
   const diskExists = existsSync(armsRoot);
+  const liveProgressMap = isEpBatch
+    ? (readJsonSafe<Record<string, [number, number]>>(join(runsDir, '.live_progress.json')) ?? {})
+    : {};
 
   for (const g of groups) {
     for (const method of g.methods) {
@@ -1014,6 +1261,24 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
           }
         } else if (dbHit) {
           state = dbHit.state;
+        }
+        if (state === 'running' && armDir && isEpBatch) {
+          const relArm = `arms/${g.scenario}/${g.regime}/${method}/seed_${g.seed}`;
+          const remoteLive = liveProgressMap[relArm];
+          if (remoteLive && remoteLive[0] > steps) {
+            steps = targetSteps > 0 ? Math.min(targetSteps, remoteLive[0]) : remoteLive[0];
+            const remoteMs = remoteLive[1] * 1000;
+            if (remoteMs > (parseIsoMs(updatedAt) ?? 0)) {
+              updatedAt = new Date(remoteMs).toISOString();
+            }
+          }
+          const liveLog = readLatestEpisodeFromLogs(armDir);
+          if (liveLog && liveLog.episodes > steps) {
+            steps = targetSteps > 0 ? Math.min(targetSteps, liveLog.episodes) : liveLog.episodes;
+            if (liveLog.mtimeMs > (parseIsoMs(updatedAt) ?? 0)) {
+              updatedAt = new Date(liveLog.mtimeMs).toISOString();
+            }
+          }
         }
         if (state !== 'queued') {
           armEndMs = parseIsoMs(updatedAt) ?? safeMtimeMs(statusPath);
@@ -1134,7 +1399,7 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
         : 'not_started';
 
   const activeWorkers = counts.running;
-  const configuredWorkers = isV14 ? config.server_workers : isHrlV2 ? config.cpu_workers : config.local_workers;
+  const configuredWorkers = isEpBatch ? config.server_workers : isHrlV2 ? config.cpu_workers : config.local_workers;
   const assumedWorkers = Math.max(1, activeWorkers > 0 ? activeWorkers : configuredWorkers);
 
   let elapsedSeconds = 0;
@@ -1171,15 +1436,15 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
     const pkRem = (remPkCount * 180) / assumedWorkers;
     estimatedRemainingSeconds = Math.max(0, Math.round(remTrainSteps / stepsPerSec + pkRem));
     estimatedFinishAt = new Date(nowMs + estimatedRemainingSeconds * 1000).toISOString();
-    basis = `基于 ${activeWorkers} 路实时${isV14 ? '局速' : '步速'}（${Math.round(stepsPerSec)} ${isV14 ? '局' : '步'}/秒）`;
+    basis = `基于 ${activeWorkers} 路实时${isEpBatch ? '局速' : '步速'}（${Math.round(stepsPerSec)} ${isEpBatch ? '局' : '步'}/秒）`;
   } else {
-    const priorSecPerStep = isV14 ? 0.18 : isHrlV2 ? 0.012 : 0.024;
+    const priorSecPerStep = isEpBatch ? 0.18 : isHrlV2 ? 0.012 : 0.024;
     const totalRemWork = remTrainSteps * priorSecPerStep + remPkCount * 180;
     estimatedRemainingSeconds = Math.max(0, Math.round(totalRemWork / assumedWorkers));
     estimatedFinishAt = timingStatus === 'running' ? new Date(nowMs + estimatedRemainingSeconds * 1000).toISOString() : null;
     basis = timingStatus === 'not_started'
       ? `尚未启动（按 ${assumedWorkers} 路基准并发理论预估）`
-      : `冷启动基准预估（${assumedWorkers} 路并发 · 首轮${isV14 ? '局数' : '步数'}回传后自动校准）`;
+      : `冷启动基准预估（${assumedWorkers} 路并发 · 首轮${isEpBatch ? '局数' : '步数'}回传后自动校准）`;
   }
 
   const timing: DistributedTimingInfo = {
@@ -1202,18 +1467,39 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
     ? ` --gpu-hold-script ${remoteBase}/deployment/gpu_hold.py`
     : '';
 
-  const totalV14Arms = groups.reduce((s, g) => s + g.methods.length, 0);
-  const batchLabel = isV14
-    ? `v14 DyIM-v3 可微势力场与单元融合（${totalV14Arms} arms · 按局数${totalV14Arms > 309 ? ' · Core+Ext' : ''}）`
-    : isV13
-      ? 'v13 DyIM-CHRL 大规模正式训练（10 种子 × 19 场景 + 消融 + PK · 1,920 arms）'
-      : isV12
-        ? 'v12 DyIM-CHRL 路线B对照与PK（CPU 服务器 · 20 arms）'
-        : batchId === 'v10_all13'
-          ? 'v10 初版验证（3 种子 × 8,000 步 · 444 arms）'
-          : 'v11 正式扩展（10 种子 × 40,000 步 · 1,480 arms）';
+  const totalEpArms = groups.reduce((s, g) => s + g.methods.length, 0);
+  const batchLabel = isV17
+    ? `v17 先导验证 + 自定义镜像/随机站位（${totalEpArms} arms · P0 51先导 → P1 432 [DyIM-egate/MAPPO/QMIX] → 剩≤5%解锁 P2 576）`
+    : isV16
+    ? `v16 PyMARL 多基准对比：VDN / IQL / QTRAN / COMA（${totalEpArms} arms · 19 场景 v14+v15 同口径）`
+    : isV15
+      ? `v15 末段退火 + 每500局冻结评估（${totalEpArms} arms · 续训自 v14）`
+      : isV14
+        ? `v14 DyIM-v3 可微势力场与单元融合（${totalEpArms} arms · 按局数${totalEpArms > 309 ? ' · Core+Ext' : ''}）`
+        : isV13
+          ? 'v13 DyIM-CHRL 大规模正式训练（10 种子 × 19 场景 + 消融 + PK · 1,920 arms）'
+          : isV12
+            ? 'v12 DyIM-CHRL 路线B对照与PK（CPU 服务器 · 20 arms）'
+            : batchId === 'v10_all13'
+              ? 'v10 初版验证（3 种子 × 8,000 步 · 444 arms）'
+              : 'v11 正式扩展（10 种子 × 40,000 步 · 1,480 arms）';
 
-  const commands = isV14 ? {
+  const commands = isV17 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v17_distributed init --out-root ${runsDir}"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v17_distributed run --direction backward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s v17_auto "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v17_distributed run --direction forward --workers ${config.server_workers} --auto-schedule --host-id gpu-server-v17-auto --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v17_auto.log"`,
+    cpu_backward: `tmux new-session -d -s v17_cpu "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v17_distributed run --direction backward --workers ${config.cpu_workers} --device cpu --host-id cpu-server --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v17_cpu.log"`,
+  } : isV16 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v16_distributed init --out-root ${runsDir}"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v16_distributed run --direction backward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s v16_gpu4 "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v16_distributed run --direction forward --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '4'} --host-id gpu-server-v16-gpu4 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v16_gpu4.log"`,
+    cpu_backward: `tmux new-session -d -s v16_cpu "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v16_distributed run --direction forward --workers ${config.cpu_workers} --device cpu --host-id cpu-server --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v16_cpu.log"`,
+  } : isV15 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v15_distributed init --out-root ${runsDir}"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v15_distributed run --direction backward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s v15_gpu4 "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v15_distributed run --direction forward --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '4'} --qmix-on-cpu --wait-v14 --host-id gpu-server-v15-gpu4 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v15_gpu4.log"`,
+    cpu_backward: `tmux new-session -d -s v15_cpu "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v15_distributed run --direction backward --workers ${config.cpu_workers} --device cpu --wait-v14 --host-id gpu-server-v15-cpu --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v15_cpu.log"`,
+  } : isV14 ? {
     init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v14_distributed init --out-root ${runsDir}"`,
     local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v14_distributed run --direction backward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
     server_backward: `tmux new-session -d -s v14_gpu4 "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/.tmp TEMP=${remoteBase}/.tmp TMP=${remoteBase}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v14_distributed run --direction forward --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '4'} --host-id gpu-server --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v14_gpu4.log"`,
@@ -1267,10 +1553,34 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
 
 export function readDistributedBoard(batchInput?: string | null): DistributedBoardPayload {
   const batchId = normalizeDistributedBatchId(batchInput);
+  const nowMs = Date.now();
   const current = readSingleDistributedBoard(batchId);
+  const currentSummaryMeta = ALL_DISTRIBUTED_BATCHES.find((b) => b.id === batchId);
+  if (currentSummaryMeta) {
+    versionSummaryCache.set(batchId, {
+      expiresAt: nowMs + 45_000,
+      summary: {
+        batch_id: batchId,
+        short_label: currentSummaryMeta.shortLabel,
+        completed: current.counts.completed,
+        running: current.counts.running,
+        blocked: current.counts.blocked,
+        queued: current.counts.queued,
+        total: current.counts.total,
+        timing: current.timing,
+      },
+    });
+  }
   const allVersions: DistributedVersionSummary[] = ALL_DISTRIBUTED_BATCHES.map(({ id, shortLabel }) => {
-    const snap = id === batchId ? current : readSingleDistributedBoard(id);
-    return {
+    if (id === batchId) {
+      return versionSummaryCache.get(batchId)!.summary;
+    }
+    const cached = versionSummaryCache.get(id);
+    if (cached && cached.expiresAt > nowMs) {
+      return cached.summary;
+    }
+    const snap = readSingleDistributedBoard(id);
+    const summary: DistributedVersionSummary = {
       batch_id: id,
       short_label: shortLabel,
       completed: snap.counts.completed,
@@ -1280,6 +1590,8 @@ export function readDistributedBoard(batchInput?: string | null): DistributedBoa
       total: snap.counts.total,
       timing: snap.timing,
     };
+    versionSummaryCache.set(id, { expiresAt: nowMs + 45_000, summary });
+    return summary;
   });
   return { ...current, all_versions: allVersions };
 }
@@ -1290,8 +1602,8 @@ type ResolvedSshTarget =
 
 function resolveSshTarget(serverId: 'cpu' | 'gpu'): ResolvedSshTarget | null {
   const srv = experimentConsoleConfigs().find((s) => s.id === serverId);
-  if (!srv) return null;
-  if (srv.type === 'ssh') {
+  if (!srv && serverId !== 'gpu') return null;
+  if (srv?.type === 'ssh') {
     if (srv.auth === 'password') {
       return { kind: 'password', server: srv };
     }
@@ -1302,18 +1614,20 @@ function resolveSshTarget(serverId: 'cpu' | 'gpu'): ResolvedSshTarget | null {
     const target = srv.username ? `${srv.username}@${srv.host}` : srv.host;
     return { kind: 'cli', sshArgs, target };
   }
-  // Legacy GPU console stores TARGET / port in its local server.py
+  // Legacy / default BatchMode GPU server target
   const sshArgs = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=12', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=4'];
   let target = 'baichunhui2202210396@10.33.101.35';
   let port = 23082;
-  try {
-    const src = readFileSync(join(srv.directory, 'server.py'), 'utf8');
-    const mTarget = src.match(/TARGET\s*=\s*['"]([^'"]+)['"]/);
-    const mPort = src.match(/'-p',\s*'(\d+)'/);
-    if (mTarget?.[1]) target = mTarget[1];
-    if (mPort?.[1]) port = Number(mPort[1]);
-  } catch {
-    // use default BatchMode target
+  if (srv?.type === 'legacy') {
+    try {
+      const src = readFileSync(join(srv.directory, 'server.py'), 'utf8');
+      const mTarget = src.match(/TARGET\s*=\s*['"]([^'"]+)['"]/);
+      const mPort = src.match(/'-p',\s*'(\d+)'/);
+      if (mTarget?.[1]) target = mTarget[1];
+      if (mPort?.[1]) port = Number(mPort[1]);
+    } catch {
+      // use default BatchMode target
+    }
   }
   sshArgs.push('-p', String(port));
   return { kind: 'cli', sshArgs, target };
@@ -1323,11 +1637,11 @@ const SYNC_ARM_FILE_NAMES = new Set([
   'status.json',
   'done.json',
   'report.json',
+  'report_v14_milestone.json',
   'learning_curve.json',
   'pk_matrix.json',
   'pk_summary.csv',
-  'codebook_evolution.jsonl',
-  'train_log.jsonl',
+  'frozen_eval_500.jsonl',
 ]);
 
 function collectLocalSyncIndex(localOut: string): Record<string, [number, number]> {
@@ -1394,17 +1708,62 @@ function buildRemoteSyncScript(payload: {
     '    sys.exit(0)',
     'os.chdir(root)',
     'local_idx = cfg.get("local_index", {})',
+    'wanted_set = set(cfg["arm_files"])',
     'names = []',
     'for pat in cfg["top_globs"]:',
     '    names.extend(glob.glob(pat))',
     'remote_arm_dirs = set()',
+    'live_progress = {}',
+    'def read_tail_ep(arm_rel):',
+    '    best_ep = -1',
+    '    best_mt = 0',
+    '    for lfn in ("codebook_evolution.jsonl", "train_log.jsonl"):',
+    '        lp = os.path.join(arm_rel, lfn)',
+    '        try:',
+    '            st = os.stat(lp)',
+    '            if st.st_size <= 0: continue',
+    '            with open(lp, "rb") as lf:',
+    '                if st.st_size > 2048: lf.seek(st.st_size - 2048)',
+    '                raw = lf.read().decode("utf-8", "ignore")',
+    '            for ln in reversed(raw.splitlines()):',
+    '                ln = ln.strip()',
+    '                if not ln.startswith("{"): continue',
+    '                obj = json.loads(ln)',
+    '                ep = obj.get("episodes") if isinstance(obj.get("episodes"), (int, float)) else obj.get("total_episodes")',
+    '                if isinstance(ep, (int, float)) and ep > best_ep:',
+    '                    best_ep = int(round(ep))',
+    '                    best_mt = int(st.st_mtime)',
+    '                break',
+    '        except Exception:',
+    '            pass',
+    '    if best_ep >= 0:',
+    '        live_progress[arm_rel] = [best_ep, best_mt]',
     'if os.path.isdir("arms"):',
-    '    for fname in cfg["arm_files"]:',
-    '        found = glob.glob("arms/*/*/*/*/" + fname)',
-    '        names.extend(found)',
-    '        if fname in ("status.json", "done.json"):',
-    '            for f in found:',
-    '                remote_arm_dirs.add(os.path.dirname(f).replace("\\\\", "/"))',
+    '    for s_ent in os.scandir("arms"):',
+    '        if not s_ent.is_dir(follow_symlinks=False): continue',
+    '        for r_ent in os.scandir(s_ent.path):',
+    '            if not r_ent.is_dir(follow_symlinks=False): continue',
+    '            for m_ent in os.scandir(r_ent.path):',
+    '                if not m_ent.is_dir(follow_symlinks=False): continue',
+    '                for sd_ent in os.scandir(m_ent.path):',
+    '                    if not sd_ent.is_dir(follow_symlinks=False): continue',
+    '                    arm_rel = sd_ent.path.replace("\\\\", "/")',
+    '                    has_done = False',
+    '                    has_status = False',
+    '                    try:',
+    '                        for f_ent in os.scandir(sd_ent.path):',
+    '                            if not f_ent.is_file(follow_symlinks=False): continue',
+    '                            fn = f_ent.name',
+    '                            if fn == "done.json": has_done = True',
+    '                            elif fn == "status.json": has_status = True',
+    '                            if fn in wanted_set:',
+    '                                names.append(arm_rel + "/" + fn)',
+    '                    except OSError:',
+    '                        continue',
+    '                    if has_done or has_status:',
+    '                        remote_arm_dirs.add(arm_rel)',
+    '                    if has_status and not has_done:',
+    '                        read_tail_ep(arm_rel)',
     'selected = []',
     'for rel in sorted(set(names)):',
     '    try:',
@@ -1414,13 +1773,10 @@ function buildRemoteSyncScript(payload: {
     '    prev = local_idx.get(rel)',
     '    if prev is not None:',
     '        p_size, p_mtime = prev[0], prev[1]',
-    '        if st.st_size == p_size and int(st.st_mtime) <= p_mtime + 2:',
+    '        if st.st_size == p_size and int(st.st_mtime) <= p_mtime + 1:',
     '            continue',
-    '        if rel.endswith(".jsonl") and not os.path.isfile(os.path.join(os.path.dirname(rel), "done.json")):',
-    '            if (st.st_size - p_size) < 16384 and (int(st.st_mtime) - p_mtime) < 90:',
-    '                continue',
     '    selected.append((rel, st.st_mtime))',
-    'manifest_bytes = json.dumps({"active_arm_dirs": sorted(remote_arm_dirs)}).encode("utf-8")',
+    'manifest_bytes = json.dumps({"active_arm_dirs": sorted(remote_arm_dirs), "live_progress": live_progress}).encode("utf-8")',
     'with gzip.GzipFile(fileobj=sys.stdout.buffer, mode="wb", compresslevel=1) as gz:',
     '    with tarfile.open(fileobj=gz, mode="w|") as tf:',
     '        mi = tarfile.TarInfo(name=".remote_arm_states.json")',
@@ -1501,19 +1857,27 @@ function runCliSshBuffer(
   });
 }
 
+type SyncableHrlBatchId = 'v12_dyim_v2' | 'v13_dyim_scale' | 'v14_dyim_v3' | 'v15_anneal_eval' | 'v16_pymarl_baselines' | 'v17_custom_formations';
+
 async function syncFromSingleServer(
   serverId: 'cpu' | 'gpu',
-  batchId: 'v12_dyim_v2' | 'v13_dyim_scale' | 'v14_dyim_v3',
+  batchId: SyncableHrlBatchId,
   localOut: string,
 ): Promise<number> {
   const resolved = resolveSshTarget(serverId);
   if (!resolved) return 0;
   const remoteDir = `/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/${batchId}`;
-  const topGlobs = batchId === 'v14_dyim_v3'
-    ? ['v14_*manifest*.json', 'v14_run_summary*.json', 'v14_budget_adaptations.jsonl']
-    : batchId === 'v13_dyim_scale'
-      ? ['v13_*manifest*.json', 'v13_run_summary*.json']
-      : ['v12_*manifest*.json', 'v12_run_summary*.json'];
+  const topGlobs = batchId === 'v17_custom_formations'
+    ? ['v17_*manifest*.json', 'v17_run_summary*.json', 'v17_dispatch_policy.json', 'v17_scheduler_decisions.jsonl']
+    : batchId === 'v16_pymarl_baselines'
+    ? ['v16_*manifest*.json', 'v16_run_summary*.json', 'v16_dispatch_policy.json', 'v16_scheduler_decisions.jsonl']
+    : batchId === 'v15_anneal_eval'
+      ? ['v15_*manifest*.json', 'v15_run_summary*.json', 'v15_dispatch_policy.json', 'v15_scheduler_decisions.jsonl']
+      : batchId === 'v14_dyim_v3'
+        ? ['v14_*manifest*.json', 'v14_run_summary*.json', 'v14_budget_adaptations.jsonl']
+        : batchId === 'v13_dyim_scale'
+          ? ['v13_*manifest*.json', 'v13_run_summary*.json']
+          : ['v12_*manifest*.json', 'v12_run_summary*.json'];
 
   const localIndex = collectLocalSyncIndex(localOut);
   const stdinScript = buildRemoteSyncScript({
@@ -1525,17 +1889,21 @@ async function syncFromSingleServer(
   const remoteCmd = 'python3 -';
 
   const tarBytes = resolved.kind === 'password'
-    ? await passwordSshBuffer(resolved.server, remoteCmd, stdinScript, { timeoutMs: 120_000, maxBytes: 128 * 1024 * 1024 })
+    ? await passwordSshBuffer(resolved.server, remoteCmd, stdinScript, { timeoutMs: 60_000, maxBytes: 128 * 1024 * 1024 })
     : await runCliSshBuffer(resolved.sshArgs, resolved.target, remoteCmd, stdinScript, serverId);
 
   if (!tarBytes || tarBytes.length === 0) return 0;
 
+  const stateFileTag = `.remote_arm_states_${serverId}.json`;
   const tmpTar = join(localOut, `.sync_${serverId}_${batchId}.tar.gz`);
   writeFileSync(tmpTar, tarBytes);
   let listOut = '';
   try {
+    // Extract archive into a per-server state staging or directly with non-colliding manifest
+    const tmpStage = join(localOut, `.stage_${serverId}`);
+    mkdirSync(tmpStage, { recursive: true });
     listOut = await new Promise<string>((resolveOut, reject) => {
-      execFile('tar', ['-xzvf', tmpTar, '-C', localOut], {
+      execFile('tar', ['-xzvf', tmpTar, '-C', tmpStage], {
         encoding: 'utf8',
         timeout: 45_000,
         windowsHide: true,
@@ -1544,6 +1912,21 @@ async function syncFromSingleServer(
         else resolveOut(`${stdout}\n${stderr}`);
       });
     });
+    // Move extracted files atomically into localOut so concurrent gpu + cpu syncs never collide on .remote_arm_states.json
+    const moveTree = (srcDir: string, dstDir: string) => {
+      mkdirSync(dstDir, { recursive: true });
+      for (const ent of readdirSync(srcDir, { withFileTypes: true })) {
+        const sFull = join(srcDir, ent.name);
+        const dFull = ent.name === '.remote_arm_states.json' ? join(localOut, stateFileTag) : join(dstDir, ent.name);
+        if (ent.isDirectory()) {
+          moveTree(sFull, dFull);
+        } else if (ent.isFile()) {
+          writeFileSync(dFull, readFileSync(sFull));
+          try { unlinkSync(sFull); } catch { /* ignore */ }
+        }
+      }
+    };
+    moveTree(tmpStage, localOut);
   } finally {
     try {
       unlinkSync(tmpTar);
@@ -1552,12 +1935,29 @@ async function syncFromSingleServer(
     }
   }
 
-  // Reconcile stale local status.json files that were reset/requeued back to queued on this remote server
-  const remoteStateManifest = join(localOut, '.remote_arm_states.json');
+  // Merge server-side tail live_progress & reconcile stale local status.json files
+  const remoteStateManifest = join(localOut, stateFileTag);
   let prunedStale = 0;
+  let updatedProgress = 0;
   if (existsSync(remoteStateManifest)) {
     try {
-      const parsed = JSON.parse(readFileSync(remoteStateManifest, 'utf8')) as { active_arm_dirs?: string[] };
+      const parsed = JSON.parse(readFileSync(remoteStateManifest, 'utf8')) as {
+        active_arm_dirs?: string[];
+        live_progress?: Record<string, [number, number]>;
+      };
+      if (parsed.live_progress && typeof parsed.live_progress === 'object') {
+        const progPath = join(localOut, '.live_progress.json');
+        const curProg = readJsonSafe<Record<string, [number, number]>>(progPath) ?? {};
+        for (const [armRel, pair] of Object.entries(parsed.live_progress)) {
+          if (!Array.isArray(pair) || pair.length < 2) continue;
+          const prev = curProg[armRel];
+          if (!prev || pair[0] > prev[0] || pair[1] > prev[1]) {
+            curProg[armRel] = [Number(pair[0]), Number(pair[1])];
+            updatedProgress++;
+          }
+        }
+        writeFileSync(progPath, JSON.stringify(curProg), 'utf8');
+      }
       const remoteActive = new Set((parsed.active_arm_dirs ?? []).map((p) => p.replace(/\\/g, '/')));
       const hostPrefix = serverId === 'gpu' ? 'gpu-server' : 'cpu-server';
       const armsDir = join(localOut, 'arms');
@@ -1604,11 +2004,11 @@ async function syncFromSingleServer(
   return listOut.split(/\r?\n/).filter((l) => {
     const t = l.trim();
     return (t.endsWith('.json') || t.endsWith('.jsonl') || t.endsWith('.csv')) && !t.endsWith('.remote_arm_states.json');
-  }).length + prunedStale;
+  }).length + prunedStale + updatedProgress;
 }
 
 export async function syncCpuBatchFromServer(
-  batchId: 'v12_dyim_v2' | 'v13_dyim_scale' | 'v14_dyim_v3' = 'v13_dyim_scale',
+  batchId: SyncableHrlBatchId = 'v13_dyim_scale',
 ): Promise<{ ok: true; synced_files: number }> {
   const roots = resolveHubRoots();
   const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
@@ -1616,30 +2016,35 @@ export async function syncCpuBatchFromServer(
   mkdirSync(localOut, { recursive: true });
 
   let syncedFiles = 0;
-  if (batchId === 'v14_dyim_v3') {
+  if (batchId === 'v14_dyim_v3' || batchId === 'v15_anneal_eval' || batchId === 'v16_pymarl_baselines' || batchId === 'v17_custom_formations') {
+    // Run GPU and CPU SSH syncs IN PARALLEL to cut sync latency in half!
+    const [gpuRes, cpuRes] = await Promise.allSettled([
+      syncFromSingleServer('gpu', batchId, localOut),
+      syncFromSingleServer('cpu', batchId, localOut),
+    ]);
     const errors: string[] = [];
-    let gpuOk = false;
-    let cpuSynced = 0;
-    try {
-      syncedFiles += await syncFromSingleServer('gpu', batchId, localOut);
-      gpuOk = true;
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : String(err));
+    let anyOk = false;
+    if (gpuRes.status === 'fulfilled') {
+      syncedFiles += gpuRes.value;
+      anyOk = true;
+    } else {
+      errors.push(gpuRes.reason instanceof Error ? gpuRes.reason.message : String(gpuRes.reason));
     }
-    try {
-      cpuSynced = await syncFromSingleServer('cpu', batchId, localOut);
-      syncedFiles += cpuSynced;
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : String(err));
+    if (cpuRes.status === 'fulfilled') {
+      syncedFiles += cpuRes.value;
+      anyOk = true;
+    } else {
+      errors.push(cpuRes.reason instanceof Error ? cpuRes.reason.message : String(cpuRes.reason));
     }
-    if (!gpuOk && cpuSynced === 0) {
-      throw new Error(errors.join(' | ') || '无法连接 GPU/CPU 服务器同步 v14 进度。');
+    if (!anyOk) {
+      throw new Error(errors.join(' | ') || `无法连接 GPU/CPU 服务器同步 ${batchId} 进度。`);
     }
   } else {
     const cpu = experimentConsoleConfigs().find((s) => s.id === 'cpu' && s.type === 'ssh');
     if (!cpu || cpu.type !== 'ssh') throw new Error('未在控制台找到已注册的 CPU 服务器配置。');
     syncedFiles += await syncFromSingleServer('cpu', batchId, localOut);
   }
+  invalidateVersionSummaryCache(batchId);
 
   // Also mirror any completed PK matrices into hrl_v2/runs/pk/ for dyim-chrl-v2 web hub auto-discovery
   if (batchId === 'v12_dyim_v2') {
@@ -1655,7 +2060,7 @@ export async function syncCpuBatchFromServer(
       }
     }
   } else if (batchId === 'v14_dyim_v3') {
-    for (const sc of V14_SC2BA_CORE5) {
+    for (const sc of [...V14_SC2BA_CORE5, '8m', '25m']) {
       for (const seed of V14_SEEDS) {
         const srcDir = join(localOut, 'arms', sc, 'pk-round-robin', 'arena-pk', `seed_${seed}`);
         if (existsSync(join(srcDir, 'pk_matrix.json'))) {
@@ -1668,7 +2073,7 @@ export async function syncCpuBatchFromServer(
         }
       }
     }
-  } else {
+  } else if (batchId === 'v13_dyim_scale') {
     for (const sc of V13_SYMMETRIC_PK_SCENARIOS) {
       for (const seed of V11_SEEDS) {
         const srcDir = join(localOut, 'arms', sc, 'pk-round-robin', 'arena-pk', `seed_${seed}`);
@@ -1702,6 +2107,55 @@ export interface RepairBlockedResult {
 
 export async function repairBlockedBatch(batchInput?: unknown): Promise<RepairBlockedResult> {
   const batchId = normalizeDistributedBatchId(batchInput ?? 'v14_dyim_v3');
+  if (batchId === 'v15_anneal_eval' || batchId === 'v16_pymarl_baselines' || batchId === 'v17_custom_formations') {
+    const serverKey: 'gpu' | 'cpu' = batchId === 'v16_pymarl_baselines' ? 'cpu' : 'gpu';
+    const resolved = resolveSshTarget(serverKey);
+    if (!resolved) {
+      throw new Error(`未找到已注册的 ${serverKey.toUpperCase()} 服务器配置，无法远端修复 ${batchId} 阻碍任务。`);
+    }
+    const remoteBase = '/data/Share/Student/2020/BaiChunhui/SC2BA-Lab';
+    const remoteOut = `${remoteBase}/hrl_v2/runs/${batchId}`;
+    const mod = batchId === 'v17_custom_formations'
+      ? 'hrl_v2.v17_distributed'
+      : batchId === 'v15_anneal_eval'
+        ? 'hrl_v2.v15_distributed'
+        : 'hrl_v2.v16_distributed';
+    const remoteCmd = `cd ${remoteBase} && PYTHONPATH=${remoteBase} ${remoteBase}/.venv/bin/python -m ${mod} repair-blocked --apply --out-root ${remoteOut}`;
+    const rawBuf = resolved.kind === 'password'
+      ? await passwordSshBuffer(resolved.server, remoteCmd, '', { timeoutMs: 60_000, maxBytes: 4 * 1024 * 1024 })
+      : await runCliSshBuffer(resolved.sshArgs, resolved.target, remoteCmd, '', serverKey);
+    const rawText = rawBuf.toString('utf8').trim();
+    const lastJsonLine = rawText.split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{')) ?? '{}';
+    const parsed = JSON.parse(lastJsonLine) as {
+      blocked_found?: number;
+      by_category?: Record<string, number>;
+      arms?: string[];
+    };
+    const db = openDb();
+    try {
+      db.prepare(`
+        UPDATE distributed_arms
+        SET state = 'queued', error = '', updated_at = ?
+        WHERE batch_id = ? AND state = 'blocked'
+      `).run(new Date().toISOString(), batchId);
+    } finally {
+      db.close();
+    }
+    const syncRes = await syncCpuBatchFromServer(batchId);
+    const armsList = parsed.arms ?? [];
+    return {
+      ok: true,
+      batch_id: batchId,
+      blocked_found: Number(parsed.blocked_found ?? 0),
+      by_category: parsed.by_category ?? {},
+      gpu_arms: serverKey === 'gpu' ? armsList : [],
+      cpu_arms: serverKey === 'cpu' ? armsList : [],
+      pk_wait_arms: [],
+      gpu_session: null,
+      cpu_session: null,
+      synced_files: syncRes.synced_files,
+    };
+  }
   if (batchId !== 'v14_dyim_v3') {
     // Non-v14 batches: reset local SQLite blocked arms back to queued
     const db = openDb();
@@ -1769,4 +2223,815 @@ export async function repairBlockedBatch(batchInput?: unknown): Promise<RepairBl
 
 export async function syncV12FromCpuServer(): Promise<{ ok: true; synced_files: number }> {
   return syncCpuBatchFromServer('v12_dyim_v2');
+}
+
+/* ==================== v15 Live Deterministic Auto-Scheduler Policy & Per-GPU/CPU Process Telemetry ==================== */
+
+export type V15DispatchMode = 'auto' | 'manual' | 'cpu_only' | 'paused';
+
+export interface V15DispatchPolicy {
+  mode: V15DispatchMode;
+  allowed_gpus: number[];
+  blocked_gpus: number[];
+  shared_allow_gpus: number[];
+  allow_shared_other_user_gpus: boolean;
+  prefer_own_cards: boolean;
+  min_gpu_free_mib: number;
+  max_gpu_util_pct: number;
+  vram_per_worker_mib: number;
+  max_workers_per_gpu: number;
+  max_total_gpu_workers: number;
+  qmix_on_cpu: boolean;
+  cpu_fallback_enabled: boolean;
+  max_cpu_load_ratio: number;
+  max_cpu_workers: number;
+  updated_at?: string;
+  updated_by?: string;
+}
+
+export interface GpuProcessItem {
+  pid: number;
+  user: string;
+  is_self: boolean;
+  vram_mib: number;
+  cpu_pct: number;
+  elapsed: string;
+  tag: string;
+  cmd: string;
+}
+
+export interface GpuLiveCard {
+  index: number;
+  name: string;
+  used_mib: number;
+  free_mib: number;
+  total_mib: number;
+  util_pct: number;
+  temp_c: number | null;
+  self_procs: number;
+  other_procs: number;
+  other_users: string[];
+  usability: 'idle' | 'own_usable' | 'shared_usable' | 'busy' | 'blocked';
+  shared_approved: boolean;
+  usability_reason: string;
+  processes: GpuProcessItem[];
+}
+
+export interface CpuUserSummary {
+  user: string;
+  is_self: boolean;
+  procs: number;
+  cpu_pct: number;
+  mem_gib: number;
+}
+
+export interface CpuProcessItem {
+  pid: number;
+  user: string;
+  is_self: boolean;
+  cpu_pct: number;
+  mem_gib: number;
+  elapsed: string;
+  tag: string;
+  cmd: string;
+}
+
+export interface BatchQueueCounts {
+  ready_idle: number;
+  running: number;
+  completed: number;
+  total: number;
+}
+
+export interface ServerLiveTelemetry {
+  server_id: 'gpu' | 'cpu';
+  self_user: string;
+  checked_at: string;
+  v15_queue?: {
+    ready_idle: number;
+    running: number;
+    completed: number;
+    v14_done: number;
+  };
+  batch_queues?: Record<string, BatchQueueCounts>;
+  cpu: {
+    cores: number;
+    load1: number;
+    load5: number;
+    load15: number;
+    load_ratio: number;
+    mem_free_gib: number;
+    mem_total_gib: number;
+    by_user: CpuUserSummary[];
+    top_processes: CpuProcessItem[];
+    tmux_sessions: string[];
+  };
+  gpus: GpuLiveCard[];
+}
+
+export interface V15SchedulerDecision {
+  ts: string;
+  arm_key: string;
+  device: string;
+  gpu: number | null;
+  reason: string;
+}
+
+const DEFAULT_V15_POLICY: V15DispatchPolicy = {
+  mode: 'auto',
+  allowed_gpus: [0, 1, 2, 3, 4, 5, 6, 7],
+  blocked_gpus: [],
+  shared_allow_gpus: [],
+  allow_shared_other_user_gpus: true,
+  prefer_own_cards: false,
+  min_gpu_free_mib: 5000,
+  max_gpu_util_pct: 75,
+  vram_per_worker_mib: 900,
+  max_workers_per_gpu: 16,
+  max_total_gpu_workers: 16,
+  qmix_on_cpu: true,
+  cpu_fallback_enabled: true,
+  max_cpu_load_ratio: 1.75,
+  max_cpu_workers: 8,
+};
+
+function v15LocalPolicyPath(): string {
+  const roots = resolveHubRoots();
+  const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+  return join(sc2baRoot, 'hrl_v2', 'runs', 'v15_anneal_eval', 'v15_dispatch_policy.json');
+}
+
+function v15LocalDecisionsPath(): string {
+  const roots = resolveHubRoots();
+  const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+  return join(sc2baRoot, 'hrl_v2', 'runs', 'v15_anneal_eval', 'v15_scheduler_decisions.jsonl');
+}
+
+function normalizeGpuIndexList(raw: unknown, fallback: number[]): number[] {
+  if (!Array.isArray(raw)) return [...fallback];
+  const nums = raw
+    .map((x) => Number(x))
+    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 15);
+  return [...new Set(nums)].sort((a, b) => a - b);
+}
+
+export function normalizeV15Policy(raw: Record<string, unknown> | null | undefined, base: V15DispatchPolicy = DEFAULT_V15_POLICY): V15DispatchPolicy {
+  const src = raw ?? {};
+  const modeRaw = src.mode;
+  const mode: V15DispatchMode = modeRaw === 'manual' || modeRaw === 'cpu_only' || modeRaw === 'paused' || modeRaw === 'auto'
+    ? modeRaw
+    : base.mode;
+  const clampInt = (v: unknown, def: number, lo: number, hi: number) => {
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
+  };
+  const clampFloat = (v: unknown, def: number, lo: number, hi: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(Math.max(lo, Math.min(hi, n)) * 100) / 100 : def;
+  };
+  return {
+    mode,
+    allowed_gpus: normalizeGpuIndexList(src.allowed_gpus, base.allowed_gpus),
+    blocked_gpus: normalizeGpuIndexList(src.blocked_gpus, base.blocked_gpus),
+    shared_allow_gpus: normalizeGpuIndexList(src.shared_allow_gpus, base.shared_allow_gpus),
+    allow_shared_other_user_gpus: typeof src.allow_shared_other_user_gpus === 'boolean' ? src.allow_shared_other_user_gpus : base.allow_shared_other_user_gpus,
+    prefer_own_cards: typeof src.prefer_own_cards === 'boolean' ? src.prefer_own_cards : base.prefer_own_cards,
+    min_gpu_free_mib: clampInt(src.min_gpu_free_mib, base.min_gpu_free_mib, 1500, 22000),
+    max_gpu_util_pct: clampInt(src.max_gpu_util_pct, base.max_gpu_util_pct, 10, 100),
+    vram_per_worker_mib: clampInt(src.vram_per_worker_mib, base.vram_per_worker_mib, 400, 8000),
+    max_workers_per_gpu: clampInt(src.max_workers_per_gpu, base.max_workers_per_gpu, 1, 32),
+    max_total_gpu_workers: clampInt(src.max_total_gpu_workers, base.max_total_gpu_workers, 1, 64),
+    qmix_on_cpu: typeof src.qmix_on_cpu === 'boolean' ? src.qmix_on_cpu : base.qmix_on_cpu,
+    cpu_fallback_enabled: typeof src.cpu_fallback_enabled === 'boolean' ? src.cpu_fallback_enabled : base.cpu_fallback_enabled,
+    max_cpu_load_ratio: clampFloat(src.max_cpu_load_ratio, base.max_cpu_load_ratio, 0.3, 4.0),
+    max_cpu_workers: clampInt(src.max_cpu_workers, base.max_cpu_workers, 0, 64),
+    updated_at: typeof src.updated_at === 'string' ? src.updated_at : base.updated_at,
+    updated_by: typeof src.updated_by === 'string' ? src.updated_by : base.updated_by,
+  };
+}
+
+export function readV15DispatchPolicy(): V15DispatchPolicy {
+  const raw = readJsonSafe<Record<string, unknown>>(v15LocalPolicyPath());
+  return normalizeV15Policy(raw);
+}
+
+export function readV15RecentDecisions(limit = 16): V15SchedulerDecision[] {
+  const p = v15LocalDecisionsPath();
+  if (!existsSync(p)) return [];
+  try {
+    const lines = readFileSync(p, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const out: V15SchedulerDecision[] = [];
+    for (const ln of lines.slice(-limit)) {
+      try {
+        const obj = JSON.parse(ln) as Partial<V15SchedulerDecision>;
+        if (obj.arm_key) {
+          out.push({
+            ts: String(obj.ts ?? ''),
+            arm_key: String(obj.arm_key),
+            device: String(obj.device ?? ''),
+            gpu: typeof obj.gpu === 'number' ? obj.gpu : null,
+            reason: String(obj.reason ?? ''),
+          });
+        }
+      } catch {
+        // ignore malformed line
+      }
+    }
+    return out.reverse();
+  } catch {
+    return [];
+  }
+}
+
+function classifyGpuUsability(
+  gpu: Omit<GpuLiveCard, 'usability' | 'shared_approved' | 'usability_reason'>,
+  policy: V15DispatchPolicy,
+): { usability: GpuLiveCard['usability']; shared_approved: boolean; usability_reason: string } {
+  const allowed = policy.allowed_gpus.includes(gpu.index);
+  const blocked = policy.blocked_gpus.includes(gpu.index);
+  const sharedApproved = policy.allow_shared_other_user_gpus || policy.shared_allow_gpus.includes(gpu.index);
+
+  if (!allowed || blocked) {
+    return {
+      usability: 'blocked',
+      shared_approved: sharedApproved,
+      usability_reason: '已从自动派发中禁用（仍可在下方人工指定派发）',
+    };
+  }
+  if (gpu.other_procs === 0 && gpu.used_mib < 500 && gpu.util_pct <= 10) {
+    return {
+      usability: 'idle',
+      shared_approved: true,
+      usability_reason: `完全空闲 · 余 ${(gpu.free_mib / 1024).toFixed(1)} GiB · 自动优先均衡派发`,
+    };
+  }
+  if (gpu.other_procs === 0) {
+    if (gpu.free_mib >= policy.min_gpu_free_mib) {
+      return {
+        usability: 'own_usable',
+        shared_approved: true,
+        usability_reason: `本人任务卡 (${gpu.self_procs} 进程) · 余 ${(gpu.free_mib / 1024).toFixed(1)} GiB · 无人工满载限制，按显存与算力均衡选卡`,
+      };
+    }
+    return {
+      usability: 'busy',
+      shared_approved: true,
+      usability_reason: `本人卡显存余量 ${(gpu.free_mib / 1024).toFixed(1)} GiB < 保护线 ${(policy.min_gpu_free_mib / 1024).toFixed(1)} GiB → 暂不自动追加`,
+    };
+  }
+  // Other users are present on this GPU
+  const freeOk = gpu.free_mib >= policy.min_gpu_free_mib;
+  const utilOk = gpu.util_pct <= policy.max_gpu_util_pct;
+  if (freeOk && utilOk) {
+    return {
+      usability: 'shared_usable',
+      shared_approved: sharedApproved,
+      usability_reason: sharedApproved
+        ? `共享可用 · 余 ${(gpu.free_mib / 1024).toFixed(1)} GiB · 算力 ${gpu.util_pct}% ≤ ${policy.max_gpu_util_pct}% (${gpu.other_users.join(', ')})`
+        : `余量充裕（余 ${(gpu.free_mib / 1024).toFixed(1)} GiB · 算力 ${gpu.util_pct}%），开启「允许共享他用户低算力卡」或直接人工派发即可使用`,
+    };
+  }
+  const why = !freeOk && !utilOk
+    ? `显存仅余 ${(gpu.free_mib / 1024).toFixed(1)} GiB 且算力 ${gpu.util_pct}%`
+    : !freeOk
+      ? `显存仅余 ${(gpu.free_mib / 1024).toFixed(1)} GiB < ${(policy.min_gpu_free_mib / 1024).toFixed(1)} GiB`
+      : `他用户算力 ${gpu.util_pct}% > 上限 ${policy.max_gpu_util_pct}%`;
+  return {
+    usability: 'busy',
+    shared_approved: sharedApproved,
+    usability_reason: `${why}（${gpu.other_users.join(', ')}）→ 自动避让`,
+  };
+}
+
+export async function probeServerLiveTelemetry(
+  serverId: 'gpu' | 'cpu' = 'gpu',
+  policyInput?: V15DispatchPolicy,
+  sampleSource: PerfSampleSource = 'hot',
+  historyHours: number = 12,
+): Promise<{
+  telemetry: ServerLiveTelemetry;
+  policy: V15DispatchPolicy;
+  recent_decisions: V15SchedulerDecision[];
+  perf_history: ServerPerfHistoryPayload;
+}> {
+  const resolved = resolveSshTarget(serverId);
+  if (!resolved) throw new Error(`未找到已注册的 ${serverId.toUpperCase()} 服务器 SSH 配置。`);
+
+  const script = [
+    'import getpass, json, os, pwd, re, subprocess',
+    'from datetime import datetime, timezone',
+    'self_user = getpass.getuser()',
+    'cores = max(1, os.cpu_count() or 1)',
+    'try:',
+    '    l1, l5, l15 = os.getloadavg()',
+    'except Exception:',
+    '    l1 = l5 = l15 = 0.0',
+    'mem_free = mem_tot = 0.0',
+    'try:',
+    '    for ln in open("/proc/meminfo", encoding="utf-8"):',
+    '        if ln.startswith("MemTotal:"): mem_tot = int(ln.split()[1]) / 1048576.0',
+    '        elif ln.startswith("MemAvailable:"): mem_free = int(ln.split()[1]) / 1048576.0',
+    'except Exception:',
+    '    pass',
+    'def tag_cmd(cmd):',
+    '    if "v17_custom_formations" in cmd or "v17_distributed" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v17 " + (m.group(1) if m else "runner")',
+    '    if "v16_pymarl_baselines" in cmd or "v16_distributed" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v16 " + (m.group(1) if m else "runner")',
+    '    if "v15_anneal_eval" in cmd or "v15_distributed" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v15 " + (m.group(1) if m else "runner")',
+    '    if "v14_dyim_v3" in cmd or "v14_distributed" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v14 " + (m.group(1) if m else "runner")',
+    '    if "SC2_x64" in cmd:',
+    '        return "SC2_x64 仿真器"',
+    '    if "jupyter" in cmd or "ipykernel" in cmd:',
+    '        return "Jupyter / Notebook"',
+    '    if "gpu_hold.py" in cmd:',
+    '        return "WNC GPU 预占"',
+    '    parts = cmd.split()',
+    '    for tok in parts:',
+    '        if tok.endswith(".py"):',
+    '            return os.path.basename(tok)',
+    '    return os.path.basename(parts[0]) if parts else "proc"',
+    'ps_map = {}',
+    'by_user = {}',
+    'top_procs = []',
+    'try:',
+    '    ps_out = subprocess.check_output(["ps", "-eo", "pid=,user:32=,pcpu=,rss=,etime=,args="], text=True, timeout=8)',
+    '    for ln in ps_out.splitlines():',
+    '        m = re.match(r"^\\s*(\\d+)\\s+(\\S+)\\s+([\\d.]+)\\s+(\\d+)\\s+(\\S+)\\s+(.*)$", ln)',
+    '        if not m: continue',
+    '        pid, user, pcpu, rss_kb, etime, args = int(m.group(1)), m.group(2), float(m.group(3)), int(m.group(4)), m.group(5), m.group(6).strip()',
+    '        mem_g = rss_kb / 1048576.0',
+    '        ps_map[pid] = (user, pcpu, mem_g, etime, args)',
+    '        if pcpu >= 1.0 or mem_g >= 0.5:',
+    '            u = by_user.setdefault(user, {"user": user, "is_self": user == self_user, "procs": 0, "cpu_pct": 0.0, "mem_gib": 0.0})',
+    '            u["procs"] += 1',
+    '            u["cpu_pct"] += pcpu',
+    '            u["mem_gib"] += mem_g',
+    '        if pcpu >= 8.0:',
+    '            top_procs.append({"pid": pid, "user": user, "is_self": user == self_user, "cpu_pct": round(pcpu, 1), "mem_gib": round(mem_g, 2), "elapsed": etime, "tag": tag_cmd(args), "cmd": args[:220]})',
+    'except Exception:',
+    '    pass',
+    'by_user_list = sorted(by_user.values(), key=lambda x: x["cpu_pct"], reverse=True)[:10]',
+    'for u in by_user_list:',
+    '    u["cpu_pct"] = round(u["cpu_pct"], 1)',
+    '    u["mem_gib"] = round(u["mem_gib"], 2)',
+    'top_procs.sort(key=lambda x: x["cpu_pct"], reverse=True)',
+    'top_procs = top_procs[:14]',
+    'tmux_list = []',
+    'try:',
+    '    tmux_list = [ln.split(":")[0].strip() for ln in subprocess.check_output(["tmux", "ls"], text=True, stderr=subprocess.DEVNULL, timeout=4).splitlines() if ln.strip()]',
+    'except Exception:',
+    '    pass',
+    'gpus = []',
+    'uuid_map = {}',
+    'try:',
+    '    g_out = subprocess.check_output(["nvidia-smi", "--query-gpu=index,uuid,name,memory.used,memory.free,memory.total,utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"], text=True, timeout=6)',
+    '    for ln in g_out.strip().splitlines():',
+    '        p = [x.strip() for x in ln.split(",")]',
+    '        if len(p) < 8: continue',
+    '        idx = int(p[0])',
+    '        uuid_map[p[1]] = idx',
+    '        gpus.append({"index": idx, "name": p[2], "used_mib": int(float(p[3])), "free_mib": int(float(p[4])), "total_mib": int(float(p[5])), "util_pct": float(p[6]), "temp_c": int(float(p[7])) if p[7].replace(".","",1).isdigit() else None, "self_procs": 0, "other_procs": 0, "other_users": [], "processes": []})',
+    '    g_by_idx = {g["index"]: g for g in gpus}',
+    '    a_out = subprocess.check_output(["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,used_gpu_memory,process_name", "--format=csv,noheader,nounits"], text=True, timeout=6)',
+    '    for ln in a_out.strip().splitlines():',
+    '        if not ln.strip(): continue',
+    '        p = [x.strip() for x in ln.split(",", 3)]',
+    '        if len(p) < 3: continue',
+    '        gidx = uuid_map.get(p[0])',
+    '        if gidx is None or gidx not in g_by_idx: continue',
+    '        pid = int(p[1])',
+    '        vram = int(float(p[2])) if p[2].replace(".","",1).isdigit() else 0',
+    '        pname = p[3] if len(p) > 3 else ""',
+    '        if pid in ps_map:',
+    '            user, pcpu, _mg, etime, cmd = ps_map[pid]',
+    '        else:',
+    '            try:',
+    '                user = pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name',
+    '                cmd = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\\x00", b" ").decode("utf-8", "replace").strip()',
+    '            except Exception:',
+    '                user, cmd = "unknown", pname',
+    '            pcpu, etime = 0.0, "?"',
+    '        is_self = (user == self_user)',
+    '        g = g_by_idx[gidx]',
+    '        if is_self: g["self_procs"] += 1',
+    '        else:',
+    '            g["other_procs"] += 1',
+    '            if user not in g["other_users"]: g["other_users"].append(user)',
+    '        g["processes"].append({"pid": pid, "user": user, "is_self": is_self, "vram_mib": vram, "cpu_pct": round(pcpu, 1), "elapsed": etime, "tag": tag_cmd(cmd or pname), "cmd": (cmd or pname)[:220]})',
+    '    for g in gpus:',
+    '        g["processes"].sort(key=lambda x: (x["is_self"], -x["vram_mib"]))',
+    'except Exception:',
+    '    pass',
+    'remote_policy = None',
+    'for pp in ("/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/v17_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v16_pymarl_baselines/v16_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v15_anneal_eval/v15_dispatch_policy.json"):',
+    '    if os.path.isfile(pp):',
+    '        try:',
+    '            remote_policy = json.load(open(pp, encoding="utf-8"))',
+    '            break',
+    '        except Exception: pass',
+    'remote_decisions = []',
+    'for dp in ("/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/v17_scheduler_decisions.jsonl", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v16_pymarl_baselines/v16_scheduler_decisions.jsonl", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v15_anneal_eval/v15_scheduler_decisions.jsonl"):',
+    '    if os.path.isfile(dp):',
+    '        try:',
+    '            for ln in open(dp, encoding="utf-8").read().splitlines()[-12:]:',
+    '                if ln.strip(): remote_decisions.append(json.loads(ln))',
+    '        except Exception: pass',
+    'remote_decisions.sort(key=lambda x: str(x.get("ts", "")))',
+    'remote_decisions = remote_decisions[-16:]',
+    'v15_queue = None',
+    'batch_queues = {}',
+    'import time as _tm',
+    'now_ts = _tm.time()',
+    'def scan_batch_queue(b_id, mf_name, parent_arms=None):',
+    '    b_root = f"/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/{b_id}"',
+    '    mp_p = os.path.join(b_root, mf_name)',
+    '    if not os.path.isfile(mp_p): return None',
+    '    try:',
+    '        mdata = json.load(open(mp_p, encoding="utf-8"))',
+    '        groups = list(mdata.get("groups", []))',
+    '        if b_id == "v14_dyim_v3":',
+    '            ext_p = os.path.join(b_root, "v14_ext_queue_manifest.json")',
+    '            if os.path.isfile(ext_p):',
+    '                seen = set()',
+    '                for g in groups:',
+    '                    for m in g.get("methods", []): seen.add(f"{g.get(\'scenario\')}/{g.get(\'regime\')}/{m}/seed_{g.get(\'seed\')}")',
+    '                for g in json.load(open(ext_p, encoding="utf-8")).get("groups", []):',
+    '                    fm = [m for m in g.get("methods", []) if f"{g.get(\'scenario\')}/{g.get(\'regime\')}/{m}/seed_{g.get(\'seed\')}" not in seen]',
+    '                    if fm: groups.append({**g, "methods": fm})',
+    '        arms_d = os.path.join(b_root, "arms")',
+    '        q_done = q_run = q_ready = q_tot = q_parent = 0',
+    '        p01_tot = p01_done = 0',
+    '        if b_id == "v17_custom_formations":',
+    '            for g in groups:',
+    '                prio = int(g.get("priority", (g.get("spec") or {}).get("priority", 1)))',
+    '                if prio <= 1:',
+    '                    methods = g.get("methods") or ([g["spec"]["method"]] if isinstance(g.get("spec"), dict) and "method" in g["spec"] else [])',
+    '                    sc = g.get("scenario") or (g.get("spec") or {}).get("scenario", "")',
+    '                    rg = g.get("regime") or (g.get("spec") or {}).get("regime", "")',
+    '                    sd = g.get("seed") or (g.get("spec") or {}).get("seed", 101)',
+    '                    for m in methods:',
+    '                        p01_tot += 1',
+    '                        if os.path.isfile(os.path.join(arms_d, sc, rg, m, f"seed_{sd}", "done.json")): p01_done += 1',
+    '        v17_p2_unlocked = (b_id != "v17_custom_formations") or (p01_tot == 0) or ((p01_tot - p01_done) <= int(p01_tot * float(mdata.get("p2_unlock_remaining_frac", 0.05)) + 1e-9))',
+    '        for g in groups:',
+    '            prio = int(g.get("priority", (g.get("spec") or {}).get("priority", 1)))',
+    '            methods = g.get("methods") or ([g["spec"]["method"]] if isinstance(g.get("spec"), dict) and "method" in g["spec"] else [])',
+    '            sc = g.get("scenario") or (g.get("spec") or {}).get("scenario", "")',
+    '            rg = g.get("regime") or (g.get("spec") or {}).get("regime", "")',
+    '            sd = g.get("seed") or (g.get("spec") or {}).get("seed", 101)',
+    '            for m in methods:',
+    '                q_tot += 1',
+    '                rel = os.path.join(sc, rg, m, f"seed_{sd}")',
+    '                ad = os.path.join(arms_d, rel)',
+    '                if os.path.isfile(os.path.join(ad, "done.json")):',
+    '                    q_done += 1',
+    '                    q_parent += 1',
+    '                    continue',
+    '                if b_id == "v17_custom_formations" and prio >= 2 and not v17_p2_unlocked:',
+    '                    continue',
+    '                if parent_arms is not None and not os.path.isfile(os.path.join(parent_arms, rel, "done.json")):',
+    '                    continue',
+    '                q_parent += 1',
+    '                is_run = False',
+    '                st_p = os.path.join(ad, "status.json")',
+    '                if os.path.isfile(st_p):',
+    '                    try:',
+    '                        if json.load(open(st_p, encoding="utf-8")).get("state") == "running" and (now_ts - os.path.getmtime(st_p)) < 14400:',
+    '                            is_run = True',
+    '                    except Exception: pass',
+    '                lk_p = os.path.join(ad, ".claim.lock")',
+    '                if not is_run and os.path.isfile(lk_p) and (now_ts - os.path.getmtime(lk_p)) < 14400:',
+    '                    is_run = True',
+    '                if is_run: q_run += 1',
+    '                else: q_ready += 1',
+    '        return {"ready_idle": q_ready, "running": q_run, "completed": q_done, "total": q_tot, "parent_done": q_parent}',
+    '    except Exception:',
+    '        return None',
+    'q17 = scan_batch_queue("v17_custom_formations", "v17_queue_manifest.json", None)',
+    'if q17: batch_queues["v17_custom_formations"] = {k: q17[k] for k in ("ready_idle", "running", "completed", "total")}',
+    'q16 = scan_batch_queue("v16_pymarl_baselines", "v16_queue_manifest.json", None)',
+    'if q16: batch_queues["v16_pymarl_baselines"] = {k: q16[k] for k in ("ready_idle", "running", "completed", "total")}',
+    'q15 = scan_batch_queue("v15_anneal_eval", "v15_queue_manifest.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v14_dyim_v3/arms")',
+    'if q15:',
+    '    batch_queues["v15_anneal_eval"] = {k: q15[k] for k in ("ready_idle", "running", "completed", "total")}',
+    '    v15_queue = {"ready_idle": q15["ready_idle"], "running": q15["running"], "completed": q15["completed"], "v14_done": q15["parent_done"]}',
+    'q14 = scan_batch_queue("v14_dyim_v3", "v14_queue_manifest.json", None)',
+    'if q14: batch_queues["v14_dyim_v3"] = {k: q14[k] for k in ("ready_idle", "running", "completed", "total")}',
+    'print(json.dumps({"self_user": self_user, "checked_at": datetime.now(timezone.utc).isoformat(), "v15_queue": v15_queue, "batch_queues": batch_queues, "cpu": {"cores": cores, "load1": round(l1, 2), "load5": round(l5, 2), "load15": round(l15, 2), "load_ratio": round(l1 / cores, 3), "mem_free_gib": round(mem_free, 1), "mem_total_gib": round(mem_tot, 1), "by_user": by_user_list, "top_processes": top_procs, "tmux_sessions": tmux_list}, "gpus": gpus, "remote_policy": remote_policy, "remote_decisions": list(reversed(remote_decisions))}, ensure_ascii=False))',
+    '',
+  ].join('\n');
+
+  const rawBuf = resolved.kind === 'password'
+    ? await passwordSshBuffer(resolved.server, 'python3 -', script, { timeoutMs: 25_000, maxBytes: 4 * 1024 * 1024 })
+    : await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, serverId);
+
+  const rawText = rawBuf.toString('utf8').trim();
+  const lastJsonLine = rawText.split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{')) ?? '{}';
+  const parsed = JSON.parse(lastJsonLine) as {
+    self_user?: string;
+    checked_at?: string;
+    v15_queue?: ServerLiveTelemetry['v15_queue'];
+    batch_queues?: Record<string, BatchQueueCounts>;
+    cpu?: ServerLiveTelemetry['cpu'];
+    gpus?: Omit<GpuLiveCard, 'usability' | 'shared_approved' | 'usability_reason'>[];
+    remote_policy?: Record<string, unknown> | null;
+    remote_decisions?: V15SchedulerDecision[];
+  };
+
+  const policy = policyInput ?? (parsed.remote_policy ? normalizeV15Policy(parsed.remote_policy) : readV15DispatchPolicy());
+  if (parsed.remote_policy) {
+    try {
+      const lp = v15LocalPolicyPath();
+      mkdirSync(join(lp, '..'), { recursive: true });
+      writeFileSync(lp, JSON.stringify(policy, null, 2) + '\n', 'utf8');
+    } catch {
+      // ignore local cache write issue
+    }
+  }
+
+  const gpus: GpuLiveCard[] = (parsed.gpus ?? []).map((g) => ({
+    ...g,
+    ...classifyGpuUsability(g, policy),
+  }));
+
+  const telemetry: ServerLiveTelemetry = {
+    server_id: serverId,
+    self_user: parsed.self_user ?? 'unknown',
+    checked_at: parsed.checked_at ?? new Date().toISOString(),
+    ...(parsed.v15_queue ? { v15_queue: parsed.v15_queue } : {}),
+    ...(parsed.batch_queues ? { batch_queues: parsed.batch_queues } : {}),
+    cpu: parsed.cpu ?? {
+      cores: 1, load1: 0, load5: 0, load15: 0, load_ratio: 0,
+      mem_free_gib: 0, mem_total_gib: 0, by_user: [], top_processes: [], tmux_sessions: [],
+    },
+    gpus,
+  };
+  try {
+    recordPerfFromTelemetry(telemetry, sampleSource);
+  } catch {
+    // non-blocking performance history recording
+  }
+  const perf_history = readServerPerfHistory(serverId, historyHours);
+  const recentDecisions = parsed.remote_decisions?.length ? parsed.remote_decisions : readV15RecentDecisions(16);
+  return { telemetry, policy, recent_decisions: recentDecisions, perf_history };
+}
+
+export async function saveAndPushGlobalDispatchPolicy(
+  input: Record<string, unknown>,
+): Promise<{ ok: true; policy: V15DispatchPolicy; pushed_remote: boolean; remote_error?: string }> {
+  const current = readV15DispatchPolicy();
+  const next: V15DispatchPolicy = {
+    ...normalizeV15Policy(input, current),
+    updated_at: new Date().toISOString(),
+    updated_by: 'wnc-console',
+  };
+  const localPath = v15LocalPolicyPath();
+  mkdirSync(join(localPath, '..'), { recursive: true });
+  writeFileSync(localPath, JSON.stringify(next, null, 2) + '\n', 'utf8');
+
+  // Also mirror to local v16 & v17 policy paths
+  try {
+    const roots = resolveHubRoots();
+    const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+    for (const [bDir, pName] of [
+      ['v16_pymarl_baselines', 'v16_dispatch_policy.json'],
+      ['v17_custom_formations', 'v17_dispatch_policy.json'],
+    ]) {
+      const dstP = join(sc2baRoot, 'hrl_v2', 'runs', bDir, pName);
+      mkdirSync(join(dstP, '..'), { recursive: true });
+      writeFileSync(dstP, JSON.stringify(next, null, 2) + '\n', 'utf8');
+    }
+  } catch {
+    // ignore local mirror error
+  }
+
+  const targetSrv: 'gpu' | 'cpu' = input.server === 'cpu' ? 'cpu' : 'gpu';
+  const resolved = resolveSshTarget(targetSrv) ?? resolveSshTarget('gpu');
+  if (!resolved) {
+    return { ok: true, policy: next, pushed_remote: false, remote_error: '未找到服务器 SSH 配置，仅保存在本地。' };
+  }
+  const payloadB64 = Buffer.from(JSON.stringify(next, null, 2) + '\n', 'utf8').toString('base64');
+  const script = [
+    'import base64, os',
+    `raw = base64.b64decode("${payloadB64}")`,
+    'for p in ("/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v15_anneal_eval/v15_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v16_pymarl_baselines/v16_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/v17_dispatch_policy.json"):',
+    '    os.makedirs(os.path.dirname(p), exist_ok=True)',
+    '    tmp = p + ".tmp"',
+    '    open(tmp, "wb").write(raw)',
+    '    os.replace(tmp, p)',
+    'print("OK")',
+    '',
+  ].join('\n');
+  try {
+    if (resolved.kind === 'password') {
+      await passwordSshBuffer(resolved.server, 'python3 -', script, { timeoutMs: 25_000, maxBytes: 1024 * 1024 });
+    } else {
+      await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, targetSrv);
+    }
+    return { ok: true, policy: next, pushed_remote: true };
+  } catch (err) {
+    return {
+      ok: true,
+      policy: next,
+      pushed_remote: false,
+      remote_error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export const saveAndPushV15DispatchPolicy = saveAndPushGlobalDispatchPolicy;
+
+export async function launchGlobalAutoScheduler(
+  batchInput?: unknown,
+  workersInput?: unknown,
+  serverInput?: unknown,
+): Promise<{ ok: true; session: string; batch_id: DistributedBatchId; already_running: boolean }> {
+  const batchId = normalizeDistributedBatchId(batchInput ?? 'v16_pymarl_baselines');
+  const targetSrv: 'gpu' | 'cpu' = serverInput === 'cpu' ? 'cpu' : 'gpu';
+  const resolved = resolveSshTarget(targetSrv);
+  if (!resolved) throw new Error(`未找到 ${targetSrv.toUpperCase()} 服务器 SSH 配置。`);
+  const policy = readV15DispatchPolicy();
+  const workers = Math.max(2, Math.min(48, Math.round(Number(workersInput ?? (policy.max_total_gpu_workers + policy.max_cpu_workers)))));
+  const remoteBase = '/data/Share/Student/2020/BaiChunhui/SC2BA-Lab';
+
+  const isV17 = batchId === 'v17_custom_formations';
+  const isV16 = batchId === 'v16_pymarl_baselines';
+  const sess = isV17 ? 'v17_auto' : isV16 ? 'v16_auto' : 'v15_auto';
+  const resolvedBatch: DistributedBatchId = isV17 ? 'v17_custom_formations' : isV16 ? 'v16_pymarl_baselines' : 'v15_anneal_eval';
+  const remoteOut = `${remoteBase}/hrl_v2/runs/${resolvedBatch}`;
+  const modName = isV17 ? 'hrl_v2.v17_distributed' : isV16 ? 'hrl_v2.v16_distributed' : 'hrl_v2.v15_distributed';
+  const extraFlags = (isV17 || isV16)
+    ? (targetSrv === 'cpu' ? '--device cpu' : '--auto-schedule')
+    : `--auto-schedule --wait-v14 --v14-root ${remoteBase}/hrl_v2/runs/v14_dyim_v3`;
+  const dirFlag = targetSrv === 'cpu' ? 'backward' : 'forward';
+  const hostId = `${targetSrv}-server-${isV17 ? 'v17' : isV16 ? 'v16' : 'v15'}-auto`;
+
+  const script = [
+    'import subprocess',
+    `sess = "${sess}"`,
+    'exists = subprocess.run(["tmux", "has-session", "-t", sess], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0',
+    'if exists:',
+    '    print("ALREADY")',
+    'else:',
+    `    cmd = "cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m ${modName} run --direction ${dirFlag} --workers ${workers} ${extraFlags} --host-id ${hostId} --out-root ${remoteOut} --wnc-url \'\' 2>&1 | tee -a ${remoteBase}/deployment-logs/${sess}.log"`,
+    '    subprocess.run(["tmux", "new-session", "-d", "-s", sess, cmd], check=True)',
+    '    print("STARTED")',
+    '',
+  ].join('\n');
+  const rawBuf = resolved.kind === 'password'
+    ? await passwordSshBuffer(resolved.server, 'python3 -', script, { timeoutMs: 25_000, maxBytes: 1024 * 1024 })
+    : await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, targetSrv);
+  const txt = rawBuf.toString('utf8');
+  return { ok: true, session: sess, batch_id: resolvedBatch, already_running: txt.includes('ALREADY') };
+}
+
+export async function launchV15AutoScheduler(workersInput?: unknown): Promise<{ ok: true; session: string; already_running: boolean }> {
+  const res = await launchGlobalAutoScheduler('v15_anneal_eval', workersInput, 'gpu');
+  return { ok: true, session: res.session, already_running: res.already_running };
+}
+
+export async function dispatchGlobalManualBatch(input: Record<string, unknown>): Promise<{
+  ok: true;
+  batch_id: DistributedBatchId;
+  server: 'gpu' | 'cpu';
+  session: string;
+  target: string;
+  count: number;
+  concurrency: number;
+}> {
+  const batchId = normalizeDistributedBatchId(input.batch_id ?? 'v15_anneal_eval');
+  const rawServer = input.server === 'cpu' ? 'cpu' : 'gpu';
+
+  // Accept either `targets: string[]` (multi-card selection) or single `target: string`
+  const rawTargets: string[] = Array.isArray(input.targets)
+    ? input.targets.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
+    : [String(input.target ?? (rawServer === 'cpu' ? 'cpu' : 'gpu:4')).trim().toLowerCase()];
+
+  let serverId: 'gpu' | 'cpu' = rawServer;
+  let device: 'cuda' | 'cpu' = 'cuda';
+  const gpuIndices: number[] = [];
+
+  for (const tok of rawTargets) {
+    if (tok === 'cpu-server') {
+      serverId = 'cpu';
+      device = 'cpu';
+    } else if (tok === 'cpu') {
+      device = 'cpu';
+    } else {
+      const m = /^gpu[:_-]?(\d{1,2})$/.exec(tok) ?? /^(\d{1,2})$/.exec(tok);
+      if (m) {
+        const idx = Number(m[1]);
+        if (Number.isInteger(idx) && idx >= 0 && idx <= 15 && !gpuIndices.includes(idx)) {
+          gpuIndices.push(idx);
+        }
+      }
+    }
+  }
+  if (serverId === 'cpu') {
+    device = 'cpu';
+  } else if (gpuIndices.length > 0) {
+    device = 'cuda';
+  } else if (device !== 'cpu') {
+    throw new Error('请至少选择一张 GPU 卡（GPU 0~7）或 CPU 节点。');
+  }
+
+  const resolved = resolveSshTarget(serverId);
+  if (!resolved) throw new Error(`未找到 ${serverId.toUpperCase()} 服务器 SSH 配置，无法派发。`);
+
+  const countRaw = Math.round(Number(input.count ?? 8));
+  const count = Number.isFinite(countRaw) ? Math.max(1, Math.min(400, countRaw)) : 8;
+  const maxConcCap = serverId === 'cpu' ? 128 : device === 'cpu' ? 24 : Math.min(32, Math.max(12, gpuIndices.length * 10));
+  const defaultConc = Math.min(count, serverId === 'cpu' ? 64 : device === 'cpu' ? 12 : Math.min(maxConcCap, Math.max(8, gpuIndices.length * 8)));
+  const concRaw = input.concurrency !== undefined && input.concurrency !== '' ? Math.round(Number(input.concurrency)) : defaultConc;
+  const concurrency = Number.isFinite(concRaw) ? Math.max(1, Math.min(count, maxConcCap, concRaw)) : defaultConc;
+
+  const now = new Date();
+  const hhmmss = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0')).join('');
+  const shortBatch = batchId.split('_')[0];
+  const targetSlug = serverId === 'cpu' ? 'cpusrv' : device === 'cpu' ? 'cpu' : `gpu${gpuIndices.join('_')}`;
+  const session = `${shortBatch}_m_${targetSlug}_${hhmmss}`;
+  const hostId = serverId === 'cpu' ? 'cpu-server' : `gpu-server-${shortBatch}-m-${targetSlug}`;
+  const remoteBase = '/data/Share/Student/2020/BaiChunhui/SC2BA-Lab';
+
+  const dirFlag = serverId === 'cpu' ? 'backward' : 'forward';
+  let runnerCmd = '';
+  if (batchId === 'v17_custom_formations') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v17_custom_formations`;
+    const devFlags = device === 'cuda' ? `--device cuda --gpus ${gpuIndices.join(',')}` : '--device cpu';
+    runnerCmd = `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m hrl_v2.v17_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlags} --host-id ${hostId} --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v16_pymarl_baselines') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v16_pymarl_baselines`;
+    const devFlags = device === 'cuda' ? `--device cuda --gpus ${gpuIndices.join(',')}` : '--device cpu';
+    runnerCmd = `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m hrl_v2.v16_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlags} --host-id ${hostId} --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v15_anneal_eval') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v15_anneal_eval`;
+    const skipQmixOnGpu = input.skip_qmix_on_gpu === undefined ? true : Boolean(input.skip_qmix_on_gpu);
+    const devFlags = device === 'cuda'
+      ? `--device cuda --gpus ${gpuIndices.join(',')}${skipQmixOnGpu ? ' --skip-methods pymarl-qmix' : ' --qmix-on-cpu'}`
+      : '--device cpu';
+    runnerCmd = `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m hrl_v2.v15_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlags} --host-id ${hostId} --v14-root ${remoteBase}/hrl_v2/runs/v14_dyim_v3 --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v14_dyim_v3') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v14_dyim_v3`;
+    const devFlags = device === 'cuda' ? `--device cuda --gpus ${gpuIndices.join(',')}` : '--device cpu';
+    runnerCmd = `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m hrl_v2.v14_distributed run --direction ${dirFlag} --workers ${concurrency} ${devFlags} --host-id ${hostId} --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else {
+    throw new Error(`批次 ${batchId} 已归档或不支持在线派发，请选择 v16 / v15 / v14。`);
+  }
+
+  const script = [
+    'import subprocess, time',
+    `sess = "${session}"`,
+    `cmd = ${JSON.stringify(runnerCmd)}`,
+    'subprocess.run(["tmux", "new-session", "-d", "-s", sess, cmd], check=True)',
+    'time.sleep(1.5)',
+    'print("DISPATCHED:" + sess)',
+    '',
+  ].join('\n');
+
+  if (resolved.kind === 'password') {
+    await passwordSshBuffer(resolved.server, 'python3 -', script, { timeoutMs: 25_000, maxBytes: 1024 * 1024 });
+  } else {
+    await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, serverId);
+  }
+  invalidateVersionSummaryCache(batchId);
+
+  const targetLabel = serverId === 'cpu'
+    ? '独立 CPU 服务器'
+    : device === 'cpu'
+      ? 'GPU 服务器 CPU'
+      : gpuIndices.map((g) => `GPU ${g}`).join(' + ');
+
+  return {
+    ok: true,
+    batch_id: batchId,
+    server: serverId,
+    session,
+    target: targetLabel,
+    count,
+    concurrency,
+  };
+}
+
+export async function dispatchV15ManualBatch(input: Record<string, unknown>): Promise<{
+  ok: true;
+  session: string;
+  target: string;
+  count: number;
+  concurrency: number;
+}> {
+  const res = await dispatchGlobalManualBatch({ batch_id: 'v15_anneal_eval', ...input });
+  return {
+    ok: true,
+    session: res.session,
+    target: res.target,
+    count: res.count,
+    concurrency: res.concurrency,
+  };
 }

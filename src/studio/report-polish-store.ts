@@ -10,9 +10,14 @@ import { codexExperimentConversations } from './dispatch-db.ts';
 import { experimentProjects } from './experiment-console.ts';
 import { resolveHubRoots } from './experiment-hub.ts';
 
+export type WorkbenchStage = 'polish' | 'draft';
 export type PolishSourceId = string;
 export type PolishReviewStatus = 'pending' | 'editing' | 'done';
 export type PolishKeywordKind = 'issue' | 'term' | 'logic' | 'concise';
+
+export function normalizeWorkbenchStage(raw: unknown): WorkbenchStage {
+  return raw === 'draft' ? 'draft' : 'polish';
+}
 
 export interface PolishKeywordHighlight {
   phrase: string;
@@ -46,6 +51,7 @@ export interface PolishAttachment {
 
 export interface PolishProjectSummary {
   id: string;
+  stage: WorkbenchStage;
   title: string;
   description: string;
   report_dir: string;
@@ -109,6 +115,7 @@ export interface PolishRevisionMeta {
 }
 
 export interface PolishWorkbenchPayload {
+  stage: WorkbenchStage;
   project_id: string;
   report_id: string;
   title: string;
@@ -154,6 +161,15 @@ const KNOWN_VARIANT_SPECS: { id: string; defaultName: string }[] = [
   { id: 'academic-humanizer', defaultName: '学术自然度润色 (academic-humanizer)' },
 ];
 
+const KNOWN_DRAFT_VARIANT_SPECS: { id: string; defaultName: string }[] = [
+  { id: 'research-paper-writing', defaultName: '彭思达写作 · 结构与贡献合一 (research-paper-writing)' },
+  { id: 'ml-paper-writing', defaultName: 'ML 顶会叙事 · Farquhar & 读者预期 (ml-paper-writing)' },
+  { id: 'academic-paper', defaultName: '学术全流写作 · 风格校准 (academic-paper)' },
+  { id: 'scientific-writing', defaultName: '严谨科学写作 · 主张-证据绑定 (scientific-writing)' },
+  { id: 'sciwrite', defaultName: 'SciWrite 6 遍精简审校 (sciwrite)' },
+  { id: 'oral-paper-skill', defaultName: '顶会 Oral 句群推进与钩子 (oral-paper-skill)' },
+];
+
 function stripBalancedMacro(src: string, cmd: string): string {
   const needle = `\\${cmd}{`;
   let out = '';
@@ -191,11 +207,12 @@ function stripBalancedMacro(src: string, cmd: string): string {
 
 export function texToReadable(tex: string): string {
   let s = tex ?? '';
+  s = s.replace(/\\noindent\s*/g, '');
   s = s.replace(/\\IEEEPARstart\{([^{}]*)\}\{([^{}]*)\}/g, '$1$2');
   s = s.replace(/\\textbf\{\\color\{[^}]*\}([^}]*)\}/g, '$1');
   s = stripBalancedMacro(s, 'rev');
   for (let i = 0; i < 3; i++) {
-    s = s.replace(/\\textcolor\{blue\}\{([^{}]*)\}/g, '$1');
+    s = s.replace(/\\textcolor\{(?:blue|red|cRed|cGreen)\}\{([^{}]*)\}/g, '$1');
     s = s.replace(/\\textbf\{([^{}]*)\}/g, '$1');
     s = s.replace(/\\emph\{([^{}]*)\}/g, '$1');
   }
@@ -277,6 +294,26 @@ export function texToReadable(tex: string): string {
     'sec:setup': 'IV',
     'sec:results': 'V',
     'sec:conclusion': 'VI',
+    'fig:evolution': '1',
+    'fig:arch_overall': '2',
+    'fig:mod_atif_dual': '3',
+    'fig:mod_vq_cls': '4',
+    'fig:mm6_curves_box': '5',
+    'fig:smac_curves_box': '6',
+    'fig:pk_and_mech': '7',
+    'fig:running_queues': '8',
+    'tab:master_19': '1',
+    'tab:running_v14': '2',
+    'tab:running_v15': '3',
+    'eq:atif': '1',
+    'eq:engage_attn': '2',
+    'eq:bisim': '3',
+    'eq:cls5d': '4',
+    'eq:film': '5',
+    'fig:mm8_im': '3',
+    'fig:pk_5x5': '7',
+    'sec:experiments': 'III',
+    'eq:cross_attn': '2',
   };
   s = s.replace(/\\eqref\{([^}]+)\}/g, (_, key: string) => `(${refMap[key] ?? key})`);
   s = s.replace(/\\ref\{([^}]+)\}/g, (_, key: string) => refMap[key] ?? key);
@@ -285,6 +322,7 @@ export function texToReadable(tex: string): string {
 
 interface RegisteredProjectRow {
   id: string;
+  stage: WorkbenchStage;
   title: string;
   description: string;
   report_dir: string;
@@ -337,6 +375,7 @@ function defaultProjectRow(): RegisteredProjectRow {
   ];
   return {
     id: DEFAULT_POLISH_PROJECT_ID,
+    stage: 'polish',
     title: 'HRL-IMCBS 状态编码改进与 SC2BA 进展汇报 (2026-11-27)',
     description: '39 个固定 LaTeX 段落槽位，接入 zh-academic-paraphraser / anti-defensive-writing / academic-humanizer 三版润色与零大模型本地编译。',
     report_dir: reportDir,
@@ -357,6 +396,7 @@ function openRegistryDb(): DatabaseSync {
     PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS polish_projects (
       id TEXT PRIMARY KEY,
+      stage TEXT NOT NULL DEFAULT 'polish' CHECK (stage IN ('polish', 'draft')),
       title TEXT NOT NULL,
       description TEXT NOT NULL,
       report_dir TEXT NOT NULL,
@@ -368,13 +408,18 @@ function openRegistryDb(): DatabaseSync {
       updated_at TEXT NOT NULL
     ) STRICT;
   `);
+  const cols = db.prepare('PRAGMA table_info(polish_projects)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'stage')) {
+    db.exec("ALTER TABLE polish_projects ADD COLUMN stage TEXT NOT NULL DEFAULT 'polish'");
+  }
   const seed = defaultProjectRow();
   db.prepare(`
     INSERT OR IGNORE INTO polish_projects
-      (id, title, description, report_dir, workbench_dir, final_tex_name, final_pdf_name, attachments_json, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (id, stage, title, description, report_dir, workbench_dir, final_tex_name, final_pdf_name, attachments_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     seed.id,
+    seed.stage,
     seed.title,
     seed.description,
     seed.report_dir,
@@ -425,13 +470,31 @@ function sanitizeAttachments(items: unknown): PolishAttachment[] {
   return out;
 }
 
-function getProjectRow(projectId?: string | null): RegisteredProjectRow {
-  const id = (projectId ?? '').trim() || DEFAULT_POLISH_PROJECT_ID;
+function getProjectRow(projectId?: string | null, stage?: WorkbenchStage): RegisteredProjectRow {
+  const row = findProjectRow(projectId, stage);
+  if (row) return row;
+  throw new Error(stage === 'draft' ? '当前尚无初稿整理项目，请先新建初稿项目。' : `未找到工作台项目：${projectId ?? ''}`);
+}
+
+function findProjectRow(projectId?: string | null, stage?: WorkbenchStage): RegisteredProjectRow | null {
+  const id = (projectId ?? '').trim();
   const db = openRegistryDb();
   try {
+    if (!id) {
+      if (stage) {
+        const latestByStage = db.prepare('SELECT * FROM polish_projects WHERE stage = ? ORDER BY updated_at DESC LIMIT 1')
+          .get(stage) as RegisteredProjectRow | undefined;
+        if (latestByStage) return { ...latestByStage, stage: normalizeWorkbenchStage(latestByStage.stage) };
+        return stage === 'draft' ? null : defaultProjectRow();
+      }
+      const latest = db.prepare("SELECT * FROM polish_projects WHERE stage = 'polish' ORDER BY updated_at DESC LIMIT 1")
+        .get() as RegisteredProjectRow | undefined;
+      if (latest) return { ...latest, stage: normalizeWorkbenchStage(latest.stage) };
+      return defaultProjectRow();
+    }
     const hit = db.prepare('SELECT * FROM polish_projects WHERE id = ?').get(id) as RegisteredProjectRow | undefined;
-    if (hit) return hit;
-    if (id !== DEFAULT_POLISH_PROJECT_ID) throw new Error(`未找到润色项目：${id}`);
+    if (hit) return { ...hit, stage: normalizeWorkbenchStage(hit.stage) };
+    if (id !== DEFAULT_POLISH_PROJECT_ID) throw new Error(`未找到稿件工作台项目：${id}`);
     return defaultProjectRow();
   } finally {
     db.close();
@@ -511,9 +574,10 @@ function readSource(slotsSourcePath: string, fallbackId: string, fallbackTitle: 
   }
 }
 
-function readVariants(variantsDir: string, includeDefaultPlaceholders: boolean): { order: string[]; variants: Record<string, PolishVariantPack> } {
+function readVariants(variantsDir: string, includeDefaultPlaceholders: boolean, stage: WorkbenchStage = 'polish'): { order: string[]; variants: Record<string, PolishVariantPack> } {
   const out: Record<string, PolishVariantPack> = {};
-  const knownById = new Map(KNOWN_VARIANT_SPECS.map((s) => [s.id, s]));
+  const primarySpecs = stage === 'draft' ? KNOWN_DRAFT_VARIANT_SPECS : KNOWN_VARIANT_SPECS;
+  const knownById = new Map([...KNOWN_VARIANT_SPECS, ...KNOWN_DRAFT_VARIANT_SPECS].map((s) => [s.id, s]));
   const discovered: string[] = [];
 
   if (existsSync(variantsDir)) {
@@ -528,9 +592,9 @@ function readVariants(variantsDir: string, includeDefaultPlaceholders: boolean):
 
   const orderedIds: string[] = [];
   if (includeDefaultPlaceholders) {
-    for (const spec of KNOWN_VARIANT_SPECS) orderedIds.push(spec.id);
+    for (const spec of primarySpecs) orderedIds.push(spec.id);
   } else {
-    for (const spec of KNOWN_VARIANT_SPECS) {
+    for (const spec of primarySpecs) {
       if (discovered.includes(spec.id)) orderedIds.push(spec.id);
     }
   }
@@ -545,7 +609,7 @@ function readVariants(variantsDir: string, includeDefaultPlaceholders: boolean):
       out[id] = {
         skill_id: id,
         skill_name: defaultName,
-        summary: '等待外部大模型任务写入润色 JSON。',
+        summary: stage === 'draft' ? '等待外部大模型写作 Skill 写入初稿 JSON。' : '等待外部大模型任务写入润色 JSON。',
         available: false,
         slots: {},
       };
@@ -749,17 +813,21 @@ function assembleDeterministicTex(
   );
 }
 
-export function listPolishProjects(): PolishProjectSummary[] {
+export function listPolishProjects(stage?: WorkbenchStage): PolishProjectSummary[] {
   const db = openRegistryDb();
   try {
-    const rows = db.prepare('SELECT * FROM polish_projects ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, updated_at DESC').all(DEFAULT_POLISH_PROJECT_ID) as unknown as RegisteredProjectRow[];
+    const rows = (stage
+      ? db.prepare('SELECT * FROM polish_projects WHERE stage = ? ORDER BY updated_at DESC').all(stage)
+      : db.prepare('SELECT * FROM polish_projects ORDER BY updated_at DESC').all()) as unknown as RegisteredProjectRow[];
     return rows.map((row) => {
+      const rowStage = normalizeWorkbenchStage(row.stage);
       const paths = resolveProjectPaths(row);
       const src = readSource(paths.slotsSource, row.id, row.title);
-      const { variants } = readVariants(paths.variantsDir, false);
+      const { variants } = readVariants(paths.variantsDir, false, rowStage);
       const availVariants = Object.values(variants).filter((v) => v.available).length;
       return {
         id: row.id,
+        stage: rowStage,
         title: row.title,
         description: row.description,
         report_dir: row.report_dir,
@@ -787,21 +855,27 @@ export function readPolishPlatformCatalog(): PolishPlatformCatalog {
 
 export function createPolishProject(input: {
   id?: string;
+  stage?: WorkbenchStage;
   title?: string;
   description?: string;
   report_dir?: string;
   final_tex_name?: string;
   attachments?: unknown;
 }): PolishWorkbenchPayload {
+  const stage = normalizeWorkbenchStage(input.stage);
   const title = String(input.title ?? '').trim().slice(0, 120);
-  if (!title) throw new Error('请输入稿件项目标题。');
+  if (!title) throw new Error(stage === 'draft' ? '请输入初稿整理项目标题。' : '请输入稿件项目标题。');
   const rawId = String(input.id ?? '').trim().toLowerCase();
-  const id = rawId || 'draft-' + randomUUID().slice(0, 8);
+  const id = rawId || (stage === 'draft' ? 'draft-' : 'polish-') + randomUUID().slice(0, 8);
   if (!PROJECT_ID_RE.test(id)) {
     throw new Error('项目 ID 仅允许小写字母、数字、连字符和下划线（2–64 位）。');
   }
-  const description = String(input.description ?? '').trim().slice(0, 400) || '等待外部大模型任务按接口写入段落槽位与多风格润色 JSON。';
-  let reportDir = join(contentDirectory(), 'polish-workbenches', id);
+  const description = String(input.description ?? '').trim().slice(0, 400) || (
+    stage === 'draft'
+      ? '初稿撰写整理项目：等待外部多 Skill（如 research-paper-writing / ml-paper-writing / sciwrite）写入写作提纲槽位与多版候选初稿 JSON。'
+      : '等待外部大模型任务按接口写入段落槽位与多风格润色 JSON。'
+  );
+  let reportDir = join(contentDirectory(), stage === 'draft' ? 'draft-workbenches' : 'polish-workbenches', id);
   if (typeof input.report_dir === 'string' && input.report_dir.trim()) {
     const customDir = input.report_dir.trim();
     if (!isAbsolute(customDir)) throw new Error('自定义本地目录必须是绝对路径。');
@@ -809,7 +883,9 @@ export function createPolishProject(input: {
   }
   const wbDir = join(reportDir, 'workbench');
   const rawTexName = String(input.final_tex_name ?? '').trim();
-  const safeTexName = rawTexName && /^[^<>:"/\\|?*\x00-\x1f]+\.tex$/i.test(rawTexName) ? rawTexName : `${id}_final.tex`;
+  const safeTexName = rawTexName && /^[^<>:"/\\|?*\x00-\x1f]+\.tex$/i.test(rawTexName)
+    ? rawTexName
+    : (stage === 'draft' ? `${id}_draft.tex` : `${id}_final.tex`);
   const safePdfName = safeTexName.replace(/\.tex$/i, '.pdf');
   const attachments = sanitizeAttachments(input.attachments);
   const now = new Date().toISOString();
@@ -830,13 +906,13 @@ export function createPolishProject(input: {
     }
     db.prepare(`
       INSERT INTO polish_projects
-        (id, title, description, report_dir, workbench_dir, final_tex_name, final_pdf_name, attachments_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, title, description, reportDir, wbDir, safeTexName, safePdfName, JSON.stringify(attachments), now, now);
+        (id, stage, title, description, report_dir, workbench_dir, final_tex_name, final_pdf_name, attachments_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, stage, title, description, reportDir, wbDir, safeTexName, safePdfName, JSON.stringify(attachments), now, now);
   } finally {
     db.close();
   }
-  return loadPolishWorkbench(id);
+  return loadPolishWorkbench(id, stage);
 }
 
 export function updatePolishProjectAttachments(projectId: string, attachmentsInput: unknown): PolishWorkbenchPayload {
@@ -1075,11 +1151,45 @@ export function readPolishOutputFile(projectId: string, kind: 'tex' | 'pdf'): { 
   };
 }
 
-export function loadPolishWorkbench(projectId?: string | null): PolishWorkbenchPayload {
-  const row = getProjectRow(projectId);
+export function loadPolishWorkbench(projectId?: string | null, requestedStage?: WorkbenchStage): PolishWorkbenchPayload {
+  const row = findProjectRow(projectId, requestedStage);
+  if (!row) {
+    const stage: WorkbenchStage = requestedStage ?? 'draft';
+    const rootDir = join(contentDirectory(), stage === 'draft' ? 'draft-workbenches' : 'polish-workbenches');
+    return {
+      stage,
+      project_id: '',
+      report_id: '',
+      title: stage === 'draft' ? '尚无初稿整理项目' : '尚无润色项目',
+      description: stage === 'draft'
+        ? '点击上方「+ 新建初稿」或由外部论文写作 Skill 通过接口创建初稿整理项目，即可逐段对比多 Skill 候选初稿并确定初稿定本。'
+        : '点击上方「+ 新建稿件」创建润色定稿项目。',
+      report_dir: rootDir,
+      workbench_dir: join(rootDir, '<project_id>', 'workbench'),
+      db_path: '',
+      template_exists: false,
+      compile_script_exists: false,
+      output_tex_path: '',
+      output_pdf_path: '',
+      output_tex_url: '',
+      output_pdf_url: '',
+      output_pdf_exists: false,
+      output_pdf_size_kb: 0,
+      output_pdf_mtime: null,
+      attachments: [],
+      projects: listPolishProjects(stage),
+      slots: [],
+      variant_order: [],
+      variants: {},
+      annotations: null,
+      state: {},
+      revisions: [],
+    };
+  }
+  const stage = normalizeWorkbenchStage(row.stage);
   const paths = resolveProjectPaths(row);
   const src = readSource(paths.slotsSource, row.id, row.title);
-  const { order: variantOrder, variants } = readVariants(paths.variantsDir, row.id === DEFAULT_POLISH_PROJECT_ID);
+  const { order: variantOrder, variants } = readVariants(paths.variantsDir, stage === 'polish' && row.id === DEFAULT_POLISH_PROJECT_ID, stage);
   const annotations = readAnnotations(paths.annotationsPath);
   const state: Record<string, PolishSlotState> = {};
   const revisions: PolishRevisionMeta[] = [];
@@ -1151,6 +1261,7 @@ export function loadPolishWorkbench(projectId?: string | null): PolishWorkbenchP
   const outputPdfUrl = `/studio/experiment-hub.json?action=polish-file&project=${encodedProject}&kind=pdf`;
 
   return {
+    stage,
     project_id: row.id,
     report_id: src.report_id,
     title: row.title || src.title,
@@ -1168,7 +1279,7 @@ export function loadPolishWorkbench(projectId?: string | null): PolishWorkbenchP
     output_pdf_size_kb: pdfSizeKb,
     output_pdf_mtime: pdfMtime,
     attachments: parseAttachments(row.attachments_json),
-    projects: listPolishProjects(),
+    projects: listPolishProjects(stage),
     slots: src.slots,
     variant_order: variantOrder,
     variants,
@@ -1176,6 +1287,81 @@ export function loadPolishWorkbench(projectId?: string | null): PolishWorkbenchP
     state,
     revisions,
   };
+}
+
+export function promoteDraftToPolish(
+  draftProjectId: string,
+  options: {
+    id?: string;
+    title?: string;
+    description?: string;
+    report_dir?: string;
+    final_tex_name?: string;
+  } = {},
+): PolishWorkbenchPayload {
+  const sourcePayload = loadPolishWorkbench(draftProjectId, 'draft');
+  if (!sourcePayload.project_id) throw new Error('未找到指定的初稿整理项目。');
+  if (sourcePayload.slots.length === 0) throw new Error('当前初稿项目尚无段落槽位，无法推入润色工作台。');
+
+  const sourceRow = getProjectRow(sourcePayload.project_id);
+  const sourcePaths = resolveProjectPaths(sourceRow);
+  const baseId = String(options.id ?? '').trim().toLowerCase()
+    || `${sourcePayload.project_id.replace(/-draft$/, '')}-polish`.slice(0, 56);
+  let targetId = PROJECT_ID_RE.test(baseId) ? baseId : `polish-${randomUUID().slice(0, 8)}`;
+
+  const reg = openRegistryDb();
+  try {
+    let suffix = 2;
+    while (reg.prepare('SELECT id FROM polish_projects WHERE id = ?').get(targetId)) {
+      targetId = `${baseId.slice(0, 58)}-${suffix}`;
+      suffix++;
+    }
+  } finally {
+    reg.close();
+  }
+
+  const title = String(options.title ?? '').trim() || `${sourcePayload.title} · 润色定稿`;
+  const description = String(options.description ?? '').trim()
+    || `由初稿整理项目「${sourcePayload.title}」(${sourcePayload.project_id}) 推进生成，当前共 ${sourcePayload.slots.length} 个初稿定本段落，等待多 Skill 润色。`;
+  const finalTexName = String(options.final_tex_name ?? '').trim()
+    || sourceRow.final_tex_name.replace(/_draft\.tex$/i, '_final.tex').replace(/\.tex$/i, '_polished.tex');
+
+  createPolishProject({
+    id: targetId,
+    stage: 'polish',
+    title,
+    description,
+    report_dir: options.report_dir,
+    final_tex_name: finalTexName,
+    attachments: sourcePayload.attachments,
+  });
+
+  const templateTex = existsSync(sourcePaths.templateTex)
+    ? readFileSync(sourcePaths.templateTex, 'utf8')
+    : undefined;
+
+  const promotedSlots = sourcePayload.slots.map((slot) => {
+    const st = sourcePayload.state[slot.id];
+    const finalTex = (st?.final_tex ?? slot.original_tex).trim();
+    const selSrc = st?.selected_source ?? 'original';
+    const zhFromVariant = selSrc !== 'original' ? sourcePayload.variants[selSrc]?.slots?.[slot.id]?.zh : undefined;
+    const origZh = zhFromVariant || slot.original_zh;
+    return {
+      id: slot.id,
+      section: slot.section,
+      label: slot.label,
+      kind: slot.kind,
+      original_tex: finalTex,
+      ...(origZh ? { original_zh: origZh } : {}),
+    };
+  });
+
+  const ingested = ingestPolishSlots(targetId, {
+    title,
+    template_tex: templateTex,
+    slots: promotedSlots,
+  });
+  return ingested.payload;
 }
 
 function summarizeSelections(stateMap: Record<string, PolishSlotState>): string {
@@ -1190,12 +1376,19 @@ function summarizeSelections(stateMap: Record<string, PolishSlotState>): string 
     else if (st.review_status === 'editing') editingCount++;
   }
   const labels: Record<string, string> = {
-    original: '原文',
+    original: '基准',
     'zh-academic-paraphraser': '降重',
     'anti-defensive-writing': '去防御',
     'anti-defensive-writing-en': '去防御(EN)',
     'academic-humanizer': '自然度',
     'ieee-journal-synthesis': 'IEEE综合',
+    'research-paper-writing': '彭思达写作',
+    'ml-paper-writing': 'ML顶会叙事',
+    'academic-paper': '学术全流',
+    'scientific-writing': '严谨实证',
+    sciwrite: 'SciWrite',
+    'sciwrite-humanizer': '斯坦福精简+去AI味',
+    'oral-paper-skill': 'Oral钩子',
   };
   const parts: string[] = [`已完成 ${doneCount}`];
   if (editingCount > 0) parts.push(`处理中 ${editingCount}`);

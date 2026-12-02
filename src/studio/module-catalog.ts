@@ -1,7 +1,7 @@
 import { activeBiweeklyPeriod, biweeklyPeriod, type BiweeklyPeriod } from '../data/biweekly.ts';
 import { categories, type TaskStats } from '../data/dispatch.ts';
 import { experimentPanelPath, experimentPanels, externalExperimentSites } from '../data/experiment-panels.ts';
-import { agencyScene, authorizationScene, biweeklyScene, cameraScene, companionScene, networkScene, panelScene, polishWorkbenchScene, roadmapScene, sceneHash } from '../data/interiors.ts';
+import { agencyScene, authorizationScene, biweeklyScene, cameraScene, companionScene, draftWorkbenchScene, networkScene, panelScene, polishWorkbenchScene, roadmapScene, sceneHash } from '../data/interiors.ts';
 import { formatReportTime, reportScopes, type ModuleCatalog, type ModuleReport, type RegisteredRoute, type ReportSection,
   type ReportSource, type RouteUpdate } from '../data/module-catalog.ts';
 import { repositorySectionsFor, sectionLabels } from '../data/repository-catalog.ts';
@@ -127,6 +127,7 @@ export function readModuleCatalog(): ModuleCatalog {
           }
           if (room.kind === 'module-catalog' || room.kind === 'skills' || room.kind === 'experiment-console' || room.kind === 'network' || room.kind === 'camera') fields.access = 'Local';
           if (room.kind === 'report-builder') Object.assign(fields, local, { nativeFormats: ['tex', 'pdf', 'png'] });
+          if (room.kind === 'draft-workbench') Object.assign(fields, local, { nativeFormats: ['tex', 'pdf'] });
           if (room.kind === 'polish-workbench') Object.assign(fields, local, { nativeFormats: ['tex', 'pdf'] });
           if (room.kind === 'experiment-console') fields.updated = stamp(lastRun('experiment-servers'), 'Saved server snapshot');
           if (room.kind === 'timeline') {
@@ -134,6 +135,9 @@ export function readModuleCatalog(): ModuleCatalog {
               stamp(room.entries[0] && room.entries[0].date + 'T00:00:00+08:00', 'Latest entry date');
           }
           add(roomId, room.title, '/' + roomId, 'Room', fields);
+          if (roomId === sceneHash(draftWorkbenchScene)) {
+            module('draft-workbench-standalone', roomId, 'Standalone wide-screen drafting workbench', '/experiment-panels/manuscript-draft-workbench/', local);
+          }
           if (roomId === sceneHash(polishWorkbenchScene)) {
             module('polish-workbench-standalone', roomId, 'Standalone wide-screen workbench', '/experiment-panels/report-polish-workbench/', local);
           }

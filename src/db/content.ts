@@ -4,13 +4,13 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dispatch, laboratoryPlaceholder, manuscript, places, type CityPlace } from '../data/world.ts';
 import { researchProjects } from '../data/research-projects.ts';
-import { authorizationScene, cameraScene, companionScene, constructionLabels, MAX_BASEMENT_FLOORS, moduleCatalogScene, networkScene, parseSceneHash, polishWorkbenchScene, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
+import { authorizationScene, cameraScene, companionScene, constructionLabels, draftWorkbenchScene, MAX_BASEMENT_FLOORS, moduleCatalogScene, networkScene, parseSceneHash, polishWorkbenchScene, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
 export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
 const mediaDirectory = () => join(contentDirectory(), 'photos');
 const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
-const citySchemaVersion = 24;
+const citySchemaVersion = 27;
 
 type RoomSeed = Omit<Room, 'entries' | 'stage'>;
 type FloorSeed = Omit<Floor, 'rooms' | 'stage'> & { rooms: RoomSeed[] };
@@ -519,6 +519,97 @@ function addStudioCameraRoomAndRenameNetworkFloor(db: DatabaseSync) {
   }
 }
 
+function addDraftWorkbenchFloor(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v25 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'authorization', 'panels', 'companion', 'biweekly', 'experiment-console', 'roadmaps', 'module-catalog', 'report-builder', 'draft-workbench', 'polish-workbench', 'network', 'camera')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v25 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v25 RENAME TO rooms;
+  `);
+
+  const hasDrafting = db.prepare('SELECT id FROM floors WHERE building_id = ? AND slug = ?')
+    .get(draftWorkbenchScene.building, 'drafting') as { id?: number } | undefined;
+  if (typeof hasDrafting?.id !== 'number') {
+    // Shift existing level >= 2 floors (e.g. polishing) down one level cleanly so drafting sits between planning (1) and polishing (3).
+    db.prepare('UPDATE floors SET level = -level - 1 WHERE building_id = ? AND level >= 2').run(draftWorkbenchScene.building);
+    db.prepare('UPDATE floors SET level = -level WHERE building_id = ? AND level < 0').run(draftWorkbenchScene.building);
+    db.prepare(`INSERT OR IGNORE INTO floors (building_id, slug, level, title, description, stage)
+      VALUES (?, 'drafting', 2, 'First-draft synthesis',
+        'Compare multi-skill first drafts, blend candidate sections against writing briefs, and assemble local TeX without an LLM.',
+        'construction')`)
+      .run(draftWorkbenchScene.building);
+  }
+
+  db.prepare(`INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+    SELECT f.id, 'workbench', COALESCE(MAX(r.position), -1) + 1, 'Drafting Workbench',
+      'Paragraph-by-paragraph multi-skill first-draft comparison, custom synthesis, resource mounting, and zero-LLM local TeX/PDF assembly.',
+      'record', 'draft-workbench', 'construction'
+    FROM floors f LEFT JOIN rooms r ON r.floor_id = f.id
+    WHERE f.building_id = ? AND f.slug = 'drafting' GROUP BY f.id`)
+    .run(draftWorkbenchScene.building);
+
+  db.prepare(`UPDATE buildings SET floor_count = MAX(floor_count, (SELECT COUNT(*) FROM floors WHERE building_id = ?)),
+    cards = ? WHERE id = ?`)
+    .run(draftWorkbenchScene.building, JSON.stringify(manuscript.cards), draftWorkbenchScene.building);
+}
+
+function mergeDraftingAndPolishingFloor(db: DatabaseSync) {
+  const buildingId = polishWorkbenchScene.building;
+  const draftingFloor = db.prepare("SELECT id, level FROM floors WHERE building_id = ? AND slug = 'drafting'")
+    .get(buildingId) as { id?: number; level?: number } | undefined;
+
+  if (typeof draftingFloor?.id === 'number') {
+    db.prepare("DELETE FROM rooms WHERE floor_id = ? AND workspace = 'draft-workbench'").run(draftingFloor.id);
+    const remaining = Number(db.prepare('SELECT COUNT(*) AS count FROM rooms WHERE floor_id = ?').get(draftingFloor.id)?.count ?? 0);
+    if (remaining === 0) {
+      const removedLevel = typeof draftingFloor.level === 'number' ? draftingFloor.level : 2;
+      db.prepare('DELETE FROM floors WHERE id = ?').run(draftingFloor.id);
+      db.prepare('UPDATE floors SET level = -(level - 1) WHERE building_id = ? AND level > ?').run(buildingId, removedLevel);
+      db.prepare('UPDATE floors SET level = -level WHERE building_id = ? AND level < 0').run(buildingId);
+    }
+  }
+
+  const polishingFloor = db.prepare('SELECT id FROM floors WHERE building_id = ? AND slug = ?')
+    .get(buildingId, polishWorkbenchScene.floor) as { id?: number } | undefined;
+
+  if (typeof polishingFloor?.id === 'number') {
+    db.prepare(`UPDATE floors SET title = 'Drafting & polishing',
+      description = 'Compare multi-skill first drafts and paragraph polish variants, mount linked repositories and panels, and compile local TeX without an LLM.',
+      stage = 'construction' WHERE id = ?`).run(polishingFloor.id);
+
+    const existingDraft = db.prepare('SELECT id FROM rooms WHERE floor_id = ? AND slug = ?')
+      .get(polishingFloor.id, draftWorkbenchScene.room) as { id?: number } | undefined;
+
+    if (typeof existingDraft?.id !== 'number') {
+      // Shift existing rooms (e.g. Polish Workbench at 0 -> 1) so Drafting Workbench sits first on the left.
+      db.prepare('UPDATE rooms SET position = -(position + 2) WHERE floor_id = ?').run(polishingFloor.id);
+      db.prepare('UPDATE rooms SET position = -position - 1 WHERE floor_id = ? AND position < 0').run(polishingFloor.id);
+      db.prepare(`INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+        VALUES (?, ?, 0, 'Drafting Workbench',
+          'Paragraph-by-paragraph multi-skill first-draft comparison, custom synthesis, resource mounting, and zero-LLM local TeX/PDF assembly.',
+          'record', 'draft-workbench', 'construction')`)
+        .run(polishingFloor.id, draftWorkbenchScene.room);
+    }
+  }
+
+  db.prepare(`UPDATE buildings
+    SET floor_count = CASE
+          WHEN floor_count = 3 AND (SELECT COUNT(*) FROM floors WHERE building_id = ?) = 2 THEN 2
+          ELSE MAX(floor_count, (SELECT COUNT(*) FROM floors WHERE building_id = ?))
+        END,
+        cards = ?
+    WHERE id = ?`)
+    .run(buildingId, buildingId, JSON.stringify(manuscript.cards), buildingId);
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
@@ -562,6 +653,8 @@ function database() {
       if (version < 20) addPolishWorkbenchFloor(db);
       if (version < 22) rebuildStudioNetworkFloor(db);
       if (version < 24) addStudioCameraRoomAndRenameNetworkFloor(db);
+      if (version < 26) addDraftWorkbenchFloor(db);
+      if (version < 27) mergeDraftingAndPolishingFloor(db);
       if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
       db.exec(`PRAGMA user_version = ${citySchemaVersion}`);
       db.exec('COMMIT; PRAGMA foreign_keys = ON');

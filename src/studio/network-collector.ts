@@ -21,6 +21,7 @@ import {
   auditRuntimeRules,
   generateGlobalExtendScript,
   ingestMihomoConnections,
+  listExpectations,
   matchExpectation,
   queryNetworkStore,
   readStoredNetworkSettings,
@@ -280,6 +281,36 @@ export async function closeDomainConnections(domain: string): Promise<{ closed: 
     runtime,
     domain,
   });
+}
+
+export async function buildNetworkBridgeSummary(options: { pollIfStale?: boolean; forceRuntime?: boolean } = {}) {
+  const settings = readStoredNetworkSettings();
+  const stale = state.status.lastPollAt === null
+    || Date.now() - state.status.lastPollAt > Math.max(2500, settings.pollIntervalMs * 2);
+  if ((options.pollIfStale && stale) || options.forceRuntime) {
+    await pollNetworkOnce(Boolean(options.forceRuntime)).catch(() => {});
+  }
+
+  const runtime = readClashVergeRuntimeConfig(Boolean(options.forceRuntime));
+  const proxyGroups: ProxyGroupInfo[] = state.proxyGroups.length > 0
+    ? state.proxyGroups
+    : runtime.proxyGroups.map((g) => ({ name: g.name, type: g.type, now: null, allCount: 0 }));
+  const resolvedAiGroup = resolvePreferredAiGroup(settings.preferredAiGroup, proxyGroups, runtime.proxyGroups);
+  const expectations = listExpectations();
+
+  return {
+    generatedAt: Date.now(),
+    status: {
+      ...state.status,
+      mode: state.status.mode ?? runtime.mode,
+      tunEnabled: state.status.tunEnabled ?? runtime.tunEnabled,
+    },
+    runtime,
+    expectations,
+    proxyGroups,
+    ruleProviders: state.ruleProviders,
+    resolvedAiGroup,
+  };
 }
 
 export async function buildNetworkSnapshot(filters: NetworkQueryFilters = {}, options: { pollIfStale?: boolean; forceRuntime?: boolean } = {}): Promise<NetworkSnapshot> {

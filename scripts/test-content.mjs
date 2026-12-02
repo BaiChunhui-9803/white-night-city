@@ -24,7 +24,9 @@ import {
   ingestPolishAnnotations,
   ingestPolishSlots,
   ingestPolishVariant,
+  listPolishProjects,
   loadPolishWorkbench,
+  promoteDraftToPolish,
   savePolishSelections,
   updatePolishProjectAttachments,
 } from '../src/studio/report-polish-store.ts';
@@ -41,7 +43,7 @@ const manuscript = initial.records.find(({ id }) => id === 'writing');
 assert.equal(manuscript.district, 'research');
 assert.deepEqual(manuscript.floors.map(({ slug, rooms }) => [slug, rooms.map(({ kind }) => kind)]), [
   ['planning', ['roadmaps', 'report-builder']],
-  ['polishing', ['polish-workbench']],
+  ['polishing', ['draft-workbench', 'polish-workbench']],
 ]);
 const laboratory = initial.records.find((building) => building.id === 'projects');
 const projects = laboratory.cards;
@@ -622,7 +624,10 @@ try {
   assert.equal(renamed.find(({ id }) => id === 'notes').floors[0].title, 'My field notes');
   assert.equal(renamed.find(({ id }) => id === 'writing').floors[0].rooms[0].kind, 'roadmaps');
   assert.equal(renamed.find(({ id }) => id === 'writing').floors[1].slug, 'polishing');
-  assert.equal(renamed.find(({ id }) => id === 'writing').floors[1].rooms[0].kind, 'polish-workbench');
+  assert.deepEqual(
+    renamed.find(({ id }) => id === 'writing').floors[1].rooms.map(({ slug, kind }) => [slug, kind]),
+    [['drafting', 'draft-workbench'], ['workbench', 'polish-workbench']],
+  );
   assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].slug, 'network');
   assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].title, 'Network');
   assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].rooms[0].kind, 'network');
@@ -714,5 +719,51 @@ const kwHtml = renderKeywordHighlightsHtml(
   [{ phrase: '本质缺陷', kind: 'issue', reason: '过于笼统' }],
 );
 assert.ok(kwHtml.includes('class="pw-kw"') && kwHtml.includes('data-kw-kind="issue"') && !kwHtml.includes('<del'));
+
+// Drafting workbench stage isolation & promote-to-polish workflow
+const emptyDraftWb = loadPolishWorkbench(undefined, 'draft');
+assert.equal(emptyDraftWb.stage, 'draft');
+assert.equal(emptyDraftWb.project_id, '');
+assert.equal(emptyDraftWb.projects.length, 0, 'Drafting workbench starts clean without leaking polish projects.');
+
+const draftProject = createPolishProject({
+  id: 'unit-test-draft',
+  stage: 'draft',
+  title: 'Unit Test First Draft',
+  description: 'Multi-skill drafting synthesis test.',
+});
+assert.equal(draftProject.stage, 'draft');
+assert.equal(draftProject.project_id, 'unit-test-draft');
+assert.equal(listPolishProjects('draft').length, 1);
+assert.ok(listPolishProjects('polish').every((p) => p.id !== 'unit-test-draft'), 'Draft projects are isolated from polish projects.');
+
+ingestPolishSlots('unit-test-draft', {
+  slots: [{ id: 'P01', section: 'Abstract', label: '摘要', original_tex: 'Outline points for abstract.' }],
+});
+ingestPolishVariant('unit-test-draft', {
+  skill_id: 'research-paper-writing',
+  skill_name: '彭思达写作',
+  summary: '6-sentence structured abstract.',
+  provider: 'antigravity',
+  slots: { P01: { tex: 'Structured IEEE abstract draft 50\\%.', note: 'Contribution + technical advantage' } },
+});
+ingestPolishVariant('unit-test-draft', {
+  skill_id: 'sciwrite',
+  skill_name: 'SciWrite 精简',
+  summary: 'Concise active-voice abstract.',
+  provider: 'antigravity',
+  slots: { P01: { tex: 'Concise abstract draft 50\\%.', note: '6-pass tightening' } },
+});
+savePolishSelections(
+  { P01: { selected_source: 'research-paper-writing', custom_edited: true, review_status: 'done', final_tex: 'Synthesized IEEE abstract draft 50\\%.' } },
+  'Draft v1 Confirmed',
+  false,
+  'unit-test-draft',
+);
+const promoted = promoteDraftToPolish('unit-test-draft');
+assert.equal(promoted.stage, 'polish');
+assert.equal(promoted.slots.length, 1);
+assert.equal(promoted.slots[0].original_tex, 'Synthesized IEEE abstract draft 50\\%.');
+assert.ok(listPolishProjects('polish').some((p) => p.id === promoted.project_id));
 
 console.log('Content tests passed: building–floor–room links, persisted photos, room boundaries, dates, upload validation, and content versions.');

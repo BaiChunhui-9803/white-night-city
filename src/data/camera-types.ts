@@ -84,3 +84,79 @@ export interface CameraServiceSnapshot {
   logTail: string[];
   logUpdatedAt: number | null;
 }
+
+export interface CameraArchiveDevice {
+  id: string;
+  name: string;
+  recorderType: string;
+  encoding: string;
+  webcamFormat: string;
+  resolution: string;
+  fps: string;
+  usedStorageBytes: number;
+  maxVideoDays: number | null;
+  maxVideoSizeGb: number | null;
+}
+
+export interface CameraArchiveDateEntry {
+  date: string;
+  segmentCount: number;
+}
+
+export interface CameraArchiveSegment {
+  file: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  startLabel: string;
+  sizeBytes: number;
+  ext: 'webm' | 'mp4';
+}
+
+export interface CameraArchiveSpan {
+  startSec: number;
+  endSec: number;
+  segmentCount: number;
+  firstIndex: number;
+  lastIndex: number;
+}
+
+export interface CameraArchiveHourBucket {
+  hour: number;
+  segmentCount: number;
+  totalBytes: number;
+  firstIndex: number;
+}
+
+export interface CameraArchiveEvent {
+  id: string;
+  imageFile: string;
+  date: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  startLabel: string;
+  detections: string[];
+  imageUrl: string;
+}
+
+export interface CameraArchiveSnapshot {
+  generatedAt: number;
+  videoLocation: string;
+  videoLocationExists: boolean;
+  devices: CameraArchiveDevice[];
+  selectedDeviceId: string;
+  selectedDeviceName: string;
+  dates: CameraArchiveDateEntry[];
+  selectedDate: string;
+  segments: CameraArchiveSegment[];
+  spans: CameraArchiveSpan[];
+  hours: CameraArchiveHourBucket[];
+  events: CameraArchiveEvent[];
+  dayTotalBytes: number;
+  dayCoveredSeconds: number;
+  maxVideoDays: number | null;
+  maxVideoSizeGb: number | null;
+  usedStorageBytes: number;
+  recorderType: string;
+}

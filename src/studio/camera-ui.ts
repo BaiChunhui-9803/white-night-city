@@ -5,11 +5,12 @@ import type {
 } from '../data/camera-types';
 import { element } from '../scripts/render-record';
 import { renderQrSvgString } from '../scripts/qr-svg';
+import { mountCameraPlayback } from './camera-playback-ui';
 
 const ENDPOINT = '/studio/camera.json';
 const EMBED_PATH = '/studio/camera-embed/';
 
-type ActiveTab = 'live' | 'manage';
+type ActiveTab = 'live' | 'playback' | 'manage';
 
 function formatBytes(bytes: number | null): string {
   if (!Number.isFinite(bytes) || bytes === null || bytes <= 0) return '—';
@@ -84,6 +85,8 @@ export function mountCameraService(root: HTMLElement): () => void {
   let stopIframeAutoHeight: (() => void) | null = null;
   let liveIframeEl: HTMLIFrameElement | null = null;
   let liveShellEl: HTMLElement | null = null;
+  let disposePlayback: (() => void) | null = null;
+  let playbackMounted = false;
 
   function teardownIframeAutoHeight() {
     if (stopIframeAutoHeight) {
@@ -231,10 +234,13 @@ export function mountCameraService(root: HTMLElement): () => void {
   const liveTabBtn = element('button', 'cam-seg-btn', '实时监控画面');
   liveTabBtn.type = 'button';
   liveTabBtn.setAttribute('role', 'tab');
+  const playbackTabBtn = element('button', 'cam-seg-btn', '连续录像回放');
+  playbackTabBtn.type = 'button';
+  playbackTabBtn.setAttribute('role', 'tab');
   const manageTabBtn = element('button', 'cam-seg-btn', '服务管理 · 扫码与直通');
   manageTabBtn.type = 'button';
   manageTabBtn.setAttribute('role', 'tab');
-  viewTabs.append(liveTabBtn, manageTabBtn);
+  viewTabs.append(liveTabBtn, playbackTabBtn, manageTabBtn);
 
   const reloadFrameBtn = element('button', 'cam-button cam-button-xs', '刷新画面');
   reloadFrameBtn.type = 'button';
@@ -350,6 +356,8 @@ export function mountCameraService(root: HTMLElement): () => void {
   function renderTopBar() {
     liveTabBtn.setAttribute('aria-selected', String(activeTab === 'live'));
     liveTabBtn.setAttribute('aria-pressed', String(activeTab === 'live'));
+    playbackTabBtn.setAttribute('aria-selected', String(activeTab === 'playback'));
+    playbackTabBtn.setAttribute('aria-pressed', String(activeTab === 'playback'));
     manageTabBtn.setAttribute('aria-selected', String(activeTab === 'manage'));
     manageTabBtn.setAttribute('aria-pressed', String(activeTab === 'manage'));
 
@@ -923,16 +931,35 @@ export function mountCameraService(root: HTMLElement): () => void {
     mainBody.append(split);
   }
 
+  function teardownPlayback() {
+    if (disposePlayback) {
+      disposePlayback();
+      disposePlayback = null;
+    }
+    playbackMounted = false;
+  }
+
   function renderAll(forceLiveRerender = false) {
     renderTopBar();
     if (activeTab === 'live') {
+      teardownPlayback();
       if (forceLiveRerender) {
         teardownIframeAutoHeight();
         liveIframeEl = null;
         liveShellEl = null;
       }
       renderLiveView();
+    } else if (activeTab === 'playback') {
+      if (playbackMounted && mainBody.querySelector('.cam-playback')) return;
+      teardownIframeAutoHeight();
+      liveIframeEl = null;
+      liveShellEl = null;
+      if (localStream) stopLocalPreview(false);
+      teardownPlayback();
+      disposePlayback = mountCameraPlayback(mainBody);
+      playbackMounted = true;
     } else {
+      teardownPlayback();
       // Do not tear down active local WebRTC video stream on background poll
       if (localStream && mainBody.querySelector('video')) return;
       renderManageView();
@@ -945,6 +972,13 @@ export function mountCameraService(root: HTMLElement): () => void {
     if (localStream) stopLocalPreview(false);
     activeTab = 'live';
     renderAll(true);
+  });
+
+  playbackTabBtn.addEventListener('click', () => {
+    if (activeTab === 'playback') return;
+    if (localStream) stopLocalPreview(false);
+    activeTab = 'playback';
+    renderAll(false);
   });
 
   manageTabBtn.addEventListener('click', () => {
@@ -972,6 +1006,7 @@ export function mountCameraService(root: HTMLElement): () => void {
     lifetime.abort();
     if (pollTimer) clearTimeout(pollTimer);
     teardownIframeAutoHeight();
+    teardownPlayback();
     stopLocalPreview(false);
   };
 }

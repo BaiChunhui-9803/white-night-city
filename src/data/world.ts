@@ -38,6 +38,8 @@ export const manuscript: CityPlace = {
   cards: [
     { label: 'RESEARCH PLANNING', title: 'Research Roadmaps', text: 'Open the writing room to work on research diagrams.',
       href: '/#manuscript/planning/roadmaps', linkText: 'Open Research Roadmaps' },
+    { label: 'FIRST-DRAFT SYNTHESIS', title: 'Drafting Workbench', text: 'Compare multi-skill first drafts, blend candidate sections against writing briefs, and compile local TeX without an LLM.',
+      href: '/#manuscript/polishing/drafting', linkText: 'Open Drafting Workbench' },
     { label: 'DRAFT POLISHING', title: 'Polish Workbench', text: 'Compare multi-skill paragraph rewrites, mount linked repositories and panels, and compile local TeX without an LLM.',
       href: '/#manuscript/polishing/workbench', linkText: 'Open Polish Workbench' },
   ],

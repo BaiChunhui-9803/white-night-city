@@ -28,6 +28,7 @@ import {
   settleExperimentRequest, setExperimentJobProject, workerExperimentArchives,
 } from './experiment-dispatch-store.ts';
 import { experimentRefreshControls, noteRefresh, readRefreshSnapshot, refreshControl, storeRefreshSnapshot } from './refresh-control.ts';
+import { recordPerfFromSnapshot, type PerfSampleSource } from './experiment-perf-store.ts';
 
 const service = 'experiment-servers';
 const { activeSeconds } = refreshServices[service];
@@ -152,7 +153,7 @@ function serverView(config: ExperimentServerConfig, snapshot: ExperimentSnapshot
   return { id, label, type, device, snapshot, setup, addressLine, monitorOnly: !worker };
 }
 
-async function loadServer(config: ExperimentServerConfig, refresh: boolean): Promise<ExperimentServer> {
+async function loadServer(config: ExperimentServerConfig, refresh: boolean, source: PerfSampleSource = 'cold'): Promise<ExperimentServer> {
   const saved = readCached(config);
   if (!refresh && (saved || config.type === 'ssh')) return serverView(config, saved);
   try {
@@ -163,7 +164,10 @@ async function loadServer(config: ExperimentServerConfig, refresh: boolean): Pro
       || (config.type === 'ssh' && config.worker && (snapshot.admission?.device !== config.device || !/^[a-f0-9]{32}$/.test(snapshot.instance ?? '')))) {
       throw new ExperimentConsoleError('The server returned an incompatible worker snapshot.');
     }
-    if (refresh) storeRefreshSnapshot(service, cacheKey(config), snapshot);
+    if (refresh) {
+      storeRefreshSnapshot(service, cacheKey(config), snapshot);
+      try { recordPerfFromSnapshot(config.id, snapshot, source); } catch { /* Performance history logging is non-blocking. */ }
+    }
     return serverView(config, snapshot);
   } catch (error) {
     const issue = error instanceof ExperimentConsoleError ? error.message : 'The server check failed.';
@@ -269,11 +273,11 @@ const samplesInFlight = new Map<string, Promise<ExperimentServer>>();
 const samplingStartedAt = new Map<string, number>();
 let dispatching: Promise<void> | undefined;
 
-function sampleServer(config: ExperimentServerConfig) {
+function sampleServer(config: ExperimentServerConfig, source: PerfSampleSource = 'cold') {
   const current = samplesInFlight.get(config.id);
   if (current) return current;
   samplingStartedAt.set(config.id, Date.now());
-  const sample = loadServer(config, true).then((server) => {
+  const sample = loadServer(config, true, source).then((server) => {
     noteRefresh(service, server.snapshot?.connection === 'online' ? 'success' : 'failed', config.id);
     return server;
   }, (error) => { noteRefresh(service, 'failed', config.id); throw error; })
@@ -298,9 +302,9 @@ function dispatchPending() {
   return dispatching;
 }
 
-export async function refreshExperimentConsole(ids?: string[]) {
+export async function refreshExperimentConsole(ids?: string[], source: PerfSampleSource = 'cold') {
   const configs = experimentConsoleConfigs().filter(({ id }) => !ids || ids.includes(id));
-  const servers = await Promise.all(configs.map(sampleServer));
+  const servers = await Promise.all(configs.map((config) => sampleServer(config, source)));
   if (configs.length) void dispatchPending().catch(() => undefined);
   return servers;
 }
@@ -311,7 +315,7 @@ export function startExperimentBackground(onError?: () => void) {
       for (const policy of experimentRefreshControls(experimentConsoleConfigs())) {
         if (!policy.enabled || !policy.server || samplesInFlight.has(policy.server)) continue;
         const last = Math.max(policy.lastRun?.at ?? 0, samplingStartedAt.get(policy.server) ?? 0);
-        if (Date.now() - last >= policy.seconds * 1000) void refreshExperimentConsole([policy.server]).catch(() => onError?.());
+        if (Date.now() - last >= policy.seconds * 1000) void refreshExperimentConsole([policy.server], 'cold').catch(() => onError?.());
       }
     } catch { onError?.(); }
   }
@@ -367,12 +371,12 @@ export async function readExperimentBoard(mode: RefreshMode = 'saved', serverId?
   const configs = experimentConsoleConfigs();
   const selected = serverId ?? configs[0]?.id;
   if (serverId && !configs.some(({ id }) => id === serverId)) throw new ExperimentConsoleError('Choose a registered server.');
-  if (mode === 'manual') await refreshExperimentConsole(serverId ? [serverId] : undefined);
+  if (mode === 'manual') await refreshExperimentConsole(serverId ? [serverId] : undefined, 'manual');
   if (mode === 'active' && selected) {
     const policy = experimentRefreshControls(configs.filter(({ id }) => id === selected))[0];
     const last = samplingStartedAt.get(selected) || policy.lastRun?.at || 0;
     if (policy.enabled && (samplesInFlight.has(selected) || Date.now() - last >= (policy.activeSeconds ?? activeSeconds) * 1000)) {
-      await refreshExperimentConsole([selected]);
+      await refreshExperimentConsole([selected], 'hot');
     }
   }
   const current = await Promise.all(configs.map((config) => loadServer(config, false)));

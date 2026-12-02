@@ -13,6 +13,9 @@
   --pw-para: #1b7837;
   --pw-anti: #2166ac;
   --pw-human: #762a83;
+  --pw-teal: #0f766e;
+  --pw-coral: #c2410c;
+  --pw-indigo: #4338ca;
   --pw-warn: #b2182b;
   --pw-warn-soft: rgba(178, 24, 43, 0.08);
   --pw-ok: #1b7837;
@@ -37,6 +40,9 @@
   --pw-para: #72d6a4;
   --pw-anti: #6bc8e8;
   --pw-human: #c9a5f4;
+  --pw-teal: #5eead4;
+  --pw-coral: #fb923c;
+  --pw-indigo: #93a8ff;
   --pw-warn: #f08896;
   --pw-warn-soft: rgba(240, 136, 150, 0.14);
   --pw-ok: #5cd697;
@@ -1458,3 +1464,75 @@
   color: var(--pw-accent);
   vertical-align: baseline;
 }
+
+/* ==================== Drafting Stage & Extended Multi-Skill Palette ==================== */
+.pw-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border: 1px solid var(--pw-accent);
+  background: var(--pw-accent-soft);
+  color: var(--pw-accent);
+  white-space: nowrap;
+}
+
+.pw-stage-pill[data-stage='draft'] {
+  border-color: var(--pw-teal);
+  background: rgba(94, 234, 212, 0.12);
+  color: var(--pw-teal);
+}
+
+.pw-shell[data-pw-theme='light'] .pw-stage-pill[data-stage='draft'] {
+  background: rgba(15, 118, 110, 0.1);
+}
+
+.pw-btn-promote {
+  border-color: var(--pw-teal);
+  color: var(--pw-teal);
+  background: rgba(94, 234, 212, 0.1);
+  font-weight: 600;
+}
+
+.pw-btn-promote:hover:not(:disabled) {
+  background: rgba(94, 234, 212, 0.2);
+}
+
+.pw-shell[data-pw-theme='light'] .pw-btn-promote {
+  background: rgba(15, 118, 110, 0.09);
+}
+
+.pw-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.pw-badge[data-src='skill-teal'] { border-color: var(--pw-teal); color: var(--pw-teal); }
+.pw-badge[data-src='skill-coral'] { border-color: var(--pw-coral); color: var(--pw-coral); }
+.pw-badge[data-src='skill-indigo'] { border-color: var(--pw-indigo); color: var(--pw-indigo); }
+
+.pw-variant[data-active='true'][data-src='skill-teal'] {
+  border-color: var(--pw-teal);
+  box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.24);
+  background: var(--pw-surface);
+}
+.pw-variant[data-active='true'][data-src='skill-coral'] {
+  border-color: var(--pw-coral);
+  box-shadow: 0 0 0 2px rgba(251, 146, 60, 0.24);
+  background: var(--pw-surface);
+}
+.pw-variant[data-active='true'][data-src='skill-indigo'] {
+  border-color: var(--pw-indigo);
+  box-shadow: 0 0 0 2px rgba(147, 168, 255, 0.24);
+  background: var(--pw-surface);
+}
+
+.pw-variant[data-src='skill-teal'] .pw-var-name { color: var(--pw-teal); }
+.pw-variant[data-src='skill-coral'] .pw-var-name { color: var(--pw-coral); }
+.pw-variant[data-src='skill-indigo'] .pw-var-name { color: var(--pw-indigo); }

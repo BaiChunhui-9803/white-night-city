@@ -8,6 +8,8 @@ import {
   ingestPolishVariant,
   listPolishProjects,
   loadPolishWorkbench,
+  normalizeWorkbenchStage,
+  promoteDraftToPolish,
   readPolishOutputFile,
   readPolishPlatformCatalog,
   restorePolishRevision,
@@ -40,19 +42,24 @@ function json(body: unknown, status = 200) {
 export const GET: APIRoute = async (context) => {
   if (!local(context)) return json({ error: 'Use the local Experiment Hub.' }, 403);
   const action = context.url.searchParams.get('action');
-  if (action === 'report-polish') {
+  if (action === 'report-polish' || action === 'report-draft') {
     try {
       const pid = context.url.searchParams.get('project');
-      return json(loadPolishWorkbench(pid));
+      const stage = action === 'report-draft'
+        ? 'draft'
+        : normalizeWorkbenchStage(context.url.searchParams.get('stage'));
+      return json(loadPolishWorkbench(pid, stage));
     } catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'Report polish workbench failed to load.' }, 500);
+      return json({ error: error instanceof Error ? error.message : 'Manuscript workbench failed to load.' }, 500);
     }
   }
-  if (action === 'polish-projects') {
+  if (action === 'polish-projects' || action === 'draft-projects') {
     try {
-      return json({ projects: listPolishProjects(), catalog: readPolishPlatformCatalog() });
+      const rawStage = action === 'draft-projects' ? 'draft' : context.url.searchParams.get('stage');
+      const stage = rawStage ? normalizeWorkbenchStage(rawStage) : undefined;
+      return json({ projects: listPolishProjects(stage), catalog: readPolishPlatformCatalog() });
     } catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'Could not read polish projects.' }, 500);
+      return json({ error: error instanceof Error ? error.message : 'Could not read workbench projects.' }, 500);
     }
   }
   if (action === 'polish-catalog') {
@@ -102,11 +109,22 @@ export const POST: APIRoute = async (context) => {
     if (action === 'create-project') {
       const payload = createPolishProject({
         id: typeof body.id === 'string' ? body.id : undefined,
+        stage: normalizeWorkbenchStage(body.stage),
         title: typeof body.title === 'string' ? body.title : undefined,
         description: typeof body.description === 'string' ? body.description : undefined,
         report_dir: typeof body.report_dir === 'string' ? body.report_dir : undefined,
         final_tex_name: typeof body.final_tex_name === 'string' ? body.final_tex_name : undefined,
         attachments: body.attachments,
+      });
+      return json({ ok: true, payload });
+    }
+    if (action === 'promote-to-polish') {
+      const payload = promoteDraftToPolish(projectId ?? '', {
+        id: typeof body.id === 'string' ? body.id : undefined,
+        title: typeof body.title === 'string' ? body.title : undefined,
+        description: typeof body.description === 'string' ? body.description : undefined,
+        report_dir: typeof body.report_dir === 'string' ? body.report_dir : undefined,
+        final_tex_name: typeof body.final_tex_name === 'string' ? body.final_tex_name : undefined,
       });
       return json({ ok: true, payload });
     }

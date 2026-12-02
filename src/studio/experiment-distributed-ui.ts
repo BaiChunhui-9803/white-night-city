@@ -3,8 +3,14 @@ import type {
   DistributedArmState,
   DistributedBatchId,
   DistributedBoardPayload,
+  GpuLiveCard,
   GpuHoldRecord,
+  ServerLiveTelemetry,
+  V15DispatchPolicy,
+  V15SchedulerDecision,
 } from './experiment-distributed-store';
+import type { PerfSampleSource, ServerPerfHistoryPayload } from './experiment-perf-store';
+import { bindPerfMonitorHover, renderPerfMonitorSection, type PerfChannelId } from './experiment-perf-ui';
 import { element } from '../scripts/render-record';
 
 const ENDPOINT = '/studio/experiment-console.json';
@@ -79,6 +85,12 @@ export interface DistributedBoardHandle {
   getHolds: () => GpuHoldRecord[];
   holdGpu: (serverId: string, gpuIndex: number, ttlMin?: number, note?: string) => Promise<void>;
   releaseGpu: (serverId: string, gpuIndex: number) => Promise<void>;
+  syncRefreshPolicy: (policy: {
+    enabled: boolean;
+    activeSeconds: number;
+    seconds: number;
+    tickNow?: boolean;
+  }) => void;
   destroy: () => void;
 }
 
@@ -97,6 +109,42 @@ interface DeviceBucket {
 }
 
 const MATRIX_VIEW_STORAGE_KEY = 'wnc-dist-matrix-view';
+const ACTIVE_BATCH_STORAGE_KEY = 'wnc-dist-active-batch';
+const DISPATCHABLE_BATCHES: readonly { id: DistributedBatchId; label: string }[] = [
+  { id: 'v17_custom_formations', label: 'v17 先导验证 + 自定义镜像/随机站位 (P0 51先导 → P1 432 → 剩≤5%解锁 P2 576)' },
+  { id: 'v16_pymarl_baselines', label: 'v16 PyMARL 多基准 (VDN/IQL/QTRAN/COMA)' },
+  { id: 'v15_anneal_eval', label: 'v15 末段退火 + 每500局冻结评估' },
+  { id: 'v14_dyim_v3', label: 'v14 DyIM-v3 主实验与消融' },
+];
+
+function loadSavedBatch(): DistributedBatchId {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_BATCH_STORAGE_KEY);
+    if (
+      raw === 'v17_custom_formations'
+      || raw === 'v16_pymarl_baselines'
+      || raw === 'v15_anneal_eval'
+      || raw === 'v14_dyim_v3'
+      || raw === 'v13_dyim_scale'
+      || raw === 'v12_dyim_v2'
+      || raw === 'v11_40k_10seed'
+      || raw === 'v10_all13'
+    ) {
+      return raw;
+    }
+  } catch {
+    // ignore storage restriction
+  }
+  return 'v16_pymarl_baselines';
+}
+
+function saveActiveBatch(next: DistributedBatchId): void {
+  try {
+    window.localStorage.setItem(ACTIVE_BATCH_STORAGE_KEY, next);
+  } catch {
+    // ignore storage restriction
+  }
+}
 
 function loadMatrixViewMode(): MatrixViewMode {
   try {
@@ -175,14 +223,14 @@ function classifyArmDevice(arm: DistributedArmItem): Omit<DeviceBucket, 'arms' |
         order: 230,
       };
     }
-    if (host === 'cpu-server') {
+    if (host === 'cpu-server' || host.startsWith('cpu-server-')) {
       return {
         key: 'cpu-cpu-server',
         filterToken: 'dev:cpu:cpu-server',
         kind: 'cpu',
         badge: 'CPU 节点',
-        title: '独立 CPU 服务器',
-        subtitle: host,
+        title: '256 核独立 CPU 服务器',
+        subtitle: 'cpu-server (10.33.101.42)',
         order: 240,
       };
     }
@@ -230,12 +278,15 @@ export function createDistributedBoard(
   signal: AbortSignal,
   onHoldsChange: (holds: GpuHoldRecord[]) => void,
 ): DistributedBoardHandle {
-  const section = element('section', 'experiment-section experiment-distributed');
+  const section = element('div', 'experiment-distributed-stack');
   section.lang = 'zh-CN';
 
-  let batch: DistributedBatchId = 'v14_dyim_v3';
+  let batch: DistributedBatchId = loadSavedBatch();
+  let dispatchBatch: DistributedBatchId = DISPATCHABLE_BATCHES.some((b) => b.id === batch) ? batch : 'v16_pymarl_baselines';
   let data: DistributedBoardPayload | null = null;
   let fetchedAtMs = Date.now();
+  let lastSyncAtMs = 0;
+  let backgroundSyncing = false;
   let holds: GpuHoldRecord[] = [];
   let filterTrack = 'ALL';
   let filterState: 'ALL' | DistributedArmState = 'ALL';
@@ -244,9 +295,252 @@ export function createDistributedBoard(
   let matrixView: MatrixViewMode = loadMatrixViewMode();
   let selectedArmKey = '';
   let configOpen = false;
+  let teleServer: 'gpu' | 'cpu' = 'gpu';
+  let telemetry: ServerLiveTelemetry | null = null;
+  let perfHistory: ServerPerfHistoryPayload | null = null;
+  let perfChannel: PerfChannelId = 'overview';
+  let perfHours = 2;
+  let perfOpen = false;
+  let hotSecondsOverride: number | undefined;
+  let coldSecondsOverride: number | undefined;
+  let autoEnabledOverride: boolean | undefined;
+  let lastTeleLoadedAtMs = 0;
+  let v15Policy: V15DispatchPolicy | null = null;
+  let v15Decisions: V15SchedulerDecision[] = [];
+  let teleLoading = false;
+  let teleError = '';
+  let teleOpen = true;
+  let selectedTargets = new Set<string>(dispatchBatch === 'v16_pymarl_baselines' ? ['cpu-server'] : ['gpu:4']);
+  let manualCount = dispatchBatch === 'v16_pymarl_baselines' ? 48 : 8;
   let busy = false;
   let statusMessage = '';
   let statusError = false;
+
+  function isFormFocusedInsideSection(): boolean {
+    const active = document.activeElement;
+    return Boolean(active && section.contains(active) && active.matches('input, select, textarea'));
+  }
+
+  function isSyncableBatch(b: DistributedBatchId): boolean {
+    return (
+      b === 'v17_custom_formations'
+      || b === 'v16_pymarl_baselines'
+      || b === 'v15_anneal_eval'
+      || b === 'v14_dyim_v3'
+      || b === 'v13_dyim_scale'
+      || b === 'v12_dyim_v2'
+    );
+  }
+
+  async function loadPerfHistoryOnly(hoursInput: number = perfHours) {
+    perfHours = hoursInput;
+    try {
+      const resp = await fetch(
+        `${ENDPOINT}?view=perf-history&server=${encodeURIComponent(teleServer)}&hours=${encodeURIComponent(String(perfHours))}`,
+        { cache: 'no-store', signal },
+      );
+      const json = await resp.json();
+      if (resp.ok && json.perf_history) {
+        perfHistory = json.perf_history as ServerPerfHistoryPayload;
+      }
+    } catch {
+      // ignore transient history read error
+    } finally {
+      if (!signal.aborted) render();
+    }
+  }
+
+  async function loadTelemetry(
+    targetServer: 'gpu' | 'cpu' = teleServer,
+    source: PerfSampleSource = 'hot',
+    quiet = false,
+  ) {
+    const serverChanged = targetServer !== teleServer;
+    teleServer = targetServer;
+    if (serverChanged) {
+      perfChannel = targetServer === 'cpu' ? 'cpu' : 'overview';
+    }
+    if (!quiet) {
+      teleLoading = true;
+      teleError = '';
+      render();
+    }
+    try {
+      const resp = await fetch(
+        `${ENDPOINT}?view=v15-telemetry&server=${encodeURIComponent(targetServer)}&source=${encodeURIComponent(source)}&hours=${encodeURIComponent(String(perfHours))}`,
+        { cache: 'no-store', signal },
+      );
+      const json = await resp.json();
+      if (!resp.ok) throw new Error(json.error || '读取实时 GPU/CPU 进程透视失败。');
+      telemetry = (json.telemetry ?? null) as ServerLiveTelemetry | null;
+      if (json.perf_history) perfHistory = json.perf_history as ServerPerfHistoryPayload;
+      if (json.policy) v15Policy = json.policy as V15DispatchPolicy;
+      if (Array.isArray(json.recent_decisions)) v15Decisions = json.recent_decisions as V15SchedulerDecision[];
+      lastTeleLoadedAtMs = Date.now();
+      teleError = '';
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      if (!quiet) teleError = err instanceof Error ? err.message : '读取实时 GPU/CPU 进程透视失败。';
+    } finally {
+      if (!quiet) teleLoading = false;
+      if (!signal.aborted) render();
+    }
+  }
+
+  async function syncRemoteAndRefresh(targetBatch: DistributedBatchId = batch, quiet = false) {
+    if (!isSyncableBatch(targetBatch)) {
+      await refresh(targetBatch);
+      return;
+    }
+    if (quiet && (busy || backgroundSyncing || isFormFocusedInsideSection())) return;
+    if (!quiet) {
+      if (busy) return;
+      busy = true;
+      statusError = false;
+      statusMessage = `正在并行同步 GPU/CPU 服务器的 ${targetBatch} 最新进度…`;
+      render();
+    } else {
+      backgroundSyncing = true;
+    }
+    try {
+      const res = await apiPost({ action: 'distributed-sync-cpu', batch_id: targetBatch });
+      if (signal.aborted) return;
+      if (res.distributed && targetBatch === batch) {
+        data = res.distributed as DistributedBoardPayload;
+        fetchedAtMs = Date.now();
+        lastSyncAtMs = Date.now();
+        holds = data.gpu_holds;
+        onHoldsChange(holds);
+      }
+      if (!quiet) {
+        statusError = false;
+        statusMessage = `已并行同步双端服务器状态（更新 ${Number(res.synced_files ?? 0)} 项），看板已刷新。`;
+      }
+    } catch (err) {
+      if (!quiet) {
+        statusError = true;
+        statusMessage = err instanceof Error ? err.message : '同步服务器进度失败。';
+      }
+    } finally {
+      if (!quiet) busy = false;
+      else backgroundSyncing = false;
+      if (!signal.aborted && (!quiet || !isFormFocusedInsideSection())) render();
+    }
+  }
+
+  function syncRefreshPolicy(policy: {
+    enabled: boolean;
+    activeSeconds: number;
+    seconds: number;
+    tickNow?: boolean;
+  }) {
+    const changed = hotSecondsOverride !== policy.activeSeconds
+      || coldSecondsOverride !== policy.seconds
+      || autoEnabledOverride !== policy.enabled;
+    hotSecondsOverride = policy.activeSeconds;
+    coldSecondsOverride = policy.seconds;
+    autoEnabledOverride = policy.enabled;
+    const minGapMs = Math.max(12_000, policy.activeSeconds * 1000 - 2_000);
+    if (policy.tickNow && policy.enabled && !busy && !isFormFocusedInsideSection()) {
+      if (!teleLoading && Date.now() - lastTeleLoadedAtMs >= minGapMs) {
+        void loadTelemetry(teleServer, 'hot', true);
+      }
+      if (!backgroundSyncing && Date.now() - lastSyncAtMs >= minGapMs) {
+        void syncRemoteAndRefresh(batch, true);
+      }
+    } else if (changed && !signal.aborted && data && !isFormFocusedInsideSection()) {
+      render();
+    }
+  }
+
+  async function saveGlobalAutoPolicy(patch: Record<string, unknown>, label: string, ensureAutoRunning = false) {
+    if (busy) return;
+    busy = true;
+    statusError = false;
+    statusMessage = ensureAutoRunning
+      ? `正在保存全局自动派发配置并启动/更新守护调度（${dispatchBatch} · ${label}）…`
+      : `正在更新全局自动派发配置（${label}）…`;
+    render();
+    try {
+      const res = await apiPost({
+        action: 'global-auto-policy',
+        batch_id: dispatchBatch,
+        server: teleServer,
+        ensure_auto_running: ensureAutoRunning,
+        ...(v15Policy ?? {}),
+        ...patch,
+      });
+      if (res.policy) v15Policy = res.policy as V15DispatchPolicy;
+      if (res.telemetry) telemetry = res.telemetry as ServerLiveTelemetry;
+      if (res.perf_history) perfHistory = res.perf_history as ServerPerfHistoryPayload;
+      if (Array.isArray(res.recent_decisions)) v15Decisions = res.recent_decisions as V15SchedulerDecision[];
+      if (res.distributed && dispatchBatch === batch) {
+        data = res.distributed as DistributedBoardPayload;
+        fetchedAtMs = Date.now();
+      }
+      const pushed = res.pushed_remote === true;
+      const autoSess = res.auto_session as { session?: string; already_running?: boolean } | undefined;
+      const autoNote = autoSess
+        ? (autoSess.already_running ? ` · ${autoSess.session} 已热生效` : ` · 已启动 ${autoSess.session}`)
+        : '';
+      statusError = !pushed && Boolean(res.remote_error);
+      statusMessage = pushed
+        ? `已更新自动派发（${label}${autoNote}）。`
+        : `已保存在本地（${label}），远端提示：${String(res.remote_error ?? '未连接')}`;
+    } catch (err) {
+      statusError = true;
+      statusMessage = err instanceof Error ? err.message : '保存自动派发设置失败。';
+    } finally {
+      busy = false;
+      if (!signal.aborted) render();
+    }
+  }
+
+  async function dispatchSelectedCards(targets: string[], count: number, targetBatchId: DistributedBatchId = dispatchBatch) {
+    if (busy) return;
+    if (!targets.length) {
+      statusError = true;
+      statusMessage = '请先点选至少一张目标 GPU 卡或 CPU 节点。';
+      render();
+      return;
+    }
+    const safeCount = Math.max(1, Math.min(400, Math.round(Number(count) || 8)));
+    const useCpuSrv = targets.includes('cpu-server') || (teleServer === 'cpu' && !targets.some((t) => t.startsWith('gpu:')));
+    busy = true;
+    statusError = false;
+    statusMessage = `正在向 ${targets.join(' + ').toUpperCase()} 派发 ${safeCount} 个 ${targetBatchId} 待跑实例…`;
+    render();
+    try {
+      const res = await apiPost({
+        action: 'global-manual-dispatch',
+        batch_id: targetBatchId,
+        server: useCpuSrv ? 'cpu' : 'gpu',
+        targets,
+        count: safeCount,
+      });
+      if (res.telemetry) telemetry = res.telemetry as ServerLiveTelemetry;
+      if (res.perf_history) perfHistory = res.perf_history as ServerPerfHistoryPayload;
+      if (res.policy) v15Policy = res.policy as V15DispatchPolicy;
+      if (Array.isArray(res.recent_decisions)) v15Decisions = res.recent_decisions as V15SchedulerDecision[];
+      if (res.distributed && targetBatchId === batch) {
+        data = res.distributed as DistributedBoardPayload;
+        fetchedAtMs = Date.now();
+        lastSyncAtMs = Date.now();
+      }
+      statusError = false;
+      statusMessage = `已向 ${String(res.target ?? targets.join('+'))} 派发 ${Number(res.count ?? safeCount)} 个 ${targetBatchId} 待跑任务（并发 ${Number(res.concurrency ?? safeCount)} 路 · 会话 ${String(res.session ?? '')}）。`;
+      // Follow-up sync after 3s to capture freshly written status.json heartbeats
+      window.setTimeout(() => {
+        if (!signal.aborted) void syncRemoteAndRefresh(targetBatchId, true);
+      }, 3000);
+    } catch (err) {
+      statusError = true;
+      statusMessage = err instanceof Error ? err.message : '派发待跑任务失败。';
+    } finally {
+      busy = false;
+      if (!signal.aborted) render();
+    }
+  }
 
   async function apiGet(targetBatch: DistributedBatchId): Promise<DistributedBoardPayload> {
     const resp = await fetch(`${ENDPOINT}?view=distributed&batch=${encodeURIComponent(targetBatch)}`, {
@@ -271,7 +565,13 @@ export function createDistributedBoard(
   }
 
   async function refresh(nextBatch?: DistributedBatchId) {
-    if (nextBatch) batch = nextBatch;
+    if (nextBatch) {
+      batch = nextBatch;
+      saveActiveBatch(nextBatch);
+      if (DISPATCHABLE_BATCHES.some((b) => b.id === nextBatch)) {
+        dispatchBatch = nextBatch;
+      }
+    }
     try {
       const payload = await apiGet(batch);
       if (signal.aborted) return;
@@ -280,6 +580,9 @@ export function createDistributedBoard(
       holds = payload.gpu_holds;
       onHoldsChange(holds);
       render();
+      if (nextBatch && isSyncableBatch(nextBatch)) {
+        void syncRemoteAndRefresh(nextBatch, true);
+      }
     } catch (err) {
       if (signal.aborted) return;
       statusError = true;
@@ -414,6 +717,295 @@ export function createDistributedBoard(
     render();
   }
 
+  function renderGpuCard(g: GpuLiveCard): string {
+    const isBlocked = g.usability === 'blocked';
+    const badgeLabel = g.usability === 'idle'
+      ? '完全空闲'
+      : g.usability === 'own_usable'
+        ? '本人卡 · 可用'
+        : g.usability === 'shared_usable'
+          ? (g.shared_approved ? '共享可用' : '余量足 · 未开共享')
+          : g.usability === 'blocked'
+            ? '已排除自动'
+            : '满载避让';
+    const memPct = g.total_mib > 0 ? Math.min(100, (g.used_mib / g.total_mib) * 100).toFixed(1) : '0';
+    const otherProcs = g.processes.filter((p) => !p.is_self);
+    const selfProcs = g.processes.filter((p) => p.is_self);
+    const selfVram = selfProcs.reduce((acc, p) => acc + p.vram_mib, 0);
+
+    const renderProcRow = (p: GpuLiveCard['processes'][number]) => `
+      <li class="tele-proc-row" data-self="${String(p.is_self)}" title="${esc(p.cmd)}">
+        <span class="tele-user-pill" data-self="${String(p.is_self)}">${p.is_self ? '本人' : esc(p.user)}</span>
+        <span class="tele-proc-vram">${p.vram_mib} MiB</span>
+        <span class="tele-proc-meta">PID ${p.pid} · ${p.cpu_pct}% · ${esc(p.elapsed)}</span>
+        <span class="tele-proc-tag">${esc(p.tag)}</span>
+      </li>`;
+
+    return `
+      <article class="tele-gpu-card" data-usability="${g.usability}" data-approved="${String(g.shared_approved)}">
+        <header class="tele-gpu-head">
+          <strong>GPU ${g.index}${g.temp_c !== null ? ` <small>${g.temp_c}°C</small>` : ''}</strong>
+          <span class="tele-use-badge" data-usability="${g.usability}" data-approved="${String(g.shared_approved)}">${badgeLabel}</span>
+        </header>
+        <div class="tele-bars">
+          <div class="tele-bar-row">
+            <span>显存 <strong>${g.used_mib.toLocaleString()}</strong> / ${g.total_mib.toLocaleString()} MiB（余 ${(g.free_mib / 1024).toFixed(1)} GiB）</span>
+            <div class="tele-meter"><i style="width:${memPct}%"></i></div>
+          </div>
+          <div class="tele-bar-row">
+            <span>算力 <strong>${g.util_pct}%</strong> · 进程：本人 ${g.self_procs} / 他用户 ${g.other_procs}</span>
+            <div class="tele-meter"><i style="width:${Math.min(100, g.util_pct)}%"></i></div>
+          </div>
+        </div>
+        <p class="tele-reason">${esc(g.usability_reason)}</p>
+        <div class="tele-procs">
+          ${g.processes.length === 0 ? '<p class="tele-empty">当前无计算进程（完全空闲）</p>' : `
+            ${otherProcs.length ? `<ul class="tele-proc-list">${otherProcs.map(renderProcRow).join('')}</ul>` : ''}
+            ${selfProcs.length > 0 && selfProcs.length <= 3 ? `<ul class="tele-proc-list">${selfProcs.map(renderProcRow).join('')}</ul>` : ''}
+            ${selfProcs.length > 3 ? `
+              <details class="tele-self-fold">
+                <summary>本人运行中 ${selfProcs.length} 个任务（共 ${selfVram.toLocaleString()} MiB，点击展开明细）</summary>
+                <ul class="tele-proc-list">${selfProcs.map(renderProcRow).join('')}</ul>
+              </details>` : ''}
+          `}
+        </div>
+        <div class="tele-gpu-actions">
+          <div class="tele-inline-dispatch">
+            <input type="number" class="tele-inline-count" data-card-count="gpu:${g.index}" min="1" max="100" value="4" aria-label="GPU ${g.index} 派发实例数" />
+            <button type="button" class="experiment-button experiment-primary" data-quick-dispatch="gpu:${g.index}" ${busy ? 'disabled' : ''}>派发 ${dispatchBatch.split('_')[0]}</button>
+          </div>
+          <button type="button" class="experiment-button" data-global-toggle-gpu="${g.index}" ${busy ? 'disabled' : ''}>${isBlocked ? '恢复自动' : '排除自动'}</button>
+        </div>
+      </article>`;
+  }
+
+  function renderTelemetryAndPolicyPanel(): string {
+    const pol = v15Policy;
+    const t = telemetry;
+    const shortBatch = dispatchBatch.split('_')[0];
+    const autoSessName = dispatchBatch === 'v17_custom_formations' ? 'v17_auto' : dispatchBatch === 'v16_pymarl_baselines' ? 'v16_auto' : 'v15_auto';
+    const isAutoActive = Boolean(t?.cpu.tmux_sessions.includes(autoSessName));
+    const autoStateTag = pol?.mode === 'paused'
+      ? { text: '自动派发已暂停', state: 'paused' }
+      : isAutoActive
+        ? { text: `自动派发运行中 (${autoSessName})`, state: 'running' }
+        : { text: '自动派发未开启', state: 'idle' };
+
+    const srvQ = t?.batch_queues?.[dispatchBatch]
+      ?? (dispatchBatch === 'v15_anneal_eval' && t?.v15_queue
+        ? { ready_idle: t.v15_queue.ready_idle, running: t.v15_queue.running, completed: t.v15_queue.completed, total: 597 }
+        : null);
+    const liveQ = batch === dispatchBatch && data
+      ? {
+          total: data.counts.total,
+          completed: Math.max(data.counts.completed, srvQ?.completed ?? 0),
+          running: Math.max(data.counts.running, srvQ?.running ?? 0),
+          ready_idle: Math.max(
+            0,
+            data.counts.total
+              - Math.max(data.counts.completed, srvQ?.completed ?? 0)
+              - Math.max(data.counts.running, srvQ?.running ?? 0)
+              - data.counts.blocked,
+          ),
+        }
+      : srvQ;
+
+    const gpuByIdx = new Map((t?.gpus ?? []).map((g) => [g.index, g]));
+    const gpuChips = [0, 1, 2, 3, 4, 5, 6, 7].map((idx) => {
+      const g = gpuByIdx.get(idx);
+      const tok = `gpu:${idx}`;
+      const sub = g ? `${(g.free_mib / 1024).toFixed(1)}G·${g.util_pct}%` : 'GPU服';
+      return `<button type="button" class="tele-card-chip" data-pick-target="${tok}" aria-pressed="${String(selectedTargets.has(tok))}">GPU ${idx} <small>${sub}</small></button>`;
+    }).join('');
+
+    const autoGpuChips = pol
+      ? [0, 1, 2, 3, 4, 5, 6, 7].map((idx) => {
+          const allowed = pol.allowed_gpus.includes(idx) && !pol.blocked_gpus.includes(idx);
+          const g = gpuByIdx.get(idx);
+          const sub = g ? `${(g.free_mib / 1024).toFixed(1)}G` : '';
+          return `<button type="button" class="tele-card-chip" data-auto-chip="true" data-global-toggle-gpu="${idx}" aria-pressed="${String(allowed)}" ${busy ? 'disabled' : ''}>GPU ${idx}${sub ? ` <small>${sub}</small>` : ''}</button>`;
+        }).join('')
+      : '';
+
+    const presetCounts = (dispatchBatch === 'v17_custom_formations' || dispatchBatch === 'v16_pymarl_baselines') ? [12, 24, 36, 64, 96] : [4, 8, 12, 24, 36];
+
+    return `
+      <details class="tele-panel" id="v15-live-telemetry" ${teleOpen ? 'open' : ''}>
+        <summary class="tele-summary">
+          <span><strong>全局 GPU / CPU 性能监视器、逐进程透视与实验派发台</strong>（趋势曲线 + 逐用户占用明细 + 任意批次派发${t ? ` · ${t.server_id.toUpperCase()} 采样 ${formatClockZh(t.checked_at)}` : ''}）</span>
+        </summary>
+        <div class="tele-body">
+          <div class="tele-toolbar">
+            <div class="dist-view-switch" role="group" aria-label="选择透视服务器">
+              <button type="button" class="dist-view-btn" data-tele-srv="gpu" aria-pressed="${String(teleServer === 'gpu')}">GPU 服务器 (10.33.101.35)</button>
+              <button type="button" class="dist-view-btn" data-tele-srv="cpu" aria-pressed="${String(teleServer === 'cpu')}">CPU 服务器 (10.33.101.42)</button>
+            </div>
+            <div class="experiment-server-tools">
+              ${liveQ ? `<span class="tele-queue-pill">${esc(shortBatch)} 待跑可派发 <strong>${liveQ.ready_idle}</strong> · 运行 <strong>${liveQ.running}</strong> · 完成 <strong>${liveQ.completed}/${liveQ.total}</strong></span>` : ''}
+              <button type="button" class="experiment-button experiment-primary" id="tele-refresh-btn" ${teleLoading ? 'disabled' : ''}>${teleLoading ? '采样中…' : '刷新实时透视'}</button>
+            </div>
+          </div>
+
+          ${teleError ? `<p class="experiment-message" data-error="true">${esc(teleError)}</p>` : ''}
+          ${statusMessage ? `<p class="experiment-message" data-error="${String(statusError)}">${esc(statusMessage)}</p>` : ''}
+
+          ${renderPerfMonitorSection({
+            serverId: teleServer,
+            history: perfHistory,
+            telemetry: t,
+            policy: pol,
+            selectedChannel: perfChannel,
+            hours: perfHours,
+            open: perfOpen,
+            hotSecondsOverride,
+            coldSecondsOverride,
+            autoEnabledOverride,
+          })}
+
+          ${!t ? `<p class="dist-hint">${teleLoading ? '正在通过 SSH 实时采集每张 GPU 卡与 CPU 的逐用户/逐进程明细…' : '点击上方「刷新实时透视」查看各卡逐用户占用。'}</p>` : `
+            ${t.gpus.length ? `
+              <div class="tele-gpu-grid">
+                ${t.gpus.map((g) => renderGpuCard(g)).join('')}
+              </div>` : ''}
+
+            <div class="tele-cpu-box">
+              <div class="tele-cpu-head">
+                <div>
+                  <strong>${t.server_id.toUpperCase()} 服务器 CPU 与内存实时占用</strong>
+                  <small>核数 ${t.cpu.cores} · Load ${t.cpu.load1} / ${t.cpu.load5} / ${t.cpu.load15}（负载比 <strong>${t.cpu.load_ratio.toFixed(2)}×</strong>） · 可用内存 ${t.cpu.mem_free_gib} / ${t.cpu.mem_total_gib} GiB</small>
+                </div>
+                <div class="tele-cpu-head-right">
+                  <div class="tele-inline-dispatch">
+                    <input type="number" class="tele-inline-count" data-card-count="${t.server_id === 'cpu' ? 'cpu-server' : 'cpu'}" min="1" max="200" value="${t.server_id === 'cpu' ? 24 : 6}" aria-label="CPU 派发数量" />
+                    <button type="button" class="experiment-button experiment-primary" data-quick-dispatch="${t.server_id === 'cpu' ? 'cpu-server' : 'cpu'}" ${busy ? 'disabled' : ''}>派发 ${esc(shortBatch)} 到此 CPU</button>
+                  </div>
+                  <div class="tele-tmux-list">
+                    <span>活跃 tmux：</span>
+                    ${t.cpu.tmux_sessions.length ? t.cpu.tmux_sessions.map((s) => `<code class="tele-tmux-chip" data-v15="${String(/^v1[4567]/.test(s))}">${esc(s)}</code>`).join('') : '<small>无</small>'}
+                  </div>
+                </div>
+              </div>
+              <div class="tele-cpu-users">
+                ${t.cpu.by_user.map((u) => `
+                  <span class="tele-user-chip" data-self="${String(u.is_self)}">
+                    <strong>${u.is_self ? `本人 (${esc(u.user)})` : esc(u.user)}</strong>
+                    <small>${u.procs} 进程 · CPU ${u.cpu_pct}% · 内存 ${u.mem_gib} GiB</small>
+                  </span>`).join('')}
+              </div>
+              ${t.cpu.top_processes.length ? `
+                <details class="tele-cpu-table-fold" ${t.gpus.length === 0 ? 'open' : ''}>
+                  <summary>Top ${t.cpu.top_processes.length} CPU 消耗进程明细（点击展开/收起）</summary>
+                  <div class="tele-table-wrap">
+                    <table class="tele-cpu-table">
+                      <thead><tr><th>用户</th><th>PID</th><th>CPU%</th><th>内存</th><th>时长</th><th>任务 / 命令</th></tr></thead>
+                      <tbody>
+                        ${t.cpu.top_processes.map((p) => `
+                          <tr data-self="${String(p.is_self)}" title="${esc(p.cmd)}">
+                            <td><span class="tele-user-pill" data-self="${String(p.is_self)}">${p.is_self ? '本人' : esc(p.user)}</span></td>
+                            <td>${p.pid}</td>
+                            <td>${p.cpu_pct}%</td>
+                            <td>${p.mem_gib} GiB</td>
+                            <td>${esc(p.elapsed)}</td>
+                            <td><strong>${esc(p.tag)}</strong> <small>${esc(p.cmd.slice(0, 96))}</small></td>
+                          </tr>`).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>` : ''}
+            </div>
+          `}
+
+          <div class="tele-dual-deck">
+            <section class="tele-mode-card" data-mode-kind="manual">
+              <header class="tele-mode-head">
+                <div>
+                  <h4>① 选中卡派发待跑实验实例</h4>
+                  <p>切换任意实验批次，点选目标 GPU 卡（支持多卡联选）或 CPU 节点，直接派发 N 个待跑实例。</p>
+                </div>
+                ${liveQ ? `<span class="tele-mode-badge" data-state="running">${esc(shortBatch)} 待跑 ${liveQ.ready_idle}</span>` : ''}
+              </header>
+              <form id="global-manual-form" class="tele-mode-form">
+                <div class="tele-compact-row">
+                  <label>目标实验批次
+                    <select name="batch_id" id="global-dispatch-batch">
+                      ${DISPATCHABLE_BATCHES.map((b) => `<option value="${esc(b.id)}" ${dispatchBatch === b.id ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
+                    </select>
+                  </label>
+                  <label>派发实例数 (N)
+                    <input type="number" name="count" id="global-dispatch-count" min="1" max="400" value="${manualCount}" />
+                  </label>
+                </div>
+                <div>
+                  <span class="tele-auto-exclude-note">点选目标卡 / 节点（可多选 GPU 联合派发）：</span>
+                  <div class="tele-card-picker" style="margin-top:4px;">
+                    ${gpuChips}
+                    <button type="button" class="tele-card-chip" data-pick-target="cpu" aria-pressed="${String(selectedTargets.has('cpu'))}">GPU服 CPU${t && t.server_id === 'gpu' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
+                    <button type="button" class="tele-card-chip" data-pick-target="cpu-server" aria-pressed="${String(selectedTargets.has('cpu-server'))}">256核独立 CPU服${t && t.server_id === 'cpu' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
+                  </div>
+                </div>
+                <div class="tele-mode-footer">
+                  <div class="tele-count-row">
+                    <span class="tele-auto-exclude-note">快捷数量：</span>
+                    <div class="tele-preset-pills">
+                      ${presetCounts.map((n) => `<button type="button" class="tele-preset-btn" data-preset-count="${n}" aria-pressed="${String(manualCount === n)}">${n}</button>`).join('')}
+                    </div>
+                  </div>
+                  <button type="submit" class="experiment-button experiment-primary" ${busy ? 'disabled' : ''}>立即派发 ${manualCount} 个 ${esc(shortBatch)} 实例</button>
+                </div>
+              </form>
+            </section>
+
+            ${pol ? `
+              <section class="tele-mode-card" data-mode-kind="auto">
+                <header class="tele-mode-head">
+                  <div>
+                    <h4>② 管理自动派发</h4>
+                    <p>点选允许参与均衡的 GPU 卡并设定总并发上限，后台自动按可用显存认领 <strong>${esc(shortBatch)}</strong> 待跑任务。</p>
+                  </div>
+                  <span class="tele-mode-badge" data-state="${autoStateTag.state}">${autoStateTag.text}</span>
+                </header>
+                <form id="global-policy-form" class="tele-mode-form">
+                  <div>
+                    <span class="tele-auto-exclude-note">参与自动派发的 GPU 卡（点击卡片切换启用 / 排除）：</span>
+                    <div class="tele-card-picker" style="margin-top:4px;">
+                      ${autoGpuChips}
+                    </div>
+                  </div>
+                  <div class="tele-compact-row">
+                    <label class="tele-check-inline" style="align-self:center;">
+                      <input type="checkbox" name="smart_share" ${pol.allow_shared_other_user_gpus || pol.cpu_fallback_enabled ? 'checked' : ''} />
+                      允许空闲共享卡与 CPU 协同分担
+                    </label>
+                    <label>自动最大总并发
+                      <input type="number" name="max_total_gpu_workers" min="1" max="64" value="${pol.max_total_gpu_workers}" />
+                    </label>
+                  </div>
+                  <div class="tele-mode-footer">
+                    <span class="tele-auto-exclude-note">已启用 ${8 - pol.blocked_gpus.length} / 8 张 GPU 卡</span>
+                    <div class="tele-mode-btns">
+                      <button type="submit" class="experiment-button experiment-primary" ${busy ? 'disabled' : ''}>${isAutoActive && pol.mode !== 'paused' ? '更新自动派发' : `开启 ${esc(shortBatch)} 自动派发`}</button>
+                      ${pol.mode !== 'paused'
+                        ? `<button type="button" class="experiment-button" id="global-pause-auto-btn" ${busy ? 'disabled' : ''}>暂停自动派发</button>`
+                        : ''}
+                    </div>
+                  </div>
+                </form>
+              </section>` : ''}
+          </div>
+
+          ${v15Decisions.length ? `
+            <details class="tele-decisions-fold">
+              <summary>最近自动派发决策记录（${v15Decisions.length} 条 · 点击展开）</summary>
+              <div class="tele-decisions">
+                <ul>
+                  ${v15Decisions.slice(0, 10).map((dec) => `<li><code>${esc(formatClockZh(dec.ts))}</code> <strong>${esc(dec.arm_key)}</strong> → <code>${esc(dec.device)}${dec.gpu !== null ? ':' + dec.gpu : ''}</code> · ${esc(dec.reason)}</li>`).join('')}
+                </ul>
+              </div>
+            </details>` : ''}
+        </div>
+      </details>`;
+  }
+
   function renderInspector(arm: DistributedArmItem | undefined): string {
     if (!arm) {
       return '<p class="dist-hint">点击任意四色状态格查看该 arm 的主机归属、GPU 编号、步数、All-9 胜率或阻碍日志。</p>';
@@ -433,7 +1025,7 @@ export function createDistributedBoard(
           <span>执行节点：<strong>${esc(arm.host_id ?? '等待认领')}</strong></span>
           <span>队列方向：<strong>${dirLabel}</strong></span>
           <span>绑定设备：<strong>${arm.gpu !== null ? `GPU ${arm.gpu}` : 'CPU'}</strong></span>
-          <span>${batch === 'v14_dyim_v3' ? '局数进度' : '步数进度'}：<strong>${arm.steps.toLocaleString()} / ${arm.target_steps.toLocaleString()}</strong></span>
+          <span>${batch === 'v17_custom_formations' || batch === 'v16_pymarl_baselines' || batch === 'v15_anneal_eval' || batch === 'v14_dyim_v3' ? '局数进度' : '步数进度'}：<strong>${arm.steps.toLocaleString()} / ${arm.target_steps.toLocaleString()}</strong></span>
           <span>All-9 胜率：<strong>${arm.all9_win_rate !== null ? `${arm.all9_win_rate.toFixed(2)}%` : '—'}</strong></span>
           <span>耗时：<strong>${arm.wall_seconds !== null ? `${arm.wall_seconds.toFixed(1)}s` : '—'}</strong></span>
         </div>
@@ -444,8 +1036,13 @@ export function createDistributedBoard(
   function render() {
     if (!data) {
       section.innerHTML = `
-        <header class="experiment-panel-heading"><h3>双端实验进度汇总（四色状态看板）</h3></header>
-        <p class="experiment-note">${esc(statusMessage || '正在读取本机与服务器任务队列…')}</p>`;
+        <section class="experiment-section experiment-distributed experiment-telemetry-top">
+          ${renderTelemetryAndPolicyPanel()}
+        </section>
+        <section class="experiment-section experiment-distributed">
+          <header class="experiment-panel-heading"><h3>本机 + 服务器双端实验进度实时汇总</h3></header>
+          <p class="experiment-note">${esc(statusMessage || '正在读取本机与服务器任务队列…')}</p>
+        </section>`;
       return;
     }
 
@@ -516,6 +1113,11 @@ export function createDistributedBoard(
       : '尚未产生执行记录';
 
     section.innerHTML = `
+      <section class="experiment-section experiment-distributed experiment-telemetry-top">
+        ${renderTelemetryAndPolicyPanel()}
+      </section>
+
+      <section class="experiment-section experiment-distributed">
       <header class="experiment-panel-heading">
         <div>
           <h3>本机 + 服务器双端实验进度实时汇总</h3>
@@ -523,6 +1125,9 @@ export function createDistributedBoard(
         </div>
         <div class="experiment-server-tools">
           <select class="dist-select" id="dist-batch-select" aria-label="选择实验批次">
+            <option value="v17_custom_formations" ${batch === 'v17_custom_formations' ? 'selected' : ''}>v17 先导验证 + 自定义镜像/随机站位：P0 51先导 → P1 432 [DyIM-egate/MAPPO/QMIX] → 剩≤5%解锁 P2 576（${batch === 'v17_custom_formations' ? total : 1059} arms · 34 场景）</option>
+            <option value="v16_pymarl_baselines" ${batch === 'v16_pymarl_baselines' ? 'selected' : ''}>v16 PyMARL 多基准对比：VDN / IQL / QTRAN / COMA（${batch === 'v16_pymarl_baselines' ? total : 384} arms · 19 场景）</option>
+            <option value="v15_anneal_eval" ${batch === 'v15_anneal_eval' ? 'selected' : ''}>v15 末段三层退火 + 每500局冻结评估（续训自 v14 · ${batch === 'v15_anneal_eval' ? total : 597} arms）</option>
             <option value="v14_dyim_v3" ${batch === 'v14_dyim_v3' ? 'selected' : ''}>v14 DyIM-v3 可微势力场 + 单元融合（Core + Ext · ${batch === 'v14_dyim_v3' ? total : 618} arms · 按局数）</option>
             <option value="v13_dyim_scale" ${batch === 'v13_dyim_scale' ? 'selected' : ''}>v13 DyIM-CHRL 大规模正式训练（10 种子 × 19 场景 + 消融 + PK · 1,920 arms）</option>
             <option value="v12_dyim_v2" ${batch === 'v12_dyim_v2' ? 'selected' : ''}>v12 DyIM-CHRL 路线B对照与PK（CPU 服务器 · 20 arms）</option>
@@ -530,9 +1135,9 @@ export function createDistributedBoard(
             <option value="v10_all13" ${batch === 'v10_all13' ? 'selected' : ''}>v10 初版验证（3 种子 × 8k 步 · 444 arms）</option>
           </select>
           ${blocked > 0 ? `<button type="button" class="experiment-button dist-repair-btn" id="dist-repair-blocked-btn" ${busy ? 'disabled' : ''}>一键按报错修复并入队 (${blocked})</button>` : ''}
-          ${batch === 'v14_dyim_v3' || batch === 'v13_dyim_scale' || batch === 'v12_dyim_v2' ? `<button type="button" class="experiment-button experiment-primary" id="dist-sync-cpu-btn" ${busy ? 'disabled' : ''}>${batch === 'v14_dyim_v3' ? '同步 GPU/CPU 进度' : '同步 CPU 进度'}</button>` : ''}
+          ${isSyncableBatch(batch) ? `<button type="button" class="experiment-button experiment-primary" id="dist-sync-cpu-btn" ${busy ? 'disabled' : ''}>${batch === 'v17_custom_formations' || batch === 'v16_pymarl_baselines' || batch === 'v15_anneal_eval' || batch === 'v14_dyim_v3' ? '同步 GPU/CPU 进度' : '同步 CPU 进度'}</button>` : ''}
           <button type="button" class="experiment-button" id="dist-refresh-btn" ${busy ? 'disabled' : ''}>刷新进度</button>
-          <a class="experiment-button" href="${batch === 'v14_dyim_v3' || batch === 'v13_dyim_scale' || batch === 'v12_dyim_v2' ? '/experiment-panels/dyim-chrl-v2/' : '/experiment-panels/hrl-imcbs-state-encoding/?batch=sc2ba-migration-20261125&version=sc2ba-v10-all13-matrix-v1'}" target="_blank" rel="noopener">${batch === 'v14_dyim_v3' || batch === 'v13_dyim_scale' || batch === 'v12_dyim_v2' ? '查看 DyIM-CHRL v2 面板 ↗' : '查看 v10/v11 曲线面板 ↗'}</a>
+          <a class="experiment-button" href="${isSyncableBatch(batch) ? '/experiment-panels/dyim-chrl-v2/' : '/experiment-panels/hrl-imcbs-state-encoding/?batch=sc2ba-migration-20261125&version=sc2ba-v10-all13-matrix-v1'}" target="_blank" rel="noopener">${isSyncableBatch(batch) ? '查看 DyIM-CHRL v2 面板 ↗' : '查看 v10/v11 曲线面板 ↗'}</a>
         </div>
       </header>
 
@@ -622,6 +1227,42 @@ export function createDistributedBoard(
               <button type="button" class="experiment-button" data-release-hold="${esc(h.server_id)}:${h.gpu_index}" ${busy ? 'disabled' : ''}>取消占用</button>
             </span>`).join('')}
         </div>` : ''}
+
+      ${batch === 'v17_custom_formations' ? (() => {
+        const p0Arms = d.arms.filter((a) => a.track.startsWith('v17-P0-'));
+        const p1Arms = d.arms.filter((a) => a.track.startsWith('v17-P1-'));
+        const p2Arms = d.arms.filter((a) => a.track.startsWith('v17-P2-'));
+        const p0Done = p0Arms.filter((a) => a.state === 'completed').length;
+        const p0Run = p0Arms.filter((a) => a.state === 'running').length;
+        const p1Done = p1Arms.filter((a) => a.state === 'completed').length;
+        const p1Run = p1Arms.filter((a) => a.state === 'running').length;
+        const p2Done = p2Arms.filter((a) => a.state === 'completed').length;
+        const p2Run = p2Arms.filter((a) => a.state === 'running').length;
+        const p01Total = p0Arms.length + p1Arms.length;
+        const p01Done = p0Done + p1Done;
+        const p01Rem = Math.max(0, p01Total - p01Done);
+        const unlockThresh = Math.floor(p01Total * 0.05 + 1e-9);
+        const p2Unlocked = p01Total === 0 || p01Rem <= unlockThresh;
+        const remPct = p01Total > 0 ? ((p01Rem / p01Total) * 100).toFixed(1) : '0.0';
+        return `
+      <div class="dist-timing-cards dist-tier-cards" aria-label="v17 三级队列优先派发与 5% 门控">
+        <div class="dist-timing-card">
+          <span class="dist-timing-label">Tier P0 · 先导验证与新实验（绝对最先跑）</span>
+          <strong class="dist-timing-value">${p0Done} / ${p0Arms.length}${p0Run > 0 ? ` · ${p0Run} 跑` : ''}</strong>
+          <span class="dist-timing-sub">v17-P0-ZeroAnneal (18 · 续v15退火至0) · EgateSMAC (15 · 兵种自适应门控) · UnderBudget (18 · 高难图扩容)</span>
+        </div>
+        <div class="dist-timing-card">
+          <span class="dist-timing-label">Tier P1 · 24 自定义镜像/随机站位核心组</span>
+          <strong class="dist-timing-value">${p1Done} / ${p1Arms.length}${p1Run > 0 ? ` · ${p1Run} 跑` : ''}</strong>
+          <span class="dist-timing-sub">DyIM-egate / R-MAPPO / QMIX × 3 种子 · rand/tight/surr 成对精确镜像 + 自适应 0 探索退火</span>
+        </div>
+        <div class="dist-timing-card">
+          <span class="dist-timing-label">Tier P2 · 其余基线（5% 自动解锁门控）</span>
+          <strong class="dist-timing-value" data-timing-status="${p2Unlocked ? 'running' : 'not_started'}">${p2Unlocked ? '已解锁' : '待解锁'} · ${p2Done} / ${p2Arms.length}${p2Run > 0 ? ` · ${p2Run} 跑` : ''}</strong>
+          <span class="dist-timing-sub">VDN / IQL / QTRAN / COMA · P0+P1 剩余 ${p01Rem}/${p01Total} (${remPct}%，降至 ≤${unlockThresh} 臂 / 5% 自动解锁)</span>
+        </div>
+      </div>`;
+      })() : ''}
 
       <div class="dist-scenarios">
         ${d.scenarios.map((s) => `
@@ -763,6 +1404,7 @@ export function createDistributedBoard(
             </div>` : ''}
         </div>
       </details>
+      </section>
     `;
 
     // Wire events
@@ -787,7 +1429,10 @@ export function createDistributedBoard(
       selectedArmKey = '';
       void refresh(next);
     });
-    section.querySelector('#dist-refresh-btn')?.addEventListener('click', () => void refresh());
+    section.querySelector('#dist-refresh-btn')?.addEventListener('click', () => {
+      if (!teleLoading) void loadTelemetry(teleServer, 'manual', true);
+      void syncRemoteAndRefresh(batch, false);
+    });
     section.querySelector('#dist-repair-blocked-btn')?.addEventListener('click', () => void repairBlockedAll());
     section.querySelectorAll<HTMLButtonElement>('[data-matrix-view]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -806,33 +1451,9 @@ export function createDistributedBoard(
         render();
       });
     });
-    section.querySelector('#dist-sync-cpu-btn')?.addEventListener('click', async () => {
-      if (busy) return;
-      const syncBatch = batch === 'v14_dyim_v3'
-        ? 'v14_dyim_v3'
-        : batch === 'v12_dyim_v2' ? 'v12_dyim_v2' : 'v13_dyim_scale';
-      const srcLabel = syncBatch === 'v14_dyim_v3' ? 'GPU/CPU 服务器' : 'CPU 服务器';
-      busy = true;
-      statusError = false;
-      statusMessage = `正在从 ${srcLabel} 拉取 ${syncBatch} 最新四色状态与评估结果…`;
-      render();
-      try {
-        const res = await apiPost({ action: 'distributed-sync-cpu', batch_id: syncBatch });
-        if (res.distributed) {
-          data = res.distributed as DistributedBoardPayload;
-          fetchedAtMs = Date.now();
-          holds = data.gpu_holds;
-          onHoldsChange(holds);
-        }
-        statusError = false;
-        statusMessage = `已从 ${srcLabel} 同步 ${Number(res.synced_files ?? 0)} 个状态/报告文件，${syncBatch} 看板与 DyIM-CHRL v2 面板均已更新。`;
-      } catch (err) {
-        statusError = true;
-        statusMessage = err instanceof Error ? err.message : `同步 ${srcLabel} 进度失败。`;
-      } finally {
-        busy = false;
-        if (!signal.aborted) render();
-      }
+    section.querySelector('#dist-sync-cpu-btn')?.addEventListener('click', () => {
+      if (!teleLoading) void loadTelemetry(teleServer, 'manual', true);
+      void syncRemoteAndRefresh(batch, false);
     });
     section.querySelectorAll<HTMLButtonElement>('[data-pick-state]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -902,6 +1523,148 @@ export function createDistributedBoard(
     detailsEl?.addEventListener('toggle', () => {
       configOpen = detailsEl.open;
     });
+    const teleDetailsEl = section.querySelector<HTMLDetailsElement>('#v15-live-telemetry');
+    teleDetailsEl?.addEventListener('toggle', () => {
+      teleOpen = teleDetailsEl.open;
+    });
+    const perfDetailsEl = section.querySelector<HTMLDetailsElement>('#perf-monitor-panel');
+    perfDetailsEl?.addEventListener('toggle', () => {
+      perfOpen = perfDetailsEl.open;
+    });
+    section.querySelectorAll<HTMLButtonElement>('[data-perf-channel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextCh = (btn.dataset.perfChannel || 'overview') as PerfChannelId;
+        if (nextCh === perfChannel) return;
+        perfChannel = nextCh;
+        render();
+      });
+    });
+    section.querySelectorAll<HTMLButtonElement>('[data-perf-hours]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const h = Number(btn.dataset.perfHours);
+        if (!Number.isFinite(h) || h === perfHours) return;
+        void loadPerfHistoryOnly(h);
+      });
+    });
+    bindPerfMonitorHover(section);
+    section.querySelectorAll<HTMLButtonElement>('[data-tele-srv]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const srv = btn.dataset.teleSrv === 'cpu' ? 'cpu' : 'gpu';
+        if (srv !== teleServer || !telemetry) void loadTelemetry(srv, 'manual');
+      });
+    });
+    section.querySelector('#tele-refresh-btn')?.addEventListener('click', () => {
+      if (!teleLoading) void loadTelemetry(teleServer, 'manual');
+    });
+    section.querySelectorAll<HTMLButtonElement>('[data-quick-dispatch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.quickDispatch || '';
+        if (!target) return;
+        const inputEl = section.querySelector<HTMLInputElement>(`[data-card-count="${target}"]`);
+        const countVal = Number(inputEl?.value ?? 4);
+        selectedTargets = new Set([target]);
+        manualCount = Number.isFinite(countVal) && countVal > 0 ? Math.round(countVal) : 4;
+        void dispatchSelectedCards([target], manualCount, dispatchBatch);
+      });
+    });
+    section.querySelector<HTMLSelectElement>('#global-dispatch-batch')?.addEventListener('change', (ev) => {
+      const nextB = (ev.target as HTMLSelectElement).value as DistributedBatchId;
+      dispatchBatch = nextB;
+      if (batch !== nextB) {
+        filterTrack = 'ALL';
+        filterState = 'ALL';
+        filterScenario = 'ALL';
+        filterHost = 'ALL';
+        selectedArmKey = '';
+        void refresh(nextB);
+      } else {
+        render();
+      }
+    });
+    section.querySelector<HTMLInputElement>('#global-dispatch-count')?.addEventListener('change', (ev) => {
+      const val = Number((ev.target as HTMLInputElement).value);
+      if (Number.isFinite(val) && val > 0) {
+        manualCount = Math.max(1, Math.min(400, Math.round(val)));
+        render();
+      }
+    });
+    section.querySelectorAll<HTMLButtonElement>('[data-preset-count]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const n = Number(btn.dataset.presetCount);
+        if (Number.isFinite(n) && n > 0) {
+          manualCount = n;
+          render();
+        }
+      });
+    });
+    section.querySelectorAll<HTMLButtonElement>('[data-pick-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tok = btn.dataset.pickTarget || '';
+        if (!tok) return;
+        if (tok === 'cpu-server') {
+          selectedTargets = new Set(['cpu-server']);
+        } else if (tok === 'cpu') {
+          selectedTargets = new Set(['cpu']);
+        } else {
+          selectedTargets.delete('cpu-server');
+          selectedTargets.delete('cpu');
+          if (selectedTargets.has(tok) && selectedTargets.size > 1) {
+            selectedTargets.delete(tok);
+          } else {
+            selectedTargets.add(tok);
+          }
+        }
+        render();
+      });
+    });
+    section.querySelector<HTMLFormElement>('#global-manual-form')?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const form = ev.currentTarget as HTMLFormElement;
+      const fd = new FormData(form);
+      const chosenBatch = (fd.get('batch_id') as DistributedBatchId) || dispatchBatch;
+      dispatchBatch = chosenBatch;
+      manualCount = Math.max(1, Math.min(400, Math.round(Number(fd.get('count') ?? manualCount) || manualCount)));
+      void dispatchSelectedCards([...selectedTargets], manualCount, chosenBatch);
+    });
+    section.querySelectorAll<HTMLButtonElement>('[data-global-toggle-gpu]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const gIdx = Number(btn.dataset.globalToggleGpu);
+        if (!Number.isInteger(gIdx) || !v15Policy) return;
+        const blocked = new Set(v15Policy.blocked_gpus);
+        const allowed = new Set(v15Policy.allowed_gpus);
+        let note: string;
+        if (blocked.has(gIdx) || !allowed.has(gIdx)) {
+          blocked.delete(gIdx);
+          allowed.add(gIdx);
+          note = `恢复 GPU ${gIdx}`;
+        } else {
+          blocked.add(gIdx);
+          note = `排除 GPU ${gIdx}`;
+        }
+        void saveGlobalAutoPolicy({
+          allowed_gpus: [...allowed].sort((a, b) => a - b),
+          blocked_gpus: [...blocked].sort((a, b) => a - b),
+        }, note, false);
+      });
+    });
+    section.querySelector('#global-pause-auto-btn')?.addEventListener('click', () => {
+      void saveGlobalAutoPolicy({ mode: 'paused' }, '暂停自动派发', false);
+    });
+    section.querySelector<HTMLFormElement>('#global-policy-form')?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const form = ev.currentTarget as HTMLFormElement;
+      const fd = new FormData(form);
+      const smartShare = fd.has('smart_share');
+      void saveGlobalAutoPolicy({
+        mode: 'auto',
+        prefer_own_cards: false,
+        max_workers_per_gpu: 16,
+        max_total_gpu_workers: Math.max(1, Math.min(64, Math.round(Number(fd.get('max_total_gpu_workers') ?? 24) || 24))),
+        allow_shared_other_user_gpus: smartShare,
+        qmix_on_cpu: smartShare,
+        cpu_fallback_enabled: smartShare,
+      }, `${dispatchBatch.split('_')[0]} 自动派发`, true);
+    });
     section.querySelector<HTMLFormElement>('#dist-config-form')?.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       if (busy) return;
@@ -964,6 +1727,12 @@ export function createDistributedBoard(
   signal.addEventListener('abort', () => window.clearInterval(clockTimer), { once: true });
 
   void refresh();
+  void loadTelemetry('gpu');
+  if (isSyncableBatch(batch)) {
+    window.setTimeout(() => {
+      if (!signal.aborted) void syncRemoteAndRefresh(batch, true);
+    }, 600);
+  }
 
   return {
     view: section,
@@ -971,6 +1740,7 @@ export function createDistributedBoard(
     getHolds: () => holds,
     holdGpu,
     releaseGpu,
+    syncRefreshPolicy,
     destroy: () => {
       window.clearInterval(clockTimer);
       section.remove();

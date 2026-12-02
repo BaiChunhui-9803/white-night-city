@@ -63,6 +63,24 @@ export async function removeRelayResource(id: string) {
   announce('resources');
 }
 
+export async function clearRelayResources() {
+  await request('resources', 'readwrite', (table) => table.clear());
+  announce('resources');
+}
+
+export async function restoreRelayResources(items: RelayResource[]) {
+  if (!items.length) return;
+  const db = await database();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction('resources', 'readwrite');
+    const table = transaction.objectStore('resources');
+    for (const item of items) table.put(item);
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new Error('The resource tray could not be restored.'));
+  });
+  announce('resources');
+}
+
 const defaultDraft = (): RelayDraft => ({ title: 'White Night City report', items: [], updatedAt: 0 });
 
 export async function readRelayDraft() {

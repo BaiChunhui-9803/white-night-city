@@ -4,17 +4,24 @@ import {
   linkExperiment, organizeExperiments, readExperimentBoard, restoreExperiment, submitExperiment, validateExperimentProject, validateExperimentSubmission,
 } from './experiment-console';
 import {
+  dispatchGlobalManualBatch,
+  dispatchV15ManualBatch,
+  launchGlobalAutoScheduler,
+  launchV15AutoScheduler,
   normalizeDistributedBatchId,
+  probeServerLiveTelemetry,
   readDistributedBoard,
   releaseGpuHold,
   repairBlockedBatch,
   reportDistributedArm,
   requestGpuHold,
   retryBlockedArm,
+  saveAndPushGlobalDispatchPolicy,
   saveDistributedConfig,
   syncCpuBatchFromServer,
   syncGpuHold,
 } from './experiment-distributed-store';
+import { readServerPerfHistory } from './experiment-perf-store';
 import { experimentServerId } from './experiment-console-config';
 import { codexExperimentConversations } from './dispatch-db';
 import { registeredServerPassword, saveRegisteredServer, setDispatchOrder } from './experiment-server-management';
@@ -55,6 +62,18 @@ export const GET: APIRoute = async (context) => {
     if (view === 'distributed') {
       return json(readDistributedBoard(context.url.searchParams.get('batch')));
     }
+    if (view === 'v15-telemetry') {
+      const srv = context.url.searchParams.get('server') === 'cpu' ? 'cpu' : 'gpu';
+      const srcRaw = context.url.searchParams.get('source');
+      const source = srcRaw === 'manual' ? 'manual' : srcRaw === 'cold' ? 'cold' : 'hot';
+      const hours = Number(context.url.searchParams.get('hours') ?? 12);
+      return json({ ok: true, ...(await probeServerLiveTelemetry(srv, undefined, source, hours)) });
+    }
+    if (view === 'perf-history') {
+      const srv = context.url.searchParams.get('server') === 'cpu' ? 'cpu' : 'gpu';
+      const hours = Number(context.url.searchParams.get('hours') ?? 12);
+      return json({ ok: true, perf_history: readServerPerfHistory(srv, hours) });
+    }
     return json(await readExperimentBoard());
   }
   catch (error) { return failure(error); }
@@ -72,7 +91,7 @@ export const POST: APIRoute = async (context) => {
     if (body.length > 65536) return json({ error: 'The request is too large.' }, 413);
     const data = JSON.parse(body) as Record<string, unknown> | null;
     const action = typeof data?.action === 'string' ? data.action : '';
-    const isDistributedAction = action.startsWith('gpu-') || action.startsWith('distributed-');
+    const isDistributedAction = action.startsWith('gpu-') || action.startsWith('distributed-') || action.startsWith('v15-') || action.startsWith('global-');
     if (!isDistributedAction && body.length > 8000) return json({ error: 'The request is too large.' }, 413);
 
     if (action === 'gpu-hold') {
@@ -104,10 +123,16 @@ export const POST: APIRoute = async (context) => {
       return json({ ok: true, config: cfg, distributed: readDistributedBoard(cfg.batch_id) });
     }
     if (action === 'distributed-sync-cpu') {
-      const targetBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v14_dyim_v3');
-      const syncBatch = targetBatch === 'v14_dyim_v3'
-        ? 'v14_dyim_v3'
-        : targetBatch === 'v12_dyim_v2' ? 'v12_dyim_v2' : 'v13_dyim_scale';
+      const targetBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v15_anneal_eval');
+      const syncBatch = targetBatch === 'v17_custom_formations'
+        ? 'v17_custom_formations'
+        : targetBatch === 'v16_pymarl_baselines'
+        ? 'v16_pymarl_baselines'
+        : targetBatch === 'v15_anneal_eval'
+          ? 'v15_anneal_eval'
+          : targetBatch === 'v14_dyim_v3'
+            ? 'v14_dyim_v3'
+            : targetBatch === 'v12_dyim_v2' ? 'v12_dyim_v2' : 'v13_dyim_scale';
       const synced = await syncCpuBatchFromServer(syncBatch);
       return json({ ...synced, batch_id: syncBatch, distributed: readDistributedBoard(syncBatch) });
     }
@@ -115,6 +140,53 @@ export const POST: APIRoute = async (context) => {
       const targetBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v14_dyim_v3');
       const repair = await repairBlockedBatch(targetBatch);
       return json({ ...repair, distributed: readDistributedBoard(targetBatch) });
+    }
+    if (action === 'global-auto-policy' || action === 'v15-policy-save') {
+      const saved = await saveAndPushGlobalDispatchPolicy(data ?? {});
+      const targetBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v16_pymarl_baselines');
+      const srv = data?.server === 'cpu' ? 'cpu' : 'gpu';
+      let autoSession: { session: string; already_running: boolean } | null = null;
+      if (data?.ensure_auto_running === true && saved.policy.mode !== 'paused') {
+        autoSession = await launchGlobalAutoScheduler(
+          targetBatch,
+          saved.policy.max_total_gpu_workers + saved.policy.max_cpu_workers,
+          srv,
+        );
+      }
+      const tele = await probeServerLiveTelemetry(srv, saved.policy, 'manual').catch(() => null);
+      return json({
+        ...saved,
+        ...(autoSession ? { auto_session: autoSession } : {}),
+        ...(tele ? { telemetry: tele.telemetry, recent_decisions: tele.recent_decisions, perf_history: tele.perf_history } : {}),
+        distributed: readDistributedBoard(targetBatch),
+      });
+    }
+    if (action === 'v15-launch-auto') {
+      const res = await launchV15AutoScheduler(data?.workers);
+      const tele = await probeServerLiveTelemetry('gpu', undefined, 'manual').catch(() => null);
+      return json({
+        ...res,
+        ...(tele ? { telemetry: tele.telemetry, policy: tele.policy, recent_decisions: tele.recent_decisions, perf_history: tele.perf_history } : {}),
+      });
+    }
+    if (action === 'global-manual-dispatch' || action === 'v15-manual-dispatch') {
+      const res = action === 'global-manual-dispatch'
+        ? await dispatchGlobalManualBatch(data ?? {})
+        : await dispatchV15ManualBatch(data ?? {});
+      const dispBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v15_anneal_eval');
+      const syncBatch = dispBatch === 'v17_custom_formations' || dispBatch === 'v16_pymarl_baselines' || dispBatch === 'v15_anneal_eval' || dispBatch === 'v14_dyim_v3'
+        ? dispBatch
+        : null;
+      const srv: 'gpu' | 'cpu' = data?.server === 'cpu' ? 'cpu' : 'gpu';
+      const [tele] = await Promise.all([
+        probeServerLiveTelemetry(srv, undefined, 'manual').catch(() => null),
+        syncBatch ? syncCpuBatchFromServer(syncBatch).catch(() => null) : Promise.resolve(null),
+      ]);
+      return json({
+        ...res,
+        ...(tele ? { telemetry: tele.telemetry, policy: tele.policy, recent_decisions: tele.recent_decisions, perf_history: tele.perf_history } : {}),
+        distributed: readDistributedBoard(dispBatch),
+      });
     }
 
     const server = data?.server === undefined ? undefined : identifier(data.server, experimentServerId);

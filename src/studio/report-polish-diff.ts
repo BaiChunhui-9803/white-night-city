@@ -69,6 +69,27 @@ export const REF_MAP: Record<string, string> = {
   'sec:setup': 'IV',
   'sec:results': 'V',
   'sec:conclusion': 'VI',
+  // 20261130 Biweekly Summary cross-reference labels
+  'fig:evolution': '1',
+  'fig:arch_overall': '2',
+  'fig:mod_atif_dual': '3',
+  'fig:mod_vq_cls': '4',
+  'fig:mm6_curves_box': '5',
+  'fig:smac_curves_box': '6',
+  'fig:pk_and_mech': '7',
+  'fig:running_queues': '8',
+  'tab:master_19': '1',
+  'tab:running_v14': '2',
+  'tab:running_v15': '3',
+  'eq:atif': '1',
+  'eq:engage_attn': '2',
+  'eq:bisim': '3',
+  'eq:cls5d': '4',
+  'eq:film': '5',
+  'fig:mm8_im': '3',
+  'fig:pk_5x5': '7',
+  'sec:experiments': 'III',
+  'eq:cross_attn': '2',
 };
 
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'];
@@ -194,6 +215,12 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
       if (cmdMatch) {
         const cmd = cmdMatch[1];
         const afterCmd = i + 1 + cmd.length;
+        if (cmd === 'noindent' || cmd === 'quad' || cmd === 'qquad') {
+          flush();
+          i = afterCmd;
+          while (i < src.length && src[i] === ' ') i++;
+          continue;
+        }
         if (cmd === 'textbf' || cmd === 'textit' || cmd === 'emph') {
           const grp = readBalancedGroup(src, afterCmd);
           if (grp) {
@@ -234,7 +261,13 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
             if (tGrp) {
               flush();
               const cname = cGrp.content.trim();
-              const col = cname === 'blue' ? 'var(--pw-rev-blue, #3b82f6)' : cname === 'cGreen' ? 'var(--pw-ok)' : cname === 'cRed' ? 'var(--pw-warn)' : style.color;
+              const col = cname === 'blue'
+                ? 'var(--pw-rev-blue, #3b82f6)'
+                : cname === 'cGreen'
+                  ? 'var(--pw-ok)'
+                  : cname === 'cRed' || cname === 'red'
+                    ? 'var(--pw-warn, #ef4444)'
+                    : style.color;
               parseLatexIntoTokens(tGrp.content, out, { ...style, color: col });
               i = tGrp.end;
               continue;

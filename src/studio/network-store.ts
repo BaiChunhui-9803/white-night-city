@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -32,10 +33,12 @@ import {
   type ParsedClashVergeConfig,
 } from './network-mihomo.ts';
 
-const NETWORK_SCHEMA_VERSION = 6;
+const NETWORK_SCHEMA_VERSION = 7;
 const CST_OFFSET_MS = 8 * 3600_000;
 const HOUR_MS = 3600_000;
 const DAY_MS = 24 * HOUR_MS;
+const COMPACT_SLOT_MS = 10 * 60_000; // 10-minute compaction buckets for noisy heartbeats
+let lastCompactAtMs = 0;
 
 export class NetworkInputError extends Error {
   status: number;
@@ -303,6 +306,163 @@ function upgradeToV4(db: DatabaseSync) {
   `);
 }
 
+export function compactClosedHeartbeatConnections(db: DatabaseSync, now = Date.now()): { groupsCompacted: number; rowsRemoved: number } {
+  const safeBeforeMs = now - 120_000; // Keep last 2 minutes uncompacted for fresh inspection
+  const buckets = db.prepare(`
+    SELECT
+      CAST(first_seen_ms / ${COMPACT_SLOT_MS} AS INTEGER) AS slot,
+      LOWER(process) AS proc_l,
+      LOWER(host_app) AS app_l,
+      LOWER(host) AS host_l,
+      dst_port,
+      route_kind,
+      proxy_group,
+      exit_node,
+      rule,
+      rule_payload,
+      COUNT(*) AS row_cnt,
+      SUM(hit_count) AS total_hits,
+      MIN(first_seen_ms) AS min_first,
+      MAX(last_seen_ms) AS max_last,
+      MAX(closed_ms) AS max_closed,
+      MAX(process) AS process_name,
+      MAX(process_path) AS process_path,
+      MAX(host_app) AS host_app_name,
+      MAX(host) AS host_name,
+      MAX(dst_ip) AS dst_ip,
+      MAX(src_ip) AS src_ip,
+      MAX(src_port) AS src_port,
+      MAX(network) AS network,
+      MAX(conn_type) AS conn_type,
+      MAX(chains_json) AS chains_json,
+      SUM(upload_bytes) AS sum_up,
+      SUM(download_bytes) AS sum_down,
+      SUM(rolled_upload_bytes) AS sum_rup,
+      SUM(rolled_download_bytes) AS sum_rdown,
+      MAX(expected_route) AS expected_route,
+      MAX(expectation_label) AS expectation_label
+    FROM network_connections
+    WHERE active = 0
+      AND anomaly = 0
+      AND mode_override = 'none'
+      AND last_seen_ms < ?
+      AND (id LIKE 'cmp:%' OR (upload_bytes + download_bytes) < 16384)
+    GROUP BY slot, proc_l, app_l, host_l, dst_port, route_kind, proxy_group, exit_node, rule, rule_payload
+    HAVING COUNT(*) >= 4
+  `).all(safeBeforeMs) as {
+    slot: number; proc_l: string; app_l: string; host_l: string; dst_port: string;
+    route_kind: NetworkRouteKind; proxy_group: string; exit_node: string; rule: string; rule_payload: string;
+    row_cnt: number; total_hits: number; min_first: number; max_last: number; max_closed: number | null;
+    process_name: string; process_path: string; host_app_name: string; host_name: string;
+    dst_ip: string; src_ip: string; src_port: string; network: string; conn_type: string; chains_json: string;
+    sum_up: number; sum_down: number; sum_rup: number; sum_rdown: number;
+    expected_route: ExpectedRoute | null; expectation_label: string;
+  }[];
+
+  if (buckets.length === 0) return { groupsCompacted: 0, rowsRemoved: 0 };
+
+  const delBucket = db.prepare(`
+    DELETE FROM network_connections
+    WHERE active = 0
+      AND anomaly = 0
+      AND mode_override = 'none'
+      AND last_seen_ms < ?
+      AND (id LIKE 'cmp:%' OR (upload_bytes + download_bytes) < 16384)
+      AND CAST(first_seen_ms / ${COMPACT_SLOT_MS} AS INTEGER) = ?
+      AND LOWER(process) = ?
+      AND LOWER(host_app) = ?
+      AND LOWER(host) = ?
+      AND dst_port = ?
+      AND route_kind = ?
+      AND proxy_group = ?
+      AND exit_node = ?
+      AND rule = ?
+      AND rule_payload = ?
+  `);
+
+  const insCompact = db.prepare(`
+    INSERT OR REPLACE INTO network_connections (
+      id, first_seen_ms, last_seen_ms, closed_ms, active,
+      process, process_path, host_app, host, dst_ip, dst_port, src_ip, src_port,
+      network, conn_type, rule, rule_payload, chains_json, route_kind, proxy_group, exit_node,
+      upload_bytes, download_bytes, rolled_upload_bytes, rolled_download_bytes, rolled_counted,
+      expected_route, expectation_label, anomaly, mode_override, anomaly_reason, hit_count
+    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, 'none', '', ?)
+  `);
+
+  let rowsRemoved = 0;
+  for (const b of buckets) {
+    const sig = [b.slot, b.proc_l, b.app_l, b.host_l, b.dst_port, b.route_kind, b.proxy_group, b.exit_node, b.rule, b.rule_payload].join('|');
+    const hash = createHash('sha1').update(sig).digest('hex').slice(0, 16);
+    const compactId = `cmp:${b.slot}:${hash}`;
+    const delRes = delBucket.run(
+      safeBeforeMs,
+      b.slot,
+      b.proc_l,
+      b.app_l,
+      b.host_l,
+      b.dst_port,
+      b.route_kind,
+      b.proxy_group,
+      b.exit_node,
+      b.rule,
+      b.rule_payload,
+    );
+    const removed = Number(delRes.changes ?? 0);
+    if (removed <= 0) continue;
+    insCompact.run(
+      compactId,
+      b.min_first,
+      b.max_last,
+      b.max_closed ?? b.max_last,
+      b.process_name,
+      b.process_path,
+      b.host_app_name,
+      b.host_name,
+      b.dst_ip,
+      b.dst_port,
+      b.src_ip,
+      b.src_port,
+      b.network,
+      b.conn_type,
+      b.rule,
+      b.rule_payload,
+      b.chains_json,
+      b.route_kind,
+      b.proxy_group,
+      b.exit_node,
+      b.sum_up,
+      b.sum_down,
+      b.sum_rup,
+      b.sum_rdown,
+      b.expected_route,
+      b.expectation_label,
+      Math.max(1, Number(b.total_hits ?? b.row_cnt)),
+    );
+    rowsRemoved += Math.max(0, removed - 1);
+  }
+  return { groupsCompacted: buckets.length, rowsRemoved };
+}
+
+function upgradeToV7(db: DatabaseSync): number {
+  const cols = db.prepare('PRAGMA table_info(network_connections)').all() as { name: string }[];
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('hit_count')) {
+    db.exec('ALTER TABLE network_connections ADD COLUMN hit_count INTEGER NOT NULL DEFAULT 1');
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_network_conns_host
+      ON network_connections(LOWER(host), active DESC, last_seen_ms DESC);
+    CREATE INDEX IF NOT EXISTS idx_network_conns_dirty
+      ON network_connections(id)
+      WHERE rolled_counted = 0 OR upload_bytes > rolled_upload_bytes OR download_bytes > rolled_download_bytes;
+    CREATE INDEX IF NOT EXISTS idx_network_conns_compact
+      ON network_connections(active, anomaly, mode_override, last_seen_ms);
+  `);
+  const compacted = compactClosedHeartbeatConnections(db, Date.now());
+  return compacted.rowsRemoved;
+}
+
 export function reconcileNetworkRollups(db: DatabaseSync): number {
   const dirty = db.prepare(`
     SELECT id, last_seen_ms, route_kind, exit_node, proxy_group, active, anomaly,
@@ -489,8 +649,18 @@ export function openNetworkDatabase(): DatabaseSync {
       if (version < 6) {
         reevaluateStoredConnections(db);
       }
+      let vacuumAfterUpgrade = false;
+      if (version < 7) {
+        const removed = upgradeToV7(db);
+        if (removed >= 100) vacuumAfterUpgrade = true;
+      }
       db.exec(`PRAGMA user_version = ${NETWORK_SCHEMA_VERSION}`);
       db.exec('COMMIT');
+      if (vacuumAfterUpgrade) {
+        try {
+          db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');
+        } catch { /* ignore if busy */ }
+      }
     }
     return db;
   } catch (error) {
@@ -1048,34 +1218,85 @@ export function renderDomainRuleSetYaml(
   return lines.join('\n') + '\n';
 }
 
+export function renderProcessRuleSetYaml(
+  expectations: readonly RoutingExpectation[],
+  route: ExpectedRoute,
+): string {
+  const seen = new Set<string>();
+  const processes: string[] = [];
+  for (const exp of expectations) {
+    if (!exp.enabled || exp.targetKind !== 'process' || exp.expectedRoute !== route) continue;
+    const raw = exp.pattern.trim();
+    const key = raw.toLowerCase();
+    if (!raw || key === 'unknown' || seen.has(key)) continue;
+    seen.add(key);
+    processes.push(raw);
+  }
+  processes.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+
+  const lines: string[] = [
+    `# White Night City · Dynamic Clash Classical Process Rule-Set (${route.toUpperCase()})`,
+    `# Rules: ${processes.length}`,
+    'payload:',
+  ];
+  if (processes.length === 0) {
+    lines.push('  - "PROCESS-NAME,__wnc_placeholder__.invalid"');
+  } else {
+    for (const proc of processes) {
+      lines.push(`  - "PROCESS-NAME,${proc}"`);
+    }
+  }
+  return lines.join('\n') + '\n';
+}
+
 export function findRecentConnectionForHost(host: string): TrafficConnectionRow | null {
   const needle = host.trim().toLowerCase().replace(/^\*\./, '');
   if (!needle) return null;
-  const root = extractSuggestedRootDomain(needle);
+  const isIpOrLocal = /^(\d{1,3}\.){3}\d{1,3}$/.test(needle)
+    || needle.includes(':')
+    || needle === 'localhost'
+    || needle.endsWith('.local');
+  const root = isIpOrLocal ? '' : extractSuggestedRootDomain(needle);
   const db = openNetworkDatabase();
   try {
     const exact = db.prepare(`
       SELECT id, first_seen_ms, last_seen_ms, closed_ms, active,
              process, process_path, host_app, host, dst_ip, dst_port, src_ip, src_port,
              network, conn_type, rule, rule_payload, chains_json, route_kind, proxy_group, exit_node,
-             upload_bytes, download_bytes, expected_route, expectation_label, anomaly, mode_override, anomaly_reason
+             upload_bytes, download_bytes, expected_route, expectation_label, anomaly, mode_override, anomaly_reason, hit_count
       FROM network_connections
       WHERE LOWER(host) = ?
       ORDER BY active DESC, last_seen_ms DESC
       LIMIT 1
     `).get(needle) as unknown as RawConnSqlRow | undefined;
     if (exact) return mapSqlConnRow(exact);
+    if (isIpOrLocal || !root) return null;
 
+    if (root !== needle) {
+      const rootExact = db.prepare(`
+        SELECT id, first_seen_ms, last_seen_ms, closed_ms, active,
+               process, process_path, host_app, host, dst_ip, dst_port, src_ip, src_port,
+               network, conn_type, rule, rule_payload, chains_json, route_kind, proxy_group, exit_node,
+               upload_bytes, download_bytes, expected_route, expectation_label, anomaly, mode_override, anomaly_reason, hit_count
+        FROM network_connections
+        WHERE LOWER(host) = ?
+        ORDER BY active DESC, last_seen_ms DESC
+        LIMIT 1
+      `).get(root) as unknown as RawConnSqlRow | undefined;
+      if (rootExact) return mapSqlConnRow(rootExact);
+    }
+
+    const recentCutoff = Date.now() - 24 * HOUR_MS;
     const suffix = db.prepare(`
       SELECT id, first_seen_ms, last_seen_ms, closed_ms, active,
              process, process_path, host_app, host, dst_ip, dst_port, src_ip, src_port,
              network, conn_type, rule, rule_payload, chains_json, route_kind, proxy_group, exit_node,
-             upload_bytes, download_bytes, expected_route, expectation_label, anomaly, mode_override, anomaly_reason
+             upload_bytes, download_bytes, expected_route, expectation_label, anomaly, mode_override, anomaly_reason, hit_count
       FROM network_connections
-      WHERE LOWER(host) = ? OR LOWER(host) LIKE ?
+      WHERE last_seen_ms >= ? AND LOWER(host) LIKE ?
       ORDER BY active DESC, last_seen_ms DESC
       LIMIT 1
-    `).get(root, `%.${root}`) as unknown as RawConnSqlRow | undefined;
+    `).get(recentCutoff, `%.${root}`) as unknown as RawConnSqlRow | undefined;
     return suffix ? mapSqlConnRow(suffix) : null;
   } finally {
     db.close();
@@ -1276,9 +1497,12 @@ export function ingestMihomoConnections(
       }
     }
     if (closedIds.length > 0) {
-      // Expire any just-closed anomaly whose handshake (`first_seen_ms`) predates a newer matching rule.
-      const checkClosedAnom = db.prepare('SELECT id FROM network_connections WHERE active = 0 AND anomaly = 1 LIMIT 1').get();
-      if (checkClosedAnom) {
+      // Only re-evaluate if one of the JUST-CLOSED connections was an active anomaly.
+      const placeholders = closedIds.map(() => '?').join(',');
+      const closedAnom = db.prepare(
+        `SELECT id FROM network_connections WHERE id IN (${placeholders}) AND anomaly = 1 LIMIT 1`,
+      ).get(...closedIds);
+      if (closedAnom) {
         reevaluateStoredConnections(db);
       }
     }
@@ -1314,11 +1538,20 @@ export function ingestMihomoConnections(
         anomaly_conns = MAX(network_hourly_stats.anomaly_conns, excluded.anomaly_conns)
     `).run(hourMs, uploadDelta, downloadDelta, directDelta, proxyDelta, rejectDelta, newConnCount, seenIds.size, anomalyCount);
 
-    // Retention pruning: connections & minute buckets honor retentionHours; hourly/node rollups retained 365 days
-    const cutoffMs = now - settings.retentionHours * HOUR_MS;
+    // Periodically compact noisy repeated closed heartbeat rows (every 3 minutes)
+    if (now - lastCompactAtMs >= 180_000) {
+      lastCompactAtMs = now;
+      compactClosedHeartbeatConnections(db, now);
+    }
+
+    // Retention pruning: raw connection rows capped at <= 72h (3 days) so network.sqlite stays compact & fast;
+    // Today / Week / Month & Hour / Day / Week trends use network_hourly_stats & network_node_traffic (retained 365 days).
+    const rawConnRetentionHours = Math.min(settings.retentionHours, 72);
+    const connCutoffMs = now - rawConnRetentionHours * HOUR_MS;
+    const sampleCutoffMs = now - settings.retentionHours * HOUR_MS;
     const yearlyCutoffMs = now - 365 * DAY_MS;
-    db.prepare('DELETE FROM network_connections WHERE active = 0 AND last_seen_ms < ?').run(cutoffMs);
-    db.prepare('DELETE FROM network_traffic_samples WHERE bucket_ms < ?').run(cutoffMs);
+    db.prepare('DELETE FROM network_connections WHERE active = 0 AND last_seen_ms < ?').run(connCutoffMs);
+    db.prepare('DELETE FROM network_traffic_samples WHERE bucket_ms < ?').run(sampleCutoffMs);
     db.prepare('DELETE FROM network_hourly_stats WHERE hour_ms < ?').run(yearlyCutoffMs);
     db.prepare('DELETE FROM network_node_traffic WHERE hour_ms < ?').run(yearlyCutoffMs);
 
@@ -1388,6 +1621,10 @@ export function auditRuntimeRules(
   let wncDirectSetRule: string | null = null;
   let wncProxySetIndex = -1;
   let wncProxySetRule: string | null = null;
+  let wncProcessDirectSetIndex = -1;
+  let wncProcessDirectSetRule: string | null = null;
+  let wncProcessProxySetIndex = -1;
+  let wncProcessProxySetRule: string | null = null;
   for (let i = 0; i < topRules.length; i++) {
     const rule = topRules[i];
     const lower = rule.toLowerCase();
@@ -1397,6 +1634,12 @@ export function auditRuntimeRules(
     } else if (lower.startsWith('rule-set,wnc_proxy,')) {
       wncProxySetIndex = i;
       wncProxySetRule = rule;
+    } else if (lower.startsWith('rule-set,wnc_process_direct,')) {
+      wncProcessDirectSetIndex = i;
+      wncProcessDirectSetRule = rule;
+    } else if (lower.startsWith('rule-set,wnc_process_proxy,')) {
+      wncProcessProxySetIndex = i;
+      wncProcessProxySetRule = rule;
     }
   }
 
@@ -1468,6 +1711,42 @@ export function auditRuntimeRules(
           matchedRuleIndex: wncProxySetIndex + 1,
           status: 'ok',
           note: `动态规则集 #${wncProxySetIndex + 1} 实时生效 (wnc_proxy → ${parts[2] ?? exp.targetGroup})`,
+        };
+      }
+    }
+
+    if (hitIndex < 0 && exp.targetKind === 'process') {
+      if (exp.expectedRoute === 'direct' && wncProcessDirectSetIndex >= 0 && wncProcessDirectSetRule) {
+        return {
+          expectationId: exp.id,
+          targetKind: exp.targetKind,
+          pattern: exp.pattern,
+          expectedRoute: exp.expectedRoute,
+          targetGroup: exp.targetGroup,
+          label: exp.label,
+          enabled: true,
+          matchedInRuntime: true,
+          matchedRule: wncProcessDirectSetRule,
+          matchedRuleIndex: wncProcessDirectSetIndex + 1,
+          status: 'ok',
+          note: `动态进程规则集 #${wncProcessDirectSetIndex + 1} 实时生效 (wnc_process_direct → DIRECT)`,
+        };
+      }
+      if (exp.expectedRoute === 'proxy' && wncProcessProxySetIndex >= 0 && wncProcessProxySetRule) {
+        const parts = wncProcessProxySetRule.split(',').map((s) => s.trim());
+        return {
+          expectationId: exp.id,
+          targetKind: exp.targetKind,
+          pattern: exp.pattern,
+          expectedRoute: exp.expectedRoute,
+          targetGroup: exp.targetGroup,
+          label: exp.label,
+          enabled: true,
+          matchedInRuntime: true,
+          matchedRule: wncProcessProxySetRule,
+          matchedRuleIndex: wncProcessProxySetIndex + 1,
+          status: 'ok',
+          note: `动态进程规则集 #${wncProcessProxySetIndex + 1} 实时生效 (wnc_process_proxy → ${parts[2] ?? exp.targetGroup})`,
         };
       }
     }
@@ -1555,7 +1834,7 @@ export function generateGlobalExtendScript(
     '  if (!config || typeof config !== "object") return config;',
     '  const aiGroup = resolveTargetGroup(config);',
     '',
-    '  // 挂载 White Night City 本地动态域名规则集（Mihomo 会自动缓存至 ./ruleset/*.yaml，离线亦可正常工作）',
+    '  // 挂载 White Night City 本地动态域名 + 进程规则集（Mihomo 会自动缓存至 ./ruleset/*.yaml，离线亦可正常工作）',
     '  config["rule-providers"] = Object.assign({}, config["rule-providers"], {',
     '    wnc_direct: {',
     '      type: "http",',
@@ -1575,6 +1854,24 @@ export function generateGlobalExtendScript(
     '      interval: 86400,',
     '      proxy: "DIRECT",',
     '    },',
+    '    wnc_process_direct: {',
+    '      type: "http",',
+    '      behavior: "classical",',
+    '      format: "yaml",',
+    `      url: ${JSON.stringify(`${cleanOrigin}/studio/network-rules/process-direct.yaml`)},`,
+    '      path: "./ruleset/wnc-process-direct.yaml",',
+    '      interval: 86400,',
+    '      proxy: "DIRECT",',
+    '    },',
+    '    wnc_process_proxy: {',
+    '      type: "http",',
+    '      behavior: "classical",',
+    '      format: "yaml",',
+    `      url: ${JSON.stringify(`${cleanOrigin}/studio/network-rules/process-proxy.yaml`)},`,
+    '      path: "./ruleset/wnc-process-proxy.yaml",',
+    '      interval: 86400,',
+    '      proxy: "DIRECT",',
+    '    },',
     '  });',
     '',
     '  const prependRules = [',
@@ -1590,7 +1887,11 @@ export function generateGlobalExtendScript(
     '    "RULE-SET,wnc_direct,DIRECT",',
     '    "RULE-SET,wnc_proxy," + aiGroup,',
     '',
-    '    // 3. 期望直连的本地应用进程',
+    `    // 3. 动态进程规则集（当前直连 ${directProcessRules.length} 个 / 代理 ${proxyProcessRules.length} 个，新增进程规则亦可热重载）`,
+    '    "RULE-SET,wnc_process_direct,DIRECT",',
+    '    "RULE-SET,wnc_process_proxy," + aiGroup,',
+    '',
+    '    // 4. 期望直连的本地应用进程（离线兜底）',
     ...directProcessRules.map((e) => {
       const comment = e.label ? ` // ${e.label}` : '';
       return `    ${JSON.stringify(`PROCESS-NAME,${e.pattern},DIRECT`)},${comment}`;
@@ -2022,6 +2323,7 @@ interface RawConnSqlRow {
   chains_json: string; route_kind: NetworkRouteKind; proxy_group: string; exit_node: string;
   upload_bytes: number; download_bytes: number; expected_route: ExpectedRoute | null;
   expectation_label: string; anomaly: number; mode_override: ModeOverrideKind; anomaly_reason: string;
+  hit_count?: number;
 }
 
 function mapSqlConnRow(r: RawConnSqlRow): TrafficConnectionRow {
@@ -2061,6 +2363,7 @@ function mapSqlConnRow(r: RawConnSqlRow): TrafficConnectionRow {
     anomaly: r.anomaly === 1,
     modeOverride: r.mode_override === 'global' || r.mode_override === 'direct' ? r.mode_override : 'none',
     anomalyReason: r.anomaly_reason || '',
+    ...(Number(r.hit_count ?? 1) > 1 ? { mergedCount: Number(r.hit_count) } : {}),
   };
 }
 
@@ -2194,7 +2497,7 @@ function queryUsageLog(db: DatabaseSync, filters: NetworkQueryFilters, now: numb
   const { fromMs, toMs, whereSql, params } = buildUsageLogWhere(filters, now);
   const pageSize = Math.max(10, Math.min(100, filters.logPageSize ?? 50));
   const requestedPage = Math.max(1, Math.floor(filters.logPage ?? 1));
-  const rawTotalRow = db.prepare(`SELECT COUNT(*) AS cnt FROM network_connections WHERE ${whereSql}`).get(...params) as { cnt?: number };
+  const rawTotalRow = db.prepare(`SELECT COALESCE(SUM(hit_count), 0) AS cnt FROM network_connections WHERE ${whereSql}`).get(...params) as { cnt?: number };
   const rawTotal = Number(rawTotalRow?.cnt ?? 0);
   const merged = Boolean(filters.logMerge);
 
@@ -2228,7 +2531,7 @@ function queryUsageLog(db: DatabaseSync, filters: NetworkQueryFilters, now: numb
         MAX(last_seen_ms) AS last_seen_ms,
         MAX(closed_ms) AS closed_ms,
         MAX(active) AS active,
-        COUNT(*) AS merged_count,
+        SUM(hit_count) AS merged_count,
         SUM(active) AS merged_active_count,
         SUM(anomaly) AS merged_anomaly_count,
         process,
@@ -2274,6 +2577,12 @@ function queryUsageLog(db: DatabaseSync, filters: NetworkQueryFilters, now: numb
       mergedSpanFromMs: Number(r.merged_span_from_ms ?? r.first_seen_ms),
     }));
   } else {
+    const rowCountRow = db.prepare(`SELECT COUNT(*) AS cnt FROM network_connections WHERE ${whereSql}`).get(...params) as { cnt?: number };
+    total = Number(rowCountRow?.cnt ?? 0);
+    totalPages = Math.max(1, Math.ceil(total / pageSize));
+    page = Math.min(requestedPage, totalPages);
+    offset = (page - 1) * pageSize;
+
     const orderSql = filters.logOrder === 'live'
       ? 'active DESC, last_seen_ms DESC, first_seen_ms DESC'
       : 'first_seen_ms DESC, last_seen_ms DESC';
@@ -2282,7 +2591,7 @@ function queryUsageLog(db: DatabaseSync, filters: NetworkQueryFilters, now: numb
       SELECT id, first_seen_ms, last_seen_ms, closed_ms, active,
              process, process_path, host_app, host, dst_ip, dst_port, src_ip, src_port,
              network, conn_type, rule, rule_payload, chains_json, route_kind, proxy_group, exit_node,
-             upload_bytes, download_bytes, expected_route, expectation_label, anomaly, mode_override, anomaly_reason
+             upload_bytes, download_bytes, expected_route, expectation_label, anomaly, mode_override, anomaly_reason, hit_count
       FROM network_connections
       WHERE ${whereSql}
       ORDER BY ${orderSql}
@@ -2355,7 +2664,7 @@ export function queryNetworkStore(filters: NetworkQueryFilters = {}, now = Date.
       SELECT id, first_seen_ms, last_seen_ms, closed_ms, active,
              process, process_path, host_app, host, dst_ip, dst_port, src_ip, src_port,
              network, conn_type, rule, rule_payload, chains_json, route_kind, proxy_group, exit_node,
-             upload_bytes, download_bytes, expected_route, expectation_label, anomaly, mode_override, anomaly_reason
+             upload_bytes, download_bytes, expected_route, expectation_label, anomaly, mode_override, anomaly_reason, hit_count
       FROM network_connections
       WHERE active = 1 OR last_seen_ms >= ?
       ORDER BY active DESC, last_seen_ms DESC
@@ -2364,7 +2673,7 @@ export function queryNetworkStore(filters: NetworkQueryFilters = {}, now = Date.
     const allRows: TrafficConnectionRow[] = rawRows.map(mapSqlConnRow);
 
     const totals: NetworkTotals = {
-      totalConnections: allRows.length,
+      totalConnections: 0,
       activeConnections: 0,
       directConnections: 0,
       proxyConnections: 0,
@@ -2407,11 +2716,13 @@ export function queryNetworkStore(filters: NetworkQueryFilters = {}, now = Date.
     const modeOverrides: TrafficConnectionRow[] = [];
 
     for (const row of allRows) {
+      const hits = row.mergedCount && row.mergedCount > 1 ? row.mergedCount : 1;
       const bytes = row.uploadBytes + row.downloadBytes;
+      totals.totalConnections += hits;
       if (row.active) totals.activeConnections++;
-      if (row.routeKind === 'direct') { totals.directConnections++; totals.directBytes += bytes; }
-      else if (row.routeKind === 'proxy') { totals.proxyConnections++; totals.proxyBytes += bytes; }
-      else if (row.routeKind === 'reject') { totals.rejectConnections++; }
+      if (row.routeKind === 'direct') { totals.directConnections += hits; totals.directBytes += bytes; }
+      else if (row.routeKind === 'proxy') { totals.proxyConnections += hits; totals.proxyBytes += bytes; }
+      else if (row.routeKind === 'reject') { totals.rejectConnections += hits; }
       if (row.anomaly) {
         totals.anomalyConnections++;
         if (anomalies.length < 80) anomalies.push(row);
@@ -2474,11 +2785,11 @@ export function queryNetworkStore(filters: NetworkQueryFilters = {}, now = Date.
       const s = entry.summary;
       if (!s.processPath && row.processPath) s.processPath = row.processPath;
       if (row.lastSeenMs > s.lastSeenMs) s.lastSeenMs = row.lastSeenMs;
-      s.totalConnections++;
+      s.totalConnections += hits;
       if (row.active) s.activeConnections++;
-      if (row.routeKind === 'direct') { s.directConnections++; s.directBytes += bytes; }
-      else if (row.routeKind === 'proxy') { s.proxyConnections++; s.proxyBytes += bytes; }
-      else if (row.routeKind === 'reject') { s.rejectConnections++; }
+      if (row.routeKind === 'direct') { s.directConnections += hits; s.directBytes += bytes; }
+      else if (row.routeKind === 'proxy') { s.proxyConnections += hits; s.proxyBytes += bytes; }
+      else if (row.routeKind === 'reject') { s.rejectConnections += hits; }
       if (row.anomaly) {
         s.anomalyConnections++;
         if (row.anomalyReason) entry.reasonSet.add(row.anomalyReason);
@@ -2490,9 +2801,9 @@ export function queryNetworkStore(filters: NetworkQueryFilters = {}, now = Date.
       s.downloadBytes += row.downloadBytes;
       s.totalBytes += bytes;
       const hostLabel = row.host || row.dstIp;
-      if (hostLabel) entry.hostCounts.set(hostLabel, (entry.hostCounts.get(hostLabel) ?? 0) + 1);
+      if (hostLabel) entry.hostCounts.set(hostLabel, (entry.hostCounts.get(hostLabel) ?? 0) + hits);
       const ruleLabel = row.rulePayload ? `${row.rule}(${row.rulePayload})` : row.rule;
-      if (ruleLabel) entry.ruleCounts.set(ruleLabel, (entry.ruleCounts.get(ruleLabel) ?? 0) + 1);
+      if (ruleLabel) entry.ruleCounts.set(ruleLabel, (entry.ruleCounts.get(ruleLabel) ?? 0) + hits);
       if (row.exitNode) entry.nodeSet.add(row.exitNode);
 
       // Actionable proxy traffic slice for Direct Optimization Advisor:
@@ -2518,9 +2829,9 @@ export function queryNetworkStore(filters: NetworkQueryFilters = {}, now = Date.
         }
         if (!isGlobalConn && !expiredByDirect) {
           entry.actionableProxyBytes += bytes;
-          entry.actionableProxyConns++;
-          if (hostLabel) entry.actionableProxyHostCounts.set(hostLabel, (entry.actionableProxyHostCounts.get(hostLabel) ?? 0) + 1);
-          if (ruleLabel) entry.actionableProxyRuleCounts.set(ruleLabel, (entry.actionableProxyRuleCounts.get(ruleLabel) ?? 0) + 1);
+          entry.actionableProxyConns += hits;
+          if (hostLabel) entry.actionableProxyHostCounts.set(hostLabel, (entry.actionableProxyHostCounts.get(hostLabel) ?? 0) + hits);
+          if (ruleLabel) entry.actionableProxyRuleCounts.set(ruleLabel, (entry.actionableProxyRuleCounts.get(ruleLabel) ?? 0) + hits);
           if (row.exitNode) entry.actionableProxyNodeSet.add(row.exitNode);
         }
       }

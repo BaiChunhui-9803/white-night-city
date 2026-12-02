@@ -1,0 +1,18 @@
+---
+import ExperimentHubLayout from '../../layouts/ExperimentHubLayout.astro';
+import { loadPolishWorkbench } from '../../studio/report-polish-store';
+import '../../styles/report-polish.css';
+
+const initialPayload = loadPolishWorkbench(undefined, 'draft');
+const initialJson = JSON.stringify(initialPayload).replace(/</g, '\\u003c');
+---
+<ExperimentHubLayout
+  title="多 Skill 初稿撰写整理与零大模型拼装工作台 — White Night City"
+  description="逐段对比多个论文写作 Skill 的候选初稿，挂载平台项目、Git、实验面板与调研会话，支持融合精修、SQLite 入库、无大模型本地 .tex / PDF 编译及一键推入润色工作台。"
+>
+  <div id="manuscript-draft-root" lang="zh-CN"></div>
+  <script id="manuscript-draft-initial" type="application/json" set:html={initialJson}></script>
+  <script>
+    import '../../scripts/manuscript-draft-app';
+  </script>
+</ExperimentHubLayout>

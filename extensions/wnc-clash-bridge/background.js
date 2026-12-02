@@ -32,11 +32,26 @@ async function setBadge(tabId, text, color, title) {
   }
 }
 
-async function refreshTabBadge(tab) {
+const pendingTimers = new Map();
+const lastCheckedByTab = new Map();
+
+async function refreshTabBadge(tab, options = {}) {
   if (!tab || typeof tab.id !== 'number') return;
   const host = extractHost(tab.url || '');
+  if (!host) {
+    await setBadge(tab.id, '', '#354b52', 'Clash Bridge: 当前标签非网页');
+    return;
+  }
+
+  const now = Date.now();
+  const prev = lastCheckedByTab.get(tab.id);
+  if (!options.force && prev && prev.host === host && now - prev.at < 5000) {
+    return;
+  }
+  lastCheckedByTab.set(tab.id, { host, at: now });
+
   const origin = await getBridgeOrigin();
-  const query = host ? `?host=${encodeURIComponent(host)}` : '';
+  const query = `?host=${encodeURIComponent(host)}`;
 
   try {
     const res = await fetch(`${origin}/studio/network-bridge.json${query}`, { cache: 'no-store' });
@@ -76,10 +91,20 @@ async function refreshTabBadge(tab) {
   }
 }
 
-async function refreshActiveTab() {
+function scheduleTabBadgeRefresh(tab, delayMs = 350) {
+  if (!tab || typeof tab.id !== 'number') return;
+  const existing = pendingTimers.get(tab.id);
+  if (existing) clearTimeout(existing);
+  pendingTimers.set(tab.id, setTimeout(() => {
+    pendingTimers.delete(tab.id);
+    void refreshTabBadge(tab);
+  }, delayMs));
+}
+
+async function refreshActiveTab(options = {}) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (tab) await refreshTabBadge(tab);
+    if (tab) await refreshTabBadge(tab, options);
   } catch {
     // Ignore
   }
@@ -87,31 +112,38 @@ async function refreshActiveTab() {
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create('wnc-clash-badge-sync', { periodInMinutes: 0.5 });
-  void refreshActiveTab();
+  void refreshActiveTab({ force: true });
 });
 
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create('wnc-clash-badge-sync', { periodInMinutes: 0.5 });
-  void refreshActiveTab();
+  void refreshActiveTab({ force: true });
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === 'wnc-clash-badge-sync') void refreshActiveTab();
+  if (alarm.name === 'wnc-clash-badge-sync') void refreshActiveTab({ force: true });
 });
 
 chrome.tabs.onActivated.addListener(() => {
   void refreshActiveTab();
 });
 
+chrome.tabs.onRemoved.addListener((tabId) => {
+  const existing = pendingTimers.get(tabId);
+  if (existing) clearTimeout(existing);
+  pendingTimers.delete(tabId);
+  lastCheckedByTab.delete(tabId);
+});
+
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   if (tab.active && (changeInfo.status === 'complete' || changeInfo.url)) {
-    void refreshTabBadge(tab);
+    scheduleTabBadgeRefresh(tab, 350);
   }
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg && msg.type === 'refresh-badge') {
-    void refreshActiveTab().then(() => sendResponse({ ok: true }));
+    void refreshActiveTab({ force: true }).then(() => sendResponse({ ok: true }));
     return true;
   }
   return false;

@@ -75,18 +75,21 @@ const {
   auditRuntimeRules,
   classifyChains,
   clearNetworkHistory,
+  compactClosedHeartbeatConnections,
   cstCalendarBoundaries,
   deleteDomainExpectationByPattern,
   deleteExpectation,
   deleteUsageLogEntries,
   detectDirectOptimizationCandidates,
   extractSuggestedRootDomain,
+  findRecentConnectionForHost,
   generateGlobalExtendScript,
   ingestMihomoConnections,
   listExpectations,
   openNetworkDatabase,
   queryNetworkStore,
   renderDomainRuleSetYaml,
+  renderProcessRuleSetYaml,
   saveNetworkSettings,
   setProcessLock,
   toggleExpectation,
@@ -94,6 +97,7 @@ const {
 } = await import('../src/studio/network-store.ts');
 
 const {
+  buildNetworkBridgeSummary,
   buildNetworkSnapshot,
   changeProxyMode,
   closeDomainConnections,
@@ -338,9 +342,13 @@ assert.ok(script.includes('"PROCESS-NAME,Cursor.exe," + aiGroup'));
 assert.ok(script.includes('config["find-process-mode"] = "strict";'));
 assert.ok(script.includes('wnc_direct:'));
 assert.ok(script.includes('wnc_proxy:'));
+assert.ok(script.includes('wnc_process_direct:'));
+assert.ok(script.includes('wnc_process_proxy:'));
 assert.ok(script.includes('proxy: "DIRECT"'));
 assert.ok(script.includes('"RULE-SET,wnc_direct,DIRECT"'));
 assert.ok(script.includes('"RULE-SET,wnc_proxy," + aiGroup'));
+assert.ok(script.includes('"RULE-SET,wnc_process_direct,DIRECT"'));
+assert.ok(script.includes('"RULE-SET,wnc_process_proxy," + aiGroup'));
 
 // 5b. Dynamic YAML rule-set rendering & root domain suggestion
 assert.equal(extractSuggestedRootDomain('www.bing.com'), 'bing.com');
@@ -352,6 +360,23 @@ const proxyYaml = renderDomainRuleSetYaml(listExpectations(), 'proxy');
 assert.ok(proxyYaml.includes('"+.openai.com"'));
 const emptyYaml = renderDomainRuleSetYaml([], 'direct');
 assert.ok(emptyYaml.includes('"+.wnc-placeholder.invalid"'), 'Empty rule-set includes RFC 2606 safe placeholder.');
+const procDirectYaml = renderProcessRuleSetYaml(listExpectations(), 'direct');
+assert.ok(procDirectYaml.includes('"PROCESS-NAME,Weixin.exe"'));
+const procProxyYaml = renderProcessRuleSetYaml(listExpectations(), 'proxy');
+assert.ok(procProxyYaml.includes('"PROCESS-NAME,Cursor.exe"'));
+const emptyProcYaml = renderProcessRuleSetYaml([], 'direct');
+assert.ok(emptyProcYaml.includes('"PROCESS-NAME,__wnc_placeholder__.invalid"'));
+const procRuleSetAudits = auditRuntimeRules(listExpectations(), {
+  ...runtime,
+  customTopRules: [
+    'RULE-SET,wnc_direct,DIRECT',
+    'RULE-SET,wnc_proxy,OpenAI',
+    'RULE-SET,wnc_process_direct,DIRECT',
+    'RULE-SET,wnc_process_proxy,OpenAI',
+  ],
+});
+assert.equal(procRuleSetAudits.find((a) => a.pattern === 'TIM.exe')?.status, 'ok');
+assert.equal(procRuleSetAudits.find((a) => a.pattern === 'Cursor.exe')?.status, 'ok');
 
 upsertExpectation({ targetKind: 'domain', pattern: 'example-chrome-test.org', expectedRoute: 'direct', targetGroup: 'DIRECT', label: 'Chrome Test' });
 assert.equal(listExpectations().some((e) => e.pattern === 'example-chrome-test.org'), true);
@@ -731,6 +756,52 @@ try {
   assert.ok(!lockedSnap.directCandidates.some((c) => c.process === 'chrome.exe'), 'Locked process is excluded from Direct optimization suggestions.');
   const unlockedList = setProcessLock('chrome.exe', false);
   assert.ok(!unlockedList.includes('chrome.exe'));
+
+  // 13. Closed heartbeat compaction preserves exact connection counts & bytes while shrinking row count,
+  //     and lightweight buildNetworkBridgeSummary + findRecentConnectionForHost avoid full-table scans.
+  const cmpBase = Date.now() - 300_000; // 5 min ago (older than 2 min safety guard)
+  const hbRows = Array.from({ length: 6 }, (_, i) => ({
+    id: `conn-qq-compact-${i}`,
+    metadata: { network: 'tcp', type: 'TUN', host: 'hb.compact.qq.com', destinationIP: '183.47.101.9', destinationPort: '8081', sourcePort: String(59100 + i), process: '' },
+    upload: 212,
+    download: 26,
+    start: new Date(cmpBase + i * 500).toISOString(),
+    chains: ['DIRECT'],
+    rule: 'RuleSet',
+    rulePayload: 'wnc_direct',
+  }));
+  ingestMihomoConnections(hbRows, new Map(), cmpBase + 3000);
+  ingestMihomoConnections([], new Map(), cmpBase + 4000); // close all 6
+  const dbBeforeCmp = openNetworkDatabase();
+  let cmpResult;
+  let remainingRows = 0;
+  try {
+    cmpResult = compactClosedHeartbeatConnections(dbBeforeCmp, Date.now());
+    remainingRows = Number(dbBeforeCmp.prepare("SELECT COUNT(*) AS cnt FROM network_connections WHERE host = 'hb.compact.qq.com'").get()?.cnt ?? 0);
+  } finally {
+    dbBeforeCmp.close();
+  }
+  assert.equal(cmpResult.groupsCompacted, 1, 'Compacts 6 small closed heartbeat rows into 1 group.');
+  assert.equal(cmpResult.rowsRemoved, 5, 'Removes 5 redundant rows while keeping 1 summary row.');
+  assert.equal(remainingRows, 1, 'Only 1 compacted row remains in SQLite for hb.compact.qq.com.');
+  const cmpLog = queryNetworkStore({
+    window: '24h',
+    logFromMs: cmpBase - 10_000,
+    logToMs: Date.now() + 10_000,
+    logQ: 'hb.compact.qq.com',
+    logMerge: true,
+  }, Date.now()).usageLog;
+  assert.equal(cmpLog.rawTotal, 6, 'Merged usage log rawTotal preserves original 6 hits via SUM(hit_count).');
+  assert.equal(cmpLog.items.length, 1);
+  assert.equal(cmpLog.items[0].mergedCount, 6);
+  assert.equal(cmpLog.items[0].uploadBytes, 212 * 6);
+  assert.equal(cmpLog.items[0].downloadBytes, 26 * 6);
+
+  const bridgeSummary = await buildNetworkBridgeSummary({ pollIfStale: false });
+  assert.equal(bridgeSummary.resolvedAiGroup, 'OpenAI');
+  assert.ok(Array.isArray(bridgeSummary.expectations) && bridgeSummary.expectations.length > 0);
+  assert.equal(findRecentConnectionForHost('127.0.0.1'), null, 'Local IP returns null without wildcard scan.');
+  assert.equal(findRecentConnectionForHost('hb.compact.qq.com')?.host, 'hb.compact.qq.com');
 } finally {
   await new Promise((resolve) => mockServer.close(resolve));
 }

@@ -24,6 +24,13 @@ import {
   saveDistributedConfig,
   syncGpuHold,
 } from '../src/studio/experiment-distributed-store.ts';
+import {
+  computeClusterCrowdingPct,
+  computeGpuCrowdingPct,
+  readServerPerfHistory,
+  recordPerfFromSnapshot,
+  recordPerfFromTelemetry,
+} from '../src/studio/experiment-perf-store.ts';
 
 const root = resolve('work');
 mkdirSync(root, { recursive: true });
@@ -252,8 +259,34 @@ assert.equal(v13Board.timing.status, 'running');
 assert.ok(Number.isFinite(v13Board.timing.elapsed_seconds) && v13Board.timing.elapsed_seconds >= 0);
 assert.ok(typeof v13Board.timing.estimated_remaining_seconds === 'number' && v13Board.timing.estimated_remaining_seconds > 0);
 assert.ok(typeof v13Board.timing.estimated_finish_at === 'string' && v13Board.timing.estimated_finish_at.length > 0);
-assert.equal(v13Board.all_versions.length, 5);
-assert.deepEqual(v13Board.all_versions.map((v) => v.batch_id), ['v14_dyim_v3', 'v13_dyim_scale', 'v12_dyim_v2', 'v11_40k_10seed', 'v10_all13']);
+assert.equal(v13Board.all_versions.length, 8);
+assert.deepEqual(v13Board.all_versions.map((v) => v.batch_id), ['v17_custom_formations', 'v16_pymarl_baselines', 'v15_anneal_eval', 'v14_dyim_v3', 'v13_dyim_scale', 'v12_dyim_v2', 'v11_40k_10seed', 'v10_all13']);
+
+const v17Cfg = saveDistributedConfig({ batch_id: 'v17_custom_formations', server_id: 'gpu', server_workers: 12, cpu_workers: 36, enable_cpu_server: true });
+assert.equal(v17Cfg.batch_id, 'v17_custom_formations');
+assert.equal(v17Cfg.cpu_workers, 36);
+reportDistributedArm({ batch_id: 'v17_custom_formations', arm_key: '8m_tight/fixed-bot/dyim-v3-egate/seed_101', state: 'running', host_id: 'gpu-server', direction: 'forward', steps: 2500, target_steps: 12000 });
+reportDistributedArm({ batch_id: 'v17_custom_formations', arm_key: 'MMM_surrm/pool-all9/onpolicy-mappo/seed_101', state: 'completed', host_id: 'gpu-server', direction: 'forward', steps: 15000, target_steps: 15000, all9_win_rate: 71.5 });
+const v17Board = readDistributedBoard('v17_custom_formations');
+assert.equal(v17Board.batch_id, 'v17_custom_formations');
+assert.equal(v17Board.counts.total, 1059);
+assert.equal(v17Board.scenarios.length, 34);
+assert.equal(v17Board.counts.running, 1);
+assert.equal(v17Board.counts.completed, 1);
+assert.equal(v17Board.counts.queued, 1057);
+
+const v16Cfg = saveDistributedConfig({ batch_id: 'v16_pymarl_baselines', server_id: 'gpu', server_workers: 12, cpu_workers: 36, enable_cpu_server: true });
+assert.equal(v16Cfg.batch_id, 'v16_pymarl_baselines');
+assert.equal(v16Cfg.cpu_workers, 36);
+reportDistributedArm({ batch_id: 'v16_pymarl_baselines', arm_key: '3m/pool-all9/pymarl-vdn/seed_101', state: 'running', host_id: 'cpu-server', direction: 'backward', steps: 2400, target_steps: 14000 });
+reportDistributedArm({ batch_id: 'v16_pymarl_baselines', arm_key: '3m/pool-all9/pymarl-iql/seed_101', state: 'completed', host_id: 'gpu-server', direction: 'forward', steps: 14000, target_steps: 14000, all9_win_rate: 76.4 });
+const v16Board = readDistributedBoard('v16_pymarl_baselines');
+assert.equal(v16Board.batch_id, 'v16_pymarl_baselines');
+assert.equal(v16Board.counts.total, 384);
+assert.equal(v16Board.scenarios.length, 19);
+assert.equal(v16Board.counts.running, 1);
+assert.equal(v16Board.counts.completed, 1);
+assert.equal(v16Board.counts.queued, 382);
 
 const v14Cfg = saveDistributedConfig({ batch_id: 'v14_dyim_v3', server_id: 'gpu', server_workers: 32, server_gpus: [4] });
 assert.equal(v14Cfg.batch_id, 'v14_dyim_v3');
@@ -268,4 +301,66 @@ assert.equal(v14Board.counts.running, 1);
 assert.equal(v14Board.counts.completed, 1);
 assert.equal(v14Board.counts.queued, 307);
 
-console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, persisted priorities, GPU holds, and four-color distributed queue.');
+// Performance history & crowding index unit tests (cold snapshot + hot telemetry + dedup)
+const idleCrowd = computeGpuCrowdingPct({ util_pct: 0, used_mib: 0, total_mib: 24564, free_mib: 24564, self_procs: 0, other_procs: 0 });
+const ownBalancedCrowd = computeGpuCrowdingPct({ util_pct: 85, used_mib: 4400, total_mib: 24564, free_mib: 20164, self_procs: 6, other_procs: 0 });
+const sharedBusyCrowd = computeGpuCrowdingPct({ util_pct: 98, used_mib: 20500, total_mib: 24564, free_mib: 4064, self_procs: 4, other_procs: 2 });
+assert.equal(idleCrowd, 0);
+assert.ok(ownBalancedCrowd > 35 && ownBalancedCrowd < 70, `ownBalancedCrowd=${ownBalancedCrowd}`);
+assert.ok(sharedBusyCrowd >= 90, `sharedBusyCrowd=${sharedBusyCrowd}`);
+assert.ok(computeClusterCrowdingPct({ gpus: [], cpu_pressure_pct: 80, mem_used_pct: 60 }) === 75);
+
+const tBase = Date.now() - 180_000;
+const coldPoint = recordPerfFromSnapshot('gpu', {
+  connection: 'online',
+  observedAt: new Date(tBase).toISOString(),
+  issue: null,
+  scheduler: { status: 'IDLE', next: null, verified: true, paused: false, managed: false, workers: 8 },
+  resources: {
+    cpu: { value: 42, threads: 192, iowait: 1, checkedAt: new Date(tBase).toISOString(), tone: 'green' },
+    memory: { free: 200 * 1024 ** 3, total: 500 * 1024 ** 3, tone: 'green' },
+    disk: { free: 500 * 1024 ** 3, total: 1000 * 1024 ** 3, tone: 'green' },
+    gpuTone: 'yellow',
+    availableGpus: 1,
+    checkedAt: new Date(tBase).toISOString(),
+    gpus: [
+      { index: 0, utilization: 10, usedMiB: 200, totalMiB: 24564, owners: [], tone: 'green' },
+      { index: 1, utilization: 95, usedMiB: 21000, totalMiB: 24564, owners: ['other'], tone: 'red' },
+    ],
+  },
+  jobs: [], archives: [], events: [], profiles: {},
+}, 'cold', tBase);
+assert.equal(coldPoint.source, 'cold');
+assert.equal(coldPoint.gpu_total_count, 2);
+
+const hotPoint1 = recordPerfFromTelemetry({
+  server_id: 'gpu',
+  checked_at: new Date(tBase + 60_000).toISOString(),
+  cpu: { cores: 192, load1: 210, load_ratio: 1.094, mem_free_gib: 180, mem_total_gib: 500, by_user: [{ is_self: true, procs: 12, cpu_pct: 900 }] },
+  gpus: [
+    { index: 0, used_mib: 6500, free_mib: 18064, total_mib: 24564, util_pct: 78, temp_c: 55, self_procs: 6, other_procs: 0, usability: 'own_usable' },
+    { index: 1, used_mib: 21000, free_mib: 3564, total_mib: 24564, util_pct: 96, temp_c: 68, self_procs: 0, other_procs: 1, usability: 'busy' },
+  ],
+}, 'hot', tBase + 60_000);
+assert.equal(hotPoint1.source, 'hot');
+assert.equal(hotPoint1.self_procs, 6);
+// Dedup within 12s updates in place rather than inserting a duplicate row
+recordPerfFromTelemetry({
+  server_id: 'gpu',
+  checked_at: new Date(tBase + 65_000).toISOString(),
+  cpu: { cores: 192, load1: 220, load_ratio: 1.146, mem_free_gib: 175, mem_total_gib: 500, by_user: [{ is_self: true, procs: 14, cpu_pct: 960 }] },
+  gpus: [
+    { index: 0, used_mib: 7000, free_mib: 17564, total_mib: 24564, util_pct: 84, temp_c: 57, self_procs: 6, other_procs: 0, usability: 'own_usable' },
+    { index: 1, used_mib: 21000, free_mib: 3564, total_mib: 24564, util_pct: 96, temp_c: 68, self_procs: 0, other_procs: 1, usability: 'busy' },
+  ],
+}, 'hot', tBase + 65_000);
+
+const hist = readServerPerfHistory('gpu', 2);
+assert.equal(hist.samples.length, 2, 'cold sample + deduped hot sample = 2 samples');
+assert.equal(hist.samples[0].source, 'cold');
+assert.equal(hist.samples[1].source, 'hot');
+assert.equal(hist.samples[1].gpus[0].util_pct, 84);
+assert.equal(hist.hot_seconds, 60);
+assert.equal(hist.cold_seconds, 3600);
+
+console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, persisted priorities, GPU holds, four-color distributed queue, and cold/hot performance history.');

@@ -1,8 +1,8 @@
 import '../styles/experiment-console.css';
 import { agentConversationHref, agentLabel } from '../data/agents';
 import {
-  experimentModes, smacTaskType, type ExperimentArchive, type ExperimentBoard, type ExperimentCodexReference, type ExperimentConversation, type ExperimentIdentity, type ExperimentJob,
-  type ExperimentProject, type ExperimentRequest, type ExperimentServer, type ExperimentSnapshot, type ExperimentTimes, type ResourceTone, type TaskParameter,
+  experimentModes, smacTaskType, type ExperimentArchive, type ExperimentBoard, type ExperimentCodexReference, type ExperimentConversation, type ExperimentGpu, type ExperimentIdentity, type ExperimentJob,
+  type ExperimentProject, type ExperimentRequest, type ExperimentServer, type ExperimentTimes, type TaskParameter,
 } from '../data/experiment-console';
 import { experimentProjectHref } from '../data/experiment-project-links';
 import { experimentRecordProject, experimentRecordRange, experimentRecords, groupExperimentRecords,
@@ -58,15 +58,6 @@ function button(label: string, action: () => void, style = '') {
   return control;
 }
 
-function metric(label: string, text: string, value: number | null, tone: ResourceTone, note = '') {
-  const card = element('article', 'experiment-metric');
-  card.dataset.tone = tone;
-  card.append(element('h4', '', label), element('strong', '', text));
-  meter(card, label, value);
-  if (note) card.append(element('p', '', note));
-  return card;
-}
-
 function meter(parent: HTMLElement, label: string, value: number | null) {
   if (value === null) return;
   const progress = element('progress', 'experiment-meter');
@@ -94,92 +85,361 @@ function timeList(times: ExperimentTimes, archivedAt?: string | null) {
   return list;
 }
 
-function resourcesView(
-  snapshot: ExperimentSnapshot,
+type CongestionLevel = 'idle' | 'moderate' | 'busy' | 'crowded' | 'unknown';
+
+const CONGESTION_LABEL: Record<CongestionLevel, string> = {
+  idle: '空闲',
+  moderate: '适中',
+  busy: '较忙',
+  crowded: '拥挤',
+  unknown: '未采样',
+};
+
+const CONGESTION_ADVICE: Record<CongestionLevel, string> = {
+  idle: '算力充裕 · 可直接派发',
+  moderate: '中载运行 · 可追加任务',
+  busy: '负载偏紧 · 慎增并发',
+  crowded: '高载拥挤 · 建议避峰',
+  unknown: '等待采样或节点离线',
+};
+
+function loadFromPercent(value: number | null, hasSample: boolean): CongestionLevel {
+  if (!hasSample || value === null || !Number.isFinite(value)) return 'unknown';
+  if (value < 35) return 'idle';
+  if (value < 65) return 'moderate';
+  if (value < 85) return 'busy';
+  return 'crowded';
+}
+
+function usedPercent(free: number | null, total: number | null): number | null {
+  if (free === null || total === null || total <= 0) return null;
+  return Math.max(0, Math.min(100, (1 - free / total) * 100));
+}
+
+function gpuCongestion(gpu: ExperimentGpu, hasSample: boolean, held: boolean): CongestionLevel {
+  if (!hasSample) return 'unknown';
+  if (held) return 'busy';
+  const vramPct = ratio(gpu.usedMiB, gpu.totalMiB);
+  const util = gpu.utilization;
+  const looksIdle = gpu.tone === 'green'
+    || (gpu.owners.length === 0 && gpu.usedMiB !== null && gpu.usedMiB < 500 && (util ?? 0) <= 10);
+  if (looksIdle) return 'idle';
+  if (util === null && vramPct === null) return gpu.tone === 'red' ? 'crowded' : 'busy';
+  const peak = Math.max(util ?? 0, vramPct ?? 0, gpu.owners.length ? 40 : 0);
+  return loadFromPercent(peak, true);
+}
+
+function compactKpi(label: string, text: string, load: CongestionLevel, sub = '') {
+  const pill = element('div', 'experiment-srv-kpi');
+  pill.dataset.load = load;
+  const head = element('span', 'experiment-srv-kpi-label', label);
+  const val = element('strong', 'experiment-srv-kpi-val', text);
+  if (sub) val.append(' ', element('small', '', sub));
+  pill.append(head, val);
+  return pill;
+}
+
+function cpuTile(
+  title: string,
+  valueText: string,
+  load: CongestionLevel,
+  meterPct: number | null,
+  footLeft: string,
+  footRight = '',
+  showBlocks = false,
+) {
+  const tile = element('div', 'experiment-cpu-tile');
+  tile.dataset.load = load;
+  const top = element('div', 'experiment-cpu-tile-row');
+  const titleGroup = element('div', 'experiment-cpu-tile-title');
+  titleGroup.append(element('strong', '', title));
+  const tag = element('span', 'experiment-load-chip', CONGESTION_LABEL[load]);
+  tag.dataset.load = load;
+  titleGroup.append(tag);
+  const reading = element('span', 'experiment-cpu-tile-val', valueText);
+  top.append(titleGroup, reading);
+  tile.append(top);
+  if (showBlocks) {
+    const blocks = element('div', 'experiment-cpu-blocks');
+    blocks.setAttribute('aria-hidden', 'true');
+    const clampedPct = meterPct === null ? 0 : Math.max(0, Math.min(100, meterPct));
+    const filled = meterPct === null
+      ? 0
+      : clampedPct >= 85
+        ? Math.max(14, Math.round((clampedPct / 100) * 16))
+        : Math.round((clampedPct / 100) * 16);
+    for (let i = 0; i < 16; i++) {
+      const seg = element('span', 'experiment-cpu-block');
+      if (i < filled) {
+        seg.dataset.active = 'true';
+        const segPct = ((i + 1) / 16) * 100;
+        seg.dataset.segLoad = segPct < 35 ? 'idle' : segPct < 65 ? 'moderate' : segPct < 85 ? 'busy' : 'crowded';
+      }
+      blocks.append(seg);
+    }
+    tile.append(blocks);
+  } else {
+    meter(tile, title, meterPct ?? 0);
+  }
+  const foot = element('div', 'experiment-cpu-tile-row experiment-cpu-tile-foot');
+  foot.append(element('small', '', footLeft));
+  if (footRight) foot.append(element('small', 'experiment-cpu-tile-right', footRight));
+  tile.append(foot);
+  return tile;
+}
+
+function compactServerCard(
   server: ExperimentServer,
+  allServers: readonly ExperimentServer[],
   holds: readonly GpuHoldRecord[],
+  busyFlag: boolean,
   onHold: (serverId: string, gpuIndex: number) => void,
   onRelease: (serverId: string, gpuIndex: number) => void,
+  onEdit: (server: ExperimentServer) => void,
+  onPassword: (server: ExperimentServer) => void,
 ) {
-  const { cpu, memory, disk, gpus, availableGpus, lastAvailableGpus, gpuTone, checkedAt } = snapshot.resources;
-  const live = snapshot.connection === 'online';
-  const sampledTone = (tone: ResourceTone) => live ? tone : 'unknown';
-  const idle = availableGpus ?? lastAvailableGpus ?? null;
-  const summary = element('div', 'experiment-metrics');
-  summary.append(
-    metric('CPU execution', percent(cpu.value), cpu.value, sampledTone(cpu.tone),
-      [cpu.threads === null ? '' : number(cpu.threads) + ' threads', cpu.iowait === null ? '' : percent(cpu.iowait) + ' I/O wait'].filter(Boolean).join(' · ')),
-    metric('Memory available', gib(memory.free), ratio(memory.free, memory.total), sampledTone(memory.tone), memory.total === null ? '' : 'of ' + gib(memory.total)),
-    metric(server.monitorOnly ? 'Home disk available' : 'Results disk available', gib(disk.free), ratio(disk.free, disk.total), sampledTone(disk.tone), disk.total === null ? '' : 'of ' + gib(disk.total)),
-    server.device === 'gpu'
-      ? metric('Idle GPUs', idle === null ? '—' : idle + ' / ' + gpus.length, ratio(idle, gpus.length), sampledTone(gpuTone))
-      : metric('CPU dispatch', server.monitorOnly ? 'Monitoring' : !live ? '—' : snapshot.admission?.available ? 'Ready' : 'Waiting',
-        null, !live ? 'unknown' : snapshot.admission?.available ? 'green' : 'yellow',
-        snapshot.scheduler.workers === null ? '' : 'Worker limit ' + snapshot.scheduler.workers),
-  );
-  const devices = element('div', 'experiment-gpus');
-  for (const gpu of gpus) {
-    const card = element('article', 'experiment-device');
-    const activeHold = holds.find((h) => h.server_id === server.id && h.gpu_index === gpu.index && (h.status === 'requested' || h.status === 'active'));
-    const looksIdle = gpu.tone === 'green' || (gpu.usedMiB !== null && gpu.usedMiB < 500 && (gpu.utilization ?? 0) <= 10);
-    const tone = activeHold ? 'yellow' : sampledTone(gpu.tone);
-    card.dataset.tone = tone;
-    if (live && gpu.owners.length) card.dataset.assigned = '';
-    if (activeHold) card.dataset.held = 'true';
-    const top = element('div', 'experiment-row-heading');
-    const state = activeHold
-      ? (activeHold.status === 'active' ? `已预占 · ${activeHold.remaining_min}m` : `预占登记 · ${activeHold.remaining_min}m`)
-      : tone === 'unknown' ? (gpu.utilization === null ? 'Unconfirmed' : 'Sampled') : tone === 'green' ? 'Idle' : 'Occupied';
-    top.append(element('h4', '', 'GPU ' + gpu.index), element('span', 'experiment-badge', state));
-    card.append(top);
-    if (gpu.owners.length) card.append(element('p', 'experiment-owner', (live ? '' : 'At last check · ') + gpu.owners.join(' · ')));
-    if (activeHold) {
-      card.append(element('p', 'experiment-hold-meta',
-        (activeHold.remote_pid ? `PID ${activeHold.remote_pid} · ` : '待远端执行占位 · ')
-        + `TTL 剩余 ${activeHold.remaining_min} 分钟 · 启动前自动释放`));
+  const wrap = element('article', 'experiment-srv-compact');
+  wrap.dataset.server = server.id;
+  wrap.dataset.device = server.device;
+  const snapshot = server.snapshot;
+  wrap.dataset.connection = snapshot?.connection ?? 'waiting';
+
+  const name = allServers.filter(({ device }) => device === server.device).length === 1
+    ? server.device.toUpperCase()
+    : server.label;
+
+  const head = element('div', 'experiment-srv-head');
+  const idBox = element('div', 'experiment-srv-id');
+  const mark = element('span', 'experiment-ssh-mark experiment-ssh-mark-sm', server.device.toUpperCase());
+  mark.setAttribute('aria-hidden', 'true');
+  const titleWrap = element('div', 'experiment-srv-title');
+  const titleTop = element('div', 'experiment-srv-title-row');
+  titleTop.append(element('strong', '', name));
+  const connBadge = element('span', 'experiment-badge', connectionName(server));
+  connBadge.dataset.tone = snapshot?.connection === 'online' ? 'green' : snapshot?.connection === 'offline' ? 'red' : 'unknown';
+  titleTop.append(connBadge);
+  titleWrap.append(titleTop);
+  if (server.addressLine) titleWrap.append(element('small', '', server.addressLine));
+  idBox.append(mark, titleWrap);
+  head.append(idBox);
+
+  if (!snapshot) {
+    wrap.dataset.load = 'unknown';
+    head.append(element('span', 'experiment-note', 'Awaiting first sample…'));
+    const tools = element('div', 'experiment-srv-actions');
+    if (server.setup) {
+      const ed = button('Edit', () => onEdit(server), 'experiment-btn-xs');
+      ed.disabled = busyFlag;
+      tools.append(ed);
     }
-    const memoryText = gpu.usedMiB === null ? '—' : number(gpu.usedMiB) + ' / ' + number(gpu.totalMiB ?? 0) + ' MiB';
-    card.append(element('p', '', 'Compute ' + percent(gpu.utilization)));
-    meter(card, 'Compute utilization on GPU ' + gpu.index, gpu.utilization);
-    card.append(element('p', '', 'VRAM ' + memoryText));
-    meter(card, 'Memory occupancy on GPU ' + gpu.index, ratio(gpu.usedMiB, gpu.totalMiB));
-    const gpuControls = element('div', 'experiment-gpu-controls');
-    if (activeHold) {
-      gpuControls.append(button('取消占用 (Release)', () => onRelease(server.id, gpu.index), 'experiment-gpu-release'));
-    } else if (looksIdle) {
-      gpuControls.append(button('预占此卡 (60m Hold)', () => onHold(server.id, gpu.index), 'experiment-gpu-hold'));
-    } else {
-      gpuControls.append(element('span', 'experiment-gpu-busy-note', '已被占用'));
-    }
-    card.append(gpuControls);
-    devices.append(card);
+    if (tools.childElementCount) head.append(tools);
+    wrap.append(head);
+    return wrap;
   }
-  const sampled = !live || cpu.tone === 'unknown' || memory.tone === 'unknown' || disk.tone === 'unknown'
-    || server.device === 'gpu' && gpuTone === 'unknown';
-  const stamped = element('p', 'experiment-note', checkedAt || cpu.checkedAt
-    ? (sampled ? 'Last recorded readings · ' : '') + 'CPU sample ' + date(cpu.checkedAt)
-      + (server.device === 'gpu' ? ' · GPU sample ' + date(checkedAt) : '') + ' · Asia/Shanghai'
-    : 'Awaiting the first resource sample.');
-  return [summary, stamped, devices];
+
+  const { cpu, memory, disk, gpus, availableGpus, lastAvailableGpus, checkedAt } = snapshot.resources;
+  const hasSample = snapshot.connection !== 'offline';
+  const live = snapshot.connection === 'online';
+  const idle = availableGpus ?? lastAvailableGpus ?? null;
+
+  const cpuPct = cpu.value;
+  const memUsedPct = usedPercent(memory.free, memory.total);
+  const diskUsedPct = usedPercent(disk.free, disk.total);
+  const cpuLoad = loadFromPercent(cpuPct, hasSample);
+  const memLoad = loadFromPercent(memUsedPct, hasSample);
+  const diskLoad = loadFromPercent(diskUsedPct, hasSample);
+  const gpuBusyPct = gpus.length > 0 && idle !== null ? ((gpus.length - idle) / gpus.length) * 100 : null;
+  const gpuClusterLoad = loadFromPercent(gpuBusyPct, hasSample);
+
+  const serverLoad: CongestionLevel = !hasSample
+    ? 'unknown'
+    : gpus.length > 0
+      ? loadFromPercent(Math.max(gpuBusyPct ?? 0, cpuPct !== null && cpuPct >= 85 ? cpuPct : 0), true)
+      : loadFromPercent(Math.max(cpuPct ?? 0, memUsedPct !== null && memUsedPct >= 85 ? memUsedPct : 0), true);
+
+  wrap.dataset.load = serverLoad;
+  mark.dataset.load = serverLoad;
+
+  const loadSummaryText = serverLoad === 'unknown'
+    ? '未采样'
+    : gpus.length > 0 && idle !== null
+      ? `${CONGESTION_LABEL[serverLoad]} · ${gpus.length - idle}/${gpus.length} 占卡`
+      : cpuPct !== null
+        ? `${CONGESTION_LABEL[serverLoad]} · ${cpuPct.toFixed(1)}%`
+        : CONGESTION_LABEL[serverLoad];
+  const loadPill = element('span', 'experiment-load-pill', loadSummaryText);
+  loadPill.dataset.load = serverLoad;
+  titleTop.append(loadPill);
+
+  const kpis = element('div', 'experiment-srv-kpis');
+  kpis.append(
+    compactKpi(
+      'CPU',
+      percent(cpuPct),
+      cpuLoad,
+      cpu.threads !== null ? `${number(cpu.threads)}t` : '',
+    ),
+    compactKpi(
+      'Mem free',
+      memory.free !== null && memory.total !== null
+        ? `${(memory.free / 1024 ** 3).toFixed(0)}/${(memory.total / 1024 ** 3).toFixed(0)} GiB`
+        : gib(memory.free),
+      memLoad,
+      memUsedPct !== null ? `${memUsedPct.toFixed(0)}%` : '',
+    ),
+    compactKpi(
+      'Disk free',
+      disk.free !== null && disk.total !== null
+        ? `${(disk.free / 1024 ** 3).toFixed(0)}/${(disk.total / 1024 ** 3).toFixed(0)} GiB`
+        : gib(disk.free),
+      diskLoad,
+      diskUsedPct !== null ? `${diskUsedPct.toFixed(0)}%` : '',
+    ),
+    server.device === 'gpu'
+      ? compactKpi('Idle GPU', idle === null ? '—' : `${idle}/${gpus.length}`, gpuClusterLoad)
+      : compactKpi(
+          '拥挤度',
+          CONGESTION_LABEL[serverLoad],
+          serverLoad,
+          server.monitorOnly ? 'Monitor' : snapshot.scheduler.workers !== null ? `w:${snapshot.scheduler.workers}` : '',
+        ),
+  );
+  head.append(kpis);
+
+  const right = element('div', 'experiment-srv-actions');
+  const stampStr = date(checkedAt ?? cpu.checkedAt);
+  if (stampStr !== '—') right.append(element('small', 'experiment-srv-stamp', stampStr));
+  if (server.setup) {
+    const ed = button('Edit', () => onEdit(server), 'experiment-btn-xs');
+    ed.disabled = busyFlag;
+    right.append(ed);
+  }
+  if (server.setup?.hasPassword) {
+    const pw = button('Password', () => onPassword(server), 'experiment-btn-xs');
+    pw.disabled = busyFlag;
+    right.append(pw);
+  }
+  head.append(right);
+  wrap.append(head);
+
+  if (gpus.length > 0) {
+    const strip = element('div', 'experiment-gpus-mini');
+    for (const gpu of gpus) {
+      const chip = element('div', 'experiment-gpu-mini');
+      const activeHold = holds.find((h) => h.server_id === server.id && h.gpu_index === gpu.index && (h.status === 'requested' || h.status === 'active'));
+      const looksIdle = gpu.tone === 'green' || (gpu.usedMiB !== null && gpu.usedMiB < 500 && (gpu.utilization ?? 0) <= 10);
+      const load = gpuCongestion(gpu, hasSample, Boolean(activeHold));
+      chip.dataset.load = load;
+      if (live && gpu.owners.length) chip.dataset.assigned = '';
+      if (activeHold) chip.dataset.held = 'true';
+
+      const fullMem = gpu.usedMiB === null ? '—' : `${number(gpu.usedMiB)} / ${number(gpu.totalMiB ?? 0)} MiB`;
+      chip.title = [
+        `GPU ${gpu.index} (${CONGESTION_LABEL[load]})`,
+        `Compute ${percent(gpu.utilization)}`,
+        `VRAM ${fullMem}`,
+        gpu.owners.length ? `Owners: ${gpu.owners.join(', ')}` : 'Idle',
+        activeHold ? `Held (${activeHold.remaining_min}m left)` : '',
+      ].filter(Boolean).join(' · ');
+
+      const r1 = element('div', 'experiment-gpu-mini-row');
+      r1.append(element('strong', '', `G${gpu.index}`), element('span', '', percent(gpu.utilization)));
+      chip.append(r1);
+      meter(chip, `GPU ${gpu.index} utilization`, gpu.utilization ?? ratio(gpu.usedMiB, gpu.totalMiB));
+
+      const r2 = element('div', 'experiment-gpu-mini-row experiment-gpu-mini-foot');
+      const vramShort = gpu.usedMiB === null
+        ? '—'
+        : `${(gpu.usedMiB / 1024).toFixed(1)}/${((gpu.totalMiB ?? 0) / 1024).toFixed(0)}G`;
+      r2.append(element('small', '', vramShort));
+      if (activeHold) {
+        const rel = button('释放', () => onRelease(server.id, gpu.index), 'experiment-gpu-mini-btn experiment-gpu-release');
+        rel.disabled = busyFlag;
+        r2.append(rel);
+      } else if (looksIdle) {
+        const hld = button('预占', () => onHold(server.id, gpu.index), 'experiment-gpu-mini-btn experiment-gpu-hold');
+        hld.disabled = busyFlag;
+        r2.append(hld);
+      } else if (gpu.owners.length) {
+        r2.append(element('em', 'experiment-gpu-mini-owner', gpu.owners[0].slice(0, 8)));
+      }
+      chip.append(r2);
+      strip.append(chip);
+    }
+    wrap.append(strip);
+  } else {
+    const cpuStrip = element('div', 'experiment-cpu-strip');
+    const busyThreads = cpu.threads !== null && cpuPct !== null ? Math.round(cpu.threads * cpuPct / 100) : null;
+    const freeThreads = cpu.threads !== null && busyThreads !== null ? Math.max(0, cpu.threads - busyThreads) : null;
+    const memUsedGiB = memory.free !== null && memory.total !== null ? (memory.total - memory.free) / 1024 ** 3 : null;
+    const memTotalGiB = memory.total !== null ? memory.total / 1024 ** 3 : null;
+    const memFreeGiB = memory.free !== null ? memory.free / 1024 ** 3 : null;
+    const diskFreeGiB = disk.free !== null ? disk.free / 1024 ** 3 : null;
+    const diskTotalGiB = disk.total !== null ? disk.total / 1024 ** 3 : null;
+
+    cpuStrip.append(
+      cpuTile(
+        'CPU 核心拥挤度',
+        percent(cpuPct),
+        cpuLoad,
+        cpuPct,
+        busyThreads !== null && cpu.threads !== null ? `约 ${number(busyThreads)} / ${number(cpu.threads)} 线程在忙` : '等待采样',
+        cpu.iowait !== null ? `iowait ${cpu.iowait.toFixed(1)}%` : '',
+        true,
+      ),
+      cpuTile(
+        '内存占用',
+        memUsedPct !== null ? `${memUsedPct.toFixed(1)}%` : '—',
+        memLoad,
+        memUsedPct,
+        memUsedGiB !== null && memTotalGiB !== null ? `已用 ${memUsedGiB.toFixed(0)} / ${memTotalGiB.toFixed(0)} GiB` : gib(memory.free),
+        memFreeGiB !== null ? `剩 ${memFreeGiB.toFixed(0)} GiB` : '',
+      ),
+      cpuTile(
+        '磁盘占用',
+        diskUsedPct !== null ? `${diskUsedPct.toFixed(1)}%` : '—',
+        diskLoad,
+        diskUsedPct,
+        diskFreeGiB !== null && diskTotalGiB !== null ? `剩余 ${diskFreeGiB.toFixed(1)} / ${diskTotalGiB.toFixed(0)} GiB` : gib(disk.free),
+        diskUsedPct !== null && diskUsedPct >= 85 ? '空间紧张' : '',
+      ),
+      cpuTile(
+        '可用算力与状态',
+        freeThreads !== null && cpu.threads !== null ? `~${number(freeThreads)}t 空闲` : (server.monitorOnly ? 'Monitor' : '—'),
+        serverLoad,
+        cpuPct,
+        CONGESTION_ADVICE[serverLoad],
+        server.monitorOnly ? '只读监控' : (live && snapshot.admission?.available ? '可派发' : snapshot.connection === 'cached' ? '缓存快照' : '等待中'),
+      ),
+    );
+    wrap.append(cpuStrip);
+  }
+  return wrap;
 }
 
 export function mountExperimentConsole(room: HTMLElement) {
   const lifetime = new AbortController();
   const panel = element('div', 'experiment-console');
   panel.innerHTML = `
-    <section class="experiment-section">
-      <header class="experiment-panel-heading"><h3>Server resources</h3>
-        <div class="experiment-server-tools"><button class="experiment-button" type="button" data-check>Refresh status</button>
-          <button class="experiment-button" type="button" data-add-server>Add server</button></div>
+    <section class="experiment-section experiment-resources-compact-section">
+      <header class="experiment-panel-heading">
+        <div class="experiment-resources-title-group">
+          <h3>Server resources</h3>
+          <div class="experiment-load-legend" aria-label="拥挤程度色阶">
+            <span data-load="idle"><i></i>空闲 &lt;35%</span>
+            <span data-load="moderate"><i></i>适中 35–65%</span>
+            <span data-load="busy"><i></i>较忙 65–85%</span>
+            <span data-load="crowded"><i></i>拥挤 ≥85%</span>
+          </div>
+        </div>
+        <div class="experiment-server-tools">
+          <button class="experiment-button" type="button" data-order>Dispatch priority</button>
+          <button class="experiment-button" type="button" data-check>Refresh status</button>
+          <button class="experiment-button" type="button" data-add-server>Add server</button>
+        </div>
       </header>
-      <div class="experiment-server-bar">
-        <nav class="experiment-server-list" data-servers aria-label="Experiment servers"></nav>
-        <div class="experiment-server-tools"><button class="experiment-button" type="button" data-edit-server hidden>Edit server</button>
-          <button class="experiment-button" type="button" data-password hidden>View password</button>
-          <button class="experiment-button" type="button" data-order>Dispatch priority</button></div>
-      </div>
       <p class="experiment-message" role="status"></p>
-      <div data-resources></div>
+      <div class="experiment-servers-compact" data-resources></div>
     </section>
     <section class="experiment-section">
       <header class="experiment-panel-heading"><h3>Dispatch</h3><button class="experiment-button" type="button" data-pause disabled>Pause dispatch</button></header>
@@ -225,12 +485,9 @@ export function mountExperimentConsole(room: HTMLElement) {
   room.append(panel);
   const message = panel.querySelector<HTMLElement>('.experiment-message')!;
   const resources = panel.querySelector<HTMLElement>('[data-resources]')!;
-  const serverList = panel.querySelector<HTMLElement>('[data-servers]')!;
   const scheduler = panel.querySelector<HTMLElement>('[data-scheduler]')!;
   const check = panel.querySelector<HTMLButtonElement>('[data-check]')!;
   const addServer = panel.querySelector<HTMLButtonElement>('[data-add-server]')!;
-  const editServer = panel.querySelector<HTMLButtonElement>('[data-edit-server]')!;
-  const passwordButton = panel.querySelector<HTMLButtonElement>('[data-password]')!;
   const orderButton = panel.querySelector<HTMLButtonElement>('[data-order]')!;
   const pause = panel.querySelector<HTMLButtonElement>('[data-pause]')!;
   const records = panel.querySelector<HTMLElement>('[data-records]')!;
@@ -266,18 +523,25 @@ export function mountExperimentConsole(room: HTMLElement) {
   });
   panel.append(...serverControls.views);
   let activeHolds: GpuHoldRecord[] = [];
+  function renderCompactServers() {
+    if (!board || !board.servers.length) {
+      resources.replaceChildren(element('p', 'experiment-note', 'Add a server to monitor resources and configure dispatch.'));
+      return;
+    }
+    resources.replaceChildren(...board.servers.map((srv) => compactServerCard(
+      srv,
+      board!.servers,
+      activeHolds,
+      busy,
+      (sid, idx) => void distributedBoard.holdGpu(sid, idx),
+      (sid, idx) => void distributedBoard.releaseGpu(sid, idx),
+      (s) => serverControls.edit(s, !!board?.passwordStorage, board?.openSshIdentities ?? []),
+      (s) => { if (s.setup?.hasPassword) void serverControls.reveal(s); },
+    )));
+  }
   const distributedBoard = createDistributedBoard(lifetime.signal, (nextHolds) => {
     activeHolds = nextHolds;
-    const server = currentServer();
-    if (server?.snapshot) {
-      resources.replaceChildren(...resourcesView(
-        server.snapshot,
-        server,
-        activeHolds,
-        (sid, idx) => void distributedBoard.holdGpu(sid, idx),
-        (sid, idx) => void distributedBoard.releaseGpu(sid, idx),
-      ));
-    }
+    if (board) renderCompactServers();
   });
   panel.querySelectorAll('.experiment-section')[0]?.after(distributedBoard.view);
   const agency = element('a', 'text-link', 'Agency ↗');
@@ -292,7 +556,7 @@ export function mountExperimentConsole(room: HTMLElement) {
   let queuedTask: ExperimentRequest | undefined;
   const opened = new Set<string>();
 
-  function currentServer() { return board?.servers.find((server) => server.id === selected); }
+  function currentServer() { return board?.servers.find((server) => server.id === selected) ?? board?.servers[0]; }
   function canWrite(id = selected) {
     const server = board?.servers.find((entry) => entry.id === id);
     return server?.type === 'legacy' && server.snapshot?.connection === 'online' && !server.snapshot.scheduler.managed;
@@ -315,10 +579,6 @@ export function mountExperimentConsole(room: HTMLElement) {
   function controls() {
     check.disabled = busy || board?.configured === false;
     addServer.disabled = busy || !board;
-    editServer.hidden = !currentServer()?.setup;
-    editServer.disabled = busy;
-    passwordButton.hidden = !currentServer()?.setup?.hasPassword;
-    passwordButton.disabled = busy;
     orderButton.disabled = busy || !board?.servers.some((server) => !server.monitorOnly);
     newGroup.disabled = busy || !board;
     registration.disable(busy || !board);
@@ -326,6 +586,9 @@ export function mountExperimentConsole(room: HTMLElement) {
     pause.disabled = busy || !canWrite();
     for (const action of panel.querySelectorAll<HTMLButtonElement>('[data-write]')) {
       action.disabled = busy || (action.dataset.write === 'queue' && !canWrite(action.dataset.server));
+    }
+    for (const action of resources.querySelectorAll<HTMLButtonElement>('button')) {
+      action.disabled = busy;
     }
   }
 
@@ -676,26 +939,6 @@ export function mountExperimentConsole(room: HTMLElement) {
   function paint(next: ExperimentBoard, quiet = false) {
     board = next;
     if (!next.servers.some(({ id }) => id === selected)) selected = next.servers[0]?.id ?? '';
-    serverList.replaceChildren(...next.servers.map((server) => {
-      const name = next.servers.filter(({ device }) => device === server.device).length === 1 ? server.device.toUpperCase() : server.label;
-      const tab = button('', () => {
-        if (selected === server.id) return;
-        selected = server.id;
-        paint(next);
-        wake();
-      }, 'experiment-server-tab');
-      const mark = element('span', 'experiment-ssh-mark', 'SSH');
-      mark.setAttribute('aria-hidden', 'true');
-      const label = element('span', 'experiment-server-label');
-      label.append(element('strong', '', name));
-      if (server.addressLine) label.append(element('small', '', server.addressLine));
-      tab.append(mark, label);
-      tab.dataset.server = server.id;
-      tab.dataset.connection = server.snapshot?.connection ?? 'waiting';
-      tab.setAttribute('aria-label', name + ' · ' + [server.addressLine, connectionName(server)].filter(Boolean).join(' · '));
-      tab.setAttribute('aria-pressed', String(server.id === selected));
-      return tab;
-    }));
     const options = JSON.stringify(next.servers.map(({ id, label }) => [id, label]));
     if (serverChoices !== options) {
       serverChoices = options;
@@ -717,28 +960,27 @@ export function mountExperimentConsole(room: HTMLElement) {
       currentRecords = content;
       drawRecords();
     }
+    renderCompactServers();
     const server = currentServer();
-    const snapshot = server?.snapshot;
+    const snapshot = server?.snapshot ?? next.servers.find((s) => s.snapshot)?.snapshot;
     if (!server || !snapshot) {
-      resources.replaceChildren(element('p', 'experiment-note', server ? 'Awaiting the first server sample.'
-        : 'Add a server to monitor resources and configure dispatch.'));
       scheduler.replaceChildren();
       events.hidden = true;
-      say(server ? 'Refresh status to check this server.' : 'You can save tasks locally before registering a server.');
+      say(next.servers.length ? 'Refresh status to check registered servers.' : 'You can save tasks locally before registering a server.');
       controls();
       return;
     }
-    resources.replaceChildren(...resourcesView(
-      snapshot,
-      server,
-      activeHolds,
-      (sid, idx) => void distributedBoard.holdGpu(sid, idx),
-      (sid, idx) => void distributedBoard.releaseGpu(sid, idx),
-    ));
     const { connection, observedAt, issue, scheduler: control } = snapshot;
     const policy = server.refresh ?? next.refresh;
+    distributedBoard.syncRefreshPolicy({
+      enabled: policy.enabled,
+      activeSeconds: policy.activeSeconds,
+      seconds: policy.seconds,
+      tickNow: quiet,
+    });
+    const allJobs = next.servers.flatMap((s) => s.snapshot?.jobs ?? []);
     const summary = element('div', 'experiment-scheduler-summary');
-    const counted = ['RUNNING', 'QUEUED'].map((status) => snapshot.jobs.filter((job) => job.status === status).length);
+    const counted = ['RUNNING', 'QUEUED'].map((status) => allJobs.filter((job) => job.status === status).length);
     summary.append(statusBadge(control.status), element('span', '', counted[0] + ' running · ' + counted[1] + ' queued'));
     if (control.next) summary.append(element('span', '', 'Next ' + control.next));
     if (control.workers !== null) summary.append(element('span', '', 'Worker limit ' + control.workers));
@@ -749,12 +991,18 @@ export function mountExperimentConsole(room: HTMLElement) {
     ].filter(Boolean);
     if (notes.length) scheduler.append(element('p', 'experiment-note', notes.join(' · ')));
     pause.textContent = control.paused ? 'Resume dispatch' : 'Pause dispatch';
-    const recent = snapshot.events.map((event) => element('li', '', [date(event.at), statusName(event.kind), event.jobId].filter(Boolean).join(' · ')));
+    const recent = next.servers.flatMap((s) => s.snapshot?.events ?? []).slice(0, 12)
+      .map((event) => element('li', '', [date(event.at), statusName(event.kind), event.jobId].filter(Boolean).join(' · ')));
     events.hidden = !recent.length;
     events.querySelector('ol')!.replaceChildren(...recent);
-    say([connectionName(server), observedAt ? 'Last successful check ' + date(observedAt) : '', issue ?? '',
+    const statusParts = next.servers.map((s) => {
+      const tag = next.servers.filter(({ device }) => device === s.device).length === 1 ? s.device.toUpperCase() : s.label;
+      return `${tag}: ${connectionName(s)}`;
+    });
+    const anyOffline = next.servers.some((s) => s.snapshot?.connection === 'offline');
+    say([statusParts.join(' · '), observedAt ? 'Last check ' + date(observedAt) : '', issue ?? '',
       policy.enabled ? 'Visible ' + refreshLabel(policy.activeSeconds) + ' · Background ' + refreshLabel(policy.seconds)
-        : 'Automatic checks off'].filter(Boolean).join(' · '), connection === 'offline');
+        : 'Automatic checks off'].filter(Boolean).join(' · '), anyOffline);
     message.append(' ', agency);
     controls();
   }
@@ -764,10 +1012,9 @@ export function mountExperimentConsole(room: HTMLElement) {
     const force = mode === 'manual';
     const quiet = mode === 'active';
     const ticket = ++sequence;
-    if (force) { busy = true; controls(); say('Checking the selected server…'); }
+    if (force) { busy = true; controls(); say('Checking all registered servers…'); }
     try {
-      const server = selected || undefined;
-      const next = await request<ExperimentBoard>(force ? { action: 'refresh', server } : quiet ? { action: 'refresh-active', server } : undefined);
+      const next = await request<ExperimentBoard>(force ? { action: 'refresh' } : quiet ? { action: 'refresh-active' } : undefined);
       if (ticket === sequence && !lifetime.signal.aborted) paint(next, quiet);
     } catch (error) {
       if (ticket === sequence && !lifetime.signal.aborted && (!quiet || !board)) say((error as Error).message, true);
@@ -787,7 +1034,7 @@ export function mountExperimentConsole(room: HTMLElement) {
       const result = success + (!saved && receipt.id && !success.includes(receipt.id) ? ' · ' + receipt.id : '');
       say(result);
       try {
-        const next = await request<ExperimentBoard>(refresh ? { action: 'refresh', server: selected || undefined } : undefined);
+        const next = await request<ExperimentBoard>(refresh ? { action: 'refresh' } : undefined);
         if (ticket === sequence && !lifetime.signal.aborted) { paint(next); message.prepend(result + ' · '); }
       } catch { /* The write has an acknowledgement already. */ }
       return true;
@@ -802,8 +1049,6 @@ export function mountExperimentConsole(room: HTMLElement) {
     void distributedBoard.refresh();
   });
   addServer.addEventListener('click', () => serverControls.edit(undefined, !!board?.passwordStorage, board?.openSshIdentities ?? []));
-  editServer.addEventListener('click', () => serverControls.edit(currentServer(), !!board?.passwordStorage, board?.openSshIdentities ?? []));
-  passwordButton.addEventListener('click', () => { const server = currentServer(); if (server?.setup?.hasPassword) void serverControls.reveal(server); });
   orderButton.addEventListener('click', () => { if (board) serverControls.order(board.servers, board.serverOrder ?? null); });
   pause.addEventListener('click', () => {
     if (!canWrite()) return;

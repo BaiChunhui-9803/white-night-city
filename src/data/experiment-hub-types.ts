@@ -33,6 +33,8 @@ export interface HubLinePoint {
   x: number;
   xLabel?: string;
   y: number;
+  yLow?: number;
+  yHigh?: number;
   detail?: string;
 }
 
@@ -41,6 +43,7 @@ export interface HubLineSeries {
   label: string;
   colorKey: string;
   dashed?: boolean;
+  hideDots?: boolean;
   points: HubLinePoint[];
 }
 
@@ -141,6 +144,9 @@ export interface HubPairedScenarioItem {
   id: string;
   label: string;
   badge?: string;
+  category?: string;
+  v15Tag?: string;
+  v15Tone?: 'stable' | 'v15' | 'running' | 'muted';
   summary?: string;
   curve: HubLineChartSpec;
   boxplot?: HubBoxplotSpec;
@@ -151,7 +157,174 @@ export interface HubPairedComparisonSpec {
   id: string;
   title: string;
   subtitle?: string;
+  categories?: { id: string; label: string }[];
   items: HubPairedScenarioItem[];
+}
+
+export type HubMatrixCellState =
+  | 'complete'
+  | 'partial'
+  | 'running'
+  | 'queued'
+  | 'blocked'
+  | 'unplanned'
+  | 'not_applicable';
+
+export interface HubCoverageSeedDetail {
+  seed: number;
+  state: 'done' | 'milestone' | 'running' | 'queued' | 'blocked' | 'missing';
+  episodes?: number;
+  targetEpisodes?: number;
+  frozenWr?: number | null;
+  r100Wr?: number | null;
+  nearWr?: number | null;
+}
+
+export interface HubCoverageMatrixColumn {
+  id: string;
+  group: string;
+  label: string;
+  subLabel?: string;
+  batchTag?: string;
+  regime?: 'fixed-bot' | 'pool-all9';
+  method?: string;
+  stage?: 'base' | 'anneal' | 'pk' | 'probe';
+  peerGroupKind?: 'main' | 'ablation' | 'sensitivity';
+}
+
+export interface HubCoverageMatrixCell {
+  colId: string;
+  state: HubMatrixCellState;
+  plannedSeeds: number;
+  doneSeeds: number;
+  runningSeeds: number;
+  blockedSeeds: number;
+  badgeText: string;
+  metricText?: string;
+  r100Text?: string;
+  note?: string;
+  cliHint?: string;
+  seeds?: HubCoverageSeedDetail[];
+}
+
+export interface HubCoverageMatrixRow {
+  scenario: string;
+  suiteGroup: string;
+  budgetLabel?: string;
+  cells: HubCoverageMatrixCell[];
+}
+
+export interface HubCoverageMatrixSpec {
+  id: string;
+  tabLabel: string;
+  title: string;
+  subtitle: string;
+  metricUnitLabel?: string;
+  summaryCounts: {
+    plannedCells: number;
+    completeCells: number;
+    partialOrRunningCells: number;
+    queuedCells: number;
+    blockedCells: number;
+    unplannedCells: number;
+    naCells: number;
+    plannedArms: number;
+    doneArms: number;
+    runningArms: number;
+  };
+  columns: HubCoverageMatrixColumn[];
+  rows: HubCoverageMatrixRow[];
+  footnote?: string;
+}
+
+export interface HubCoverageMatrixBoardSpec {
+  id: string;
+  title: string;
+  subtitle?: string;
+  matrices: HubCoverageMatrixSpec[];
+}
+
+export interface HubSeedTrace {
+  seed: number;
+  state: 'done' | 'milestone' | 'running' | 'queued' | 'blocked' | 'missing';
+  episodes: number;
+  targetEpisodes?: number;
+  baseSplitEp?: number;
+  baseFrozenWr?: number | null;
+  annealFrozenWr?: number | null;
+  baseR100Wr?: number | null;
+  annealR100Wr?: number | null;
+  stdWr?: number | null;
+  nearWr?: number | null;
+  /** Compact [episode, winRatePct] pairs for Rolling-100 training curve (0 -> base or 0 -> full annealed) */
+  r100Pts: [number, number][];
+  /** Compact [episode, winRatePct] pairs for Periodic Frozen Eval curve (0 -> full annealed) */
+  frozenPts: [number, number][];
+  /** Per-opponent frozen win rates (%) for SC2BA 9-opponent diagnostics */
+  basePerOpp?: Record<string, number>;
+  annealPerOpp?: Record<string, number>;
+}
+
+export interface HubOpponentBreakdownRow {
+  batch: 'v15' | 'v14';
+  regime: 'pool-all9' | 'fixed-bot';
+  scenario: string;
+  suiteTag: 'large' | 'terran' | 'protoss' | 'asym';
+  tags: string[];
+  method: string;
+  methodLabel: string;
+  colorKey: string;
+  seedsDone: number;
+  perOpp: Record<string, number>;
+  all9: number;
+  algos8: number;
+  exW1: number;
+  exW2: number;
+  worstOpp: string;
+  worstWr: number;
+}
+
+export interface HubOpponentBreakdownBoardSpec {
+  id: string;
+  title: string;
+  subtitle?: string;
+  opponents: string[];
+  methods: { id: string; label: string; colorKey: string }[];
+  categories: { id: string; label: string; scenarios: string[] }[];
+  rows: HubOpponentBreakdownRow[];
+  footnote?: string;
+}
+
+export interface HubMethodSpotlightBundle {
+  key: string;
+  scenario: string;
+  regime: 'fixed-bot' | 'pool-all9';
+  method: string;
+  label: string;
+  colorKey: string;
+  dashed?: boolean;
+  category: 'main' | 'ablation' | 'sensitivity';
+  baseSplitEp: number;
+  fullTargetEp: number;
+  plannedSeeds: number;
+  seeds: HubSeedTrace[];
+}
+
+export interface HubScenarioPkSeedArena {
+  seed: number;
+  totalMatches: number;
+  policies: string[];
+  cells: HubHeatmapSpec['cells'];
+  ranking: { policy: string; meanWinRate: number }[];
+}
+
+export interface HubCoverageSpotlightCatalog {
+  bundles: Record<string, HubMethodSpotlightBundle>;
+  peerGroups: Record<string, string[]>;
+  pkByScenario?: Record<string, {
+    scenario: string;
+    v14Arenas: HubScenarioPkSeedArena[];
+  }>;
 }
 
 export interface HubLiveMMProgress {
@@ -299,15 +472,26 @@ export interface HubRecord {
   sections?: HubNarrativeSection[];
   figure?: {
     title: string;
+    subtitle?: string;
     url: string;
     alt: string;
     downloads: { label: string; url: string }[];
   };
+  extraFigures?: {
+    id: string;
+    title: string;
+    subtitle?: string;
+    url: string;
+    alt: string;
+    downloads: { label: string; url: string }[];
+  }[];
   lineCharts?: HubLineChartSpec[];
   boxplots?: HubBoxplotSpec[];
   heatmaps?: HubHeatmapSpec[];
   barCharts?: HubBarChartSpec[];
   pairedComparison?: HubPairedComparisonSpec;
+  coverageBoard?: HubCoverageMatrixBoardSpec;
+  opponentBreakdownBoard?: HubOpponentBreakdownBoardSpec;
   liveMM?: HubLiveMMProgress;
   layers3d?: HubLayersSpec;
   combatCases?: HubCasesSpec;
@@ -360,4 +544,5 @@ export interface HubProjectPayload {
   batches: HubBatch[];
   plans: HubPlanEntry[];
   rawSources: HubRawSource[];
+  coverageSpotlight?: HubCoverageSpotlightCatalog;
 }

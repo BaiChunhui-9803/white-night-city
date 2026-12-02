@@ -30,10 +30,10 @@ export const experimentPanels: readonly ExperimentPanel[] = [
     id: 'dyim-chrl-v2',
     repository: 'BaiChunhui-9803/SC2BA',
     title: 'DyIM-CHRL (v3 Final) 实验管理中心',
-    publishedOn: '2026-11-29',
+    publishedOn: '2026-12-02',
     kind: 'hub',
     aliases: ['dyim-chrl', 'hrl-v2'],
-    description: '路线 B 定型版（DyIM-CHRL v3）全量实验与论文中心：5 幅模块化出版级架构图、v13 19 场景 × 10 种子（1,920 臂）独立曲线与箱线图及 28,000 场 PK、v14 长局数稠密 Rolling-100 实时曲线与 6×6 镜像对弈 PK、68 幅单场景独立分图与 20 页论文 v2.2 PDF。',
+    description: '路线 B 定型版（DyIM-CHRL v3）全量实验与论文中心：v14 (618/618) + v15 (597/597) + v16 (384/384) 全 8 算法 1,599 臂 100% 满编收官、v17 归零退火证伪与自定义镜像阵型、v18 单算子开关消融、v20 四档温度退火全谱及 4 幅零重训机理出版级图。',
   },
 ];
 

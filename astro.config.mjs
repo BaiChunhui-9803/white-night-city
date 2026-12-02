@@ -1,6 +1,6 @@
 import { defineConfig } from 'astro/config';
 
-const YAWCAM_PROXY_RE = /^\/(?:studio\/camera-embed(?:\/|$)|api(?:\/|$)|ws(?:\/|$)|stream(?:\/|$)|actuator\/|assets\/|app-env\.js$|logo\.png$|manifest\.webmanifest$)/;
+const YAWCAM_PROXY_RE = /^\/(?:studio\/camera-embed(?:\/|$)|api(?:\/|$)|ws(?:\/|$)|stream(?:\/|$)|vod(?:\/|$)|images\/|actuator\/|assets\/|app-env\.js$|logo(?:192|512)?\.png$|notification-logo\.png$|manifest\.webmanifest$)/;
 const YAWCAM_WS_RE = /^\/(?:studio\/camera-embed\/)?ws(?:\/|$)/;
 
 const yawcamReverseProxyPlugin = {
@@ -67,6 +67,9 @@ const cityContent = {
         injectRoute({ pattern: '/studio/network-bridge.json', entrypoint: './src/studio/network-bridge-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/network-rules/[kind]', entrypoint: './src/studio/network-rules-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/camera.json', entrypoint: './src/studio/camera-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/camera-archive.json', entrypoint: './src/studio/camera-archive-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/camera-recording', entrypoint: './src/studio/camera-recording-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/camera-event-image', entrypoint: './src/studio/camera-event-image-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/dispatch.json', entrypoint: './src/studio/dispatch-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/companion.json', entrypoint: './src/studio/companion-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/repositories.json', entrypoint: './src/studio/repositories-api.ts', prerender: false });
