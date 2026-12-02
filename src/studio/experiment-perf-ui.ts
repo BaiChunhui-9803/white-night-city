@@ -269,7 +269,7 @@ function buildMainChartSvg(
 }
 
 export interface PerfMonitorRenderInput {
-  serverId: 'gpu' | 'cpu';
+  serverId: 'gpu' | 'cpu' | 'local';
   history: ServerPerfHistoryPayload | null;
   telemetry: ServerLiveTelemetry | null;
   policy: V15DispatchPolicy | null;
@@ -383,7 +383,8 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
     const crowdVals = samples.map((s) => s.crowding_pct);
     const cpuVals = samples.map((s) => s.cpu_pressure_pct);
     currentCrowding = latest?.crowding_pct ?? null;
-    channelTitle = `集群综合性能 · ${serverId.toUpperCase()} (${gpuIndices.length} 卡 + ${telemetry?.cpu.cores ?? latest?.cpu_cores ?? '?'} 核)`;
+    const hostLabel = serverId === 'local' ? '本机 Windows' : serverId.toUpperCase();
+    channelTitle = `集群综合性能 · ${hostLabel} (${gpuIndices.length} 卡 + ${telemetry?.cpu.cores ?? latest?.cpu_cores ?? '?'} 核)`;
     channelSubtitle = '评估调度后的算力吃满度（绿/蓝）与集群拥挤度（琥珀/红）协同变化';
     series = [
       { key: 'util', label: 'GPU 平均算力', color: '#38c172', fill: '1', strokeWidth: 2.0, values: utilVals },
@@ -422,7 +423,8 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
     const crowdVals = samples.map((s) => s.crowding_pct);
     currentCrowding = latest?.cpu_pressure_pct ?? null;
     const cores = telemetry?.cpu.cores ?? latest?.cpu_cores ?? '?';
-    channelTitle = `${serverId.toUpperCase()} 服务器 · CPU 负载与内存性能 (${cores} 核)`;
+    const hostLabel = serverId === 'local' ? '本机 Windows' : `${serverId.toUpperCase()} 服务器`;
+    channelTitle = `${hostLabel} · CPU 负载与内存性能 (${cores} 核)`;
     channelSubtitle = `CPU 负载压力以调度上限 ${maxCpuRatio}× 为 100% 标定，配合内存占用评估 CPU 队列拥挤度`;
     series = [
       { key: 'cpu', label: 'CPU 负载压力', color: '#38c172', fill: '1', strokeWidth: 2.0, values: cpuVals },

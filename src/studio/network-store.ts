@@ -3,29 +3,30 @@ import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { contentDirectory } from '../db/content.ts';
-import type {
-  DirectOptimizationCandidate,
-  ExpectedRoute,
-  ExpectationTargetKind,
-  ModeOverrideKind,
-  NetworkControllerMode,
-  NetworkRouteKind,
-  NetworkRuntimeRuleAudit,
-  NetworkSettings,
-  NetworkTotals,
-  PeriodStatsBundle,
-  PeriodTrafficSummary,
-  ProcessTrafficSummary,
-  ProxyGroupInfo,
-  ProxyNodeShare,
-  RoutingExpectation,
-  TrafficBucket,
-  TrafficConnectionRow,
-  TrendBucket,
-  TrendGranularity,
-  UsageLogPage,
-  UsageLogRouteFilter,
-  UsageLogSort,
+import {
+  isInspectionExemptProcess,
+  type DirectOptimizationCandidate,
+  type ExpectedRoute,
+  type ExpectationTargetKind,
+  type ModeOverrideKind,
+  type NetworkControllerMode,
+  type NetworkRouteKind,
+  type NetworkRuntimeRuleAudit,
+  type NetworkSettings,
+  type NetworkTotals,
+  type PeriodStatsBundle,
+  type PeriodTrafficSummary,
+  type ProcessTrafficSummary,
+  type ProxyGroupInfo,
+  type ProxyNodeShare,
+  type RoutingExpectation,
+  type TrafficBucket,
+  type TrafficConnectionRow,
+  type TrendBucket,
+  type TrendGranularity,
+  type UsageLogPage,
+  type UsageLogRouteFilter,
+  type UsageLogSort,
 } from '../data/network-types.ts';
 import {
   isLocalOrLanAddress,
@@ -98,7 +99,7 @@ const PREFERRED_AI_GROUP_ORDER = [
   'Proxy',
 ];
 
-const DOMESTIC_OR_SYSTEM_DIRECT_PROCESS_RE = /^(mailmaster|ctfmon|qqmusic|cloudmusic|kugou|kuwo|bilibili|baidunetdisk|feishu|lark|dingtalk|wps|wpp|et|wework|wxwork|douyin|toutiao|iqiyi|youku|thunder|xunlei|ali|taobao|jd|xiaomi|huawei|searchhost|searchapp|widgets|tiworker|trustedinstaller|svchost|musnotification|wuauclt|msedgewebview2|onedrive|netkeeper)/i;
+const DOMESTIC_OR_SYSTEM_DIRECT_PROCESS_RE = /^(ctfmon|qqmusic|cloudmusic|kugou|kuwo|bilibili|baidunetdisk|feishu|lark|dingtalk|wps|wpp|et|wework|wxwork|douyin|toutiao|iqiyi|youku|thunder|xunlei|ali|taobao|jd|xiaomi|huawei|searchhost|searchapp|widgets|tiworker|trustedinstaller|svchost|musnotification|wuauclt|msedgewebview2|onedrive|netkeeper)/i;
 const DOMESTIC_OR_CDN_HOST_RE = /(\.cn$|\.qq\.com$|\.163\.com$|\.126\.net$|\.netease\.com$|\.alicdn\.com$|\.aliyun\.com$|\.baidu\.com$|\.bdstatic\.com$|\.bilivideo\.com$|\.bilibili\.com$|\.bytedance\.com$|\.douyin\.com$|\.feishu\.cn$|\.dingtalk\.com$|\.wps\.cn$|\.windowsupdate\.com$|\.msftconnecttest\.com$)/i;
 
 function networkDbPath() {
@@ -864,6 +865,7 @@ export function findAllMatchingExpectations(
   host: string,
 ): RoutingExpectation[] {
   const procLower = processName.trim().toLowerCase();
+  if (procLower && isInspectionExemptProcess(procLower)) return [];
   const appLower = hostApp.trim().toLowerCase();
   const hostLower = host.trim().toLowerCase();
   const matches: RoutingExpectation[] = [];
@@ -936,6 +938,9 @@ export function evaluateRoutingAnomaly(input: {
   modeOverride: ModeOverrideKind;
   anomalyReason: string;
 } {
+  if (isInspectionExemptProcess(input.process)) {
+    return { expectedRoute: null, expectationLabel: '', anomaly: false, modeOverride: 'none', anomalyReason: '' };
+  }
   const allMatches = findAllMatchingExpectations(input.expectations, input.process, input.hostApp, input.host);
   const exp = allMatches[0] ?? null;
   if (!exp) {
@@ -1090,6 +1095,9 @@ export function upsertExpectation(input: {
   if (targetKind === 'process' && pattern.toLowerCase() === 'unknown') {
     throw new NetworkInputError('unknown 是未识别进程占位符（包含多个应用的混合域名），不能按进程名统一设置分流，请按具体域名配置规则。');
   }
+  if (targetKind === 'process' && isInspectionExemptProcess(pattern)) {
+    throw new NetworkInputError(`${pattern}（网易邮箱大师）已配置为免检进程：邮件内访问外部链接统一跳过策略检查，不再做进程级分流区分与限制。`);
+  }
   const expectedRoute: ExpectedRoute = input.expectedRoute === 'direct' ? 'direct' : input.expectedRoute === 'proxy' ? 'proxy' : (() => {
     throw new NetworkInputError('Choose direct or proxy as expected route.');
   })();
@@ -1228,7 +1236,7 @@ export function renderProcessRuleSetYaml(
     if (!exp.enabled || exp.targetKind !== 'process' || exp.expectedRoute !== route) continue;
     const raw = exp.pattern.trim();
     const key = raw.toLowerCase();
-    if (!raw || key === 'unknown' || seen.has(key)) continue;
+    if (!raw || key === 'unknown' || isInspectionExemptProcess(key) || seen.has(key)) continue;
     seen.add(key);
     processes.push(raw);
   }
@@ -1796,8 +1804,8 @@ export function generateGlobalExtendScript(
   bridgeOrigin = 'http://127.0.0.1:4321',
 ): string {
   const enabled = expectations.filter((e) => e.enabled);
-  const directProcessRules = enabled.filter((e) => e.expectedRoute === 'direct' && e.targetKind === 'process');
-  const proxyProcessRules = enabled.filter((e) => e.expectedRoute === 'proxy' && e.targetKind === 'process');
+  const directProcessRules = enabled.filter((e) => e.expectedRoute === 'direct' && e.targetKind === 'process' && !isInspectionExemptProcess(e.pattern));
+  const proxyProcessRules = enabled.filter((e) => e.expectedRoute === 'proxy' && e.targetKind === 'process' && !isInspectionExemptProcess(e.pattern));
   const customGroupDomainRules = enabled.filter(
     (e) => e.expectedRoute === 'proxy' && e.targetKind === 'domain'
       && e.targetGroup && e.targetGroup !== resolvedAiGroup && e.targetGroup !== 'OpenAI' && e.targetGroup !== 'Proxy',
@@ -2222,6 +2230,8 @@ export function detectDirectOptimizationCandidates(
     if (proc.locked) continue;
     // Skip unknown process placeholder (common under Global mode where Mihomo skips process lookup)
     if (!proc.process || proc.process.toLowerCase() === 'unknown') continue;
+    // Skip inspection-exempt processes (e.g. mailmaster.exe opening arbitrary links inside emails)
+    if (isInspectionExemptProcess(proc.process)) continue;
     // Skip expected-direct apps that have ZERO active/post-rule anomalies (previous proxy traffic is expired or Global-mode override)
     if (proc.expectedRoute === 'direct' && proc.anomalyConnections === 0) continue;
 

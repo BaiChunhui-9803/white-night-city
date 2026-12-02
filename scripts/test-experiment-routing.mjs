@@ -15,6 +15,7 @@ import { experimentCodexReferences } from '../src/studio/experiment-codex-links.
 import { experimentConsoleConfigs } from '../src/studio/experiment-console-config.ts';
 import { configuredDispatchOrder, saveRegisteredServer, setDispatchOrder } from '../src/studio/experiment-server-management.ts';
 import {
+  buildManualDispatchCommand,
   listGpuHolds,
   readDistributedBoard,
   releaseGpuHold,
@@ -259,8 +260,28 @@ assert.equal(v13Board.timing.status, 'running');
 assert.ok(Number.isFinite(v13Board.timing.elapsed_seconds) && v13Board.timing.elapsed_seconds >= 0);
 assert.ok(typeof v13Board.timing.estimated_remaining_seconds === 'number' && v13Board.timing.estimated_remaining_seconds > 0);
 assert.ok(typeof v13Board.timing.estimated_finish_at === 'string' && v13Board.timing.estimated_finish_at.length > 0);
-assert.equal(v13Board.all_versions.length, 8);
-assert.deepEqual(v13Board.all_versions.map((v) => v.batch_id), ['v17_custom_formations', 'v16_pymarl_baselines', 'v15_anneal_eval', 'v14_dyim_v3', 'v13_dyim_scale', 'v12_dyim_v2', 'v11_40k_10seed', 'v10_all13']);
+assert.equal(v13Board.all_versions.length, 12);
+assert.deepEqual(v13Board.all_versions.map((v) => v.batch_id), ['v21_locked_pk', 'v20_gentle_anneal', 'v19_fixed_capacity', 'v18_codebook_ops_ablation', 'v17_custom_formations', 'v16_pymarl_baselines', 'v15_anneal_eval', 'v14_dyim_v3', 'v13_dyim_scale', 'v12_dyim_v2', 'v11_40k_10seed', 'v10_all13']);
+
+const v21Cfg = saveDistributedConfig({ batch_id: 'v21_locked_pk', server_id: 'gpu', server_workers: 6, cpu_workers: 12, enable_cpu_server: true });
+assert.equal(v21Cfg.batch_id, 'v21_locked_pk');
+assert.equal(v21Cfg.cpu_workers, 12);
+reportDistributedArm({ batch_id: 'v21_locked_pk', arm_key: '3m/pk-core5/arena-pk-core5/seed_101', state: 'running', host_id: 'gpu-server', direction: 'forward', steps: 160, target_steps: 320 });
+reportDistributedArm({ batch_id: 'v21_locked_pk', arm_key: 'MM4/pk-mm6-full7/arena-pk-mm6-full7/seed_303', state: 'completed', host_id: 'cpu-server', direction: 'backward', steps: 420, target_steps: 420, all9_win_rate: 84.5 });
+const v21Board = readDistributedBoard('v21_locked_pk');
+assert.equal(v21Board.batch_id, 'v21_locked_pk');
+assert.equal(v21Board.counts.total, 60);
+assert.equal(v21Board.scenarios.length, 13);
+assert.equal(v21Board.counts.running, 1);
+assert.equal(v21Board.counts.completed, 1);
+assert.equal(v21Board.counts.queued, 58);
+
+const v18Board = readDistributedBoard('v18_codebook_ops_ablation');
+assert.equal(v18Board.counts.total, 30);
+const v19Board = readDistributedBoard('v19_fixed_capacity');
+assert.equal(v19Board.counts.total, 18);
+const v20Board = readDistributedBoard('v20_gentle_anneal');
+assert.equal(v20Board.counts.total, 15);
 
 const v17Cfg = saveDistributedConfig({ batch_id: 'v17_custom_formations', server_id: 'gpu', server_workers: 12, cpu_workers: 36, enable_cpu_server: true });
 assert.equal(v17Cfg.batch_id, 'v17_custom_formations');
@@ -363,4 +384,64 @@ assert.equal(hist.samples[1].gpus[0].util_pct, 84);
 assert.equal(hist.hot_seconds, 60);
 assert.equal(hist.cold_seconds, 3600);
 
-console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, persisted priorities, GPU holds, four-color distributed queue, and cold/hot performance history.');
+// Polite SCHED_IDLE + load-guard manual dispatch command builder tests
+const cpuV17 = buildManualDispatchCommand({
+  batchId: 'v17_custom_formations',
+  serverId: 'cpu',
+  device: 'cpu',
+  gpuIndices: [],
+  count: 96,
+  concurrency: 64,
+  session: 'v17_m_cpusrv_203000',
+  hostId: 'cpu-server',
+});
+assert.equal(cpuV17.politeGuard, true);
+assert.ok(cpuV17.runnerCmd.includes('deployment/cpu_polite_dispatch.py v17'));
+assert.ok(cpuV17.runnerCmd.includes('--max-arms 96 --max-workers 64 --direction backward'));
+assert.ok(cpuV17.runnerCmd.includes('_runtime/v17_m_cpusrv_203000/home'));
+assert.ok(cpuV17.runnerCmd.includes('TMPDIR=/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/_runtime/v17_m_cpusrv_203000/tmp'));
+
+const cpuV16 = buildManualDispatchCommand({
+  batchId: 'v16_pymarl_baselines',
+  serverId: 'cpu',
+  device: 'cpu',
+  gpuIndices: [],
+  count: 24,
+  concurrency: 24,
+  session: 'v16_m_cpusrv_203001',
+  hostId: 'cpu-server',
+});
+assert.equal(cpuV16.politeGuard, true);
+assert.ok(cpuV16.runnerCmd.includes('deployment/cpu_polite_dispatch.py exec'));
+assert.ok(cpuV16.runnerCmd.includes('-- /data/Share/Student/2020/BaiChunhui/SC2BA-Lab/.venv/bin/python -m hrl_v2.v16_distributed run'));
+
+const gpuV17 = buildManualDispatchCommand({
+  batchId: 'v17_custom_formations',
+  serverId: 'gpu',
+  device: 'cuda',
+  gpuIndices: [4],
+  count: 16,
+  concurrency: 8,
+  session: 'v17_m_gpu4_203002',
+  hostId: 'gpu-server-v17-m-gpu4',
+});
+assert.equal(gpuV17.politeGuard, false);
+assert.ok(!gpuV17.runnerCmd.includes('cpu_polite_dispatch.py'));
+assert.ok(gpuV17.runnerCmd.includes('--device cuda --gpus 4'));
+
+const cpuOptOut = buildManualDispatchCommand({
+  batchId: 'v17_custom_formations',
+  serverId: 'cpu',
+  device: 'cpu',
+  gpuIndices: [],
+  count: 12,
+  concurrency: 12,
+  session: 'v17_m_cpusrv_203003',
+  hostId: 'cpu-server',
+  politeGuard: false,
+});
+assert.equal(cpuOptOut.politeGuard, false);
+assert.ok(!cpuOptOut.runnerCmd.includes('cpu_polite_dispatch.py'));
+assert.ok(cpuOptOut.runnerCmd.includes('-m hrl_v2.v17_distributed run'));
+
+console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, persisted priorities, GPU holds, four-color distributed queue, cold/hot performance history, and CPU polite dispatch guard.');

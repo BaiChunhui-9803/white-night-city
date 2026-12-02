@@ -1,7 +1,10 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { cpus as osCpus, freemem as osFreemem, totalmem as osTotalmem, userInfo as osUserInfo } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import { contentDirectory } from '../db/content.ts';
 import { experimentConsoleConfigs, experimentIdentityPath, type ExperimentSshConfig } from './experiment-console-config.ts';
 import { resolveHubRoots } from './experiment-hub.ts';
@@ -15,6 +18,10 @@ import {
 
 export type DistributedArmState = 'running' | 'blocked' | 'completed' | 'queued';
 export type DistributedBatchId =
+  | 'v21_locked_pk'
+  | 'v20_gentle_anneal'
+  | 'v19_fixed_capacity'
+  | 'v18_codebook_ops_ablation'
   | 'v17_custom_formations'
   | 'v16_pymarl_baselines'
   | 'v15_anneal_eval'
@@ -25,6 +32,10 @@ export type DistributedBatchId =
   | 'v10_all13';
 
 export function normalizeDistributedBatchId(raw: unknown): DistributedBatchId {
+  if (raw === 'v21_locked_pk' || raw === 'v21') return 'v21_locked_pk';
+  if (raw === 'v20_gentle_anneal' || raw === 'v20') return 'v20_gentle_anneal';
+  if (raw === 'v19_fixed_capacity' || raw === 'v19') return 'v19_fixed_capacity';
+  if (raw === 'v18_codebook_ops_ablation' || raw === 'v18') return 'v18_codebook_ops_ablation';
   if (raw === 'v17_custom_formations' || raw === 'v17') return 'v17_custom_formations';
   if (raw === 'v16_pymarl_baselines' || raw === 'v16') return 'v16_pymarl_baselines';
   if (raw === 'v15_anneal_eval' || raw === 'v15') return 'v15_anneal_eval';
@@ -239,6 +250,32 @@ function openDb(): DatabaseSync {
 }
 
 function defaultConfig(batchId: DistributedBatchId): DistributedDispatchConfig {
+  if (batchId === 'v21_locked_pk') {
+    return {
+      batch_id: batchId,
+      local_workers: 2,
+      server_id: 'gpu',
+      server_gpus: [4],
+      server_workers: 6,
+      enable_cpu_server: true,
+      cpu_workers: 12,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
+    return {
+      batch_id: batchId,
+      local_workers: 4,
+      server_id: 'gpu',
+      server_gpus: [4],
+      server_workers: 6,
+      enable_cpu_server: true,
+      cpu_workers: 12,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
   if (batchId === 'v17_custom_formations' || batchId === 'v16_pymarl_baselines') {
     return {
       batch_id: batchId,
@@ -540,7 +577,17 @@ export function reportDistributedArm(input: Record<string, unknown>): { ok: true
   const scenario = String(input.scenario ?? armKey.split('/')[0] ?? '').trim().slice(0, 64);
   const regime = String(input.regime ?? armKey.split('/')[1] ?? '').trim().slice(0, 64);
   const method = String(input.method ?? armKey.split('/')[2] ?? '').trim().slice(0, 64);
-  const defaultTrack = batchId === 'v17_custom_formations'
+  const defaultTrack = batchId === 'v21_locked_pk'
+    ? (regime === 'pk-mm6-full7' || method === 'arena-pk-mm6-full7'
+      ? 'v21-P2-MM6-Full7'
+      : regime === 'pk-full14' || method === 'arena-pk-full14' ? 'v21-P1-Full14' : 'v21-P0-Core5')
+    : batchId === 'v20_gentle_anneal'
+      ? 'v20-GentleAnneal'
+      : batchId === 'v19_fixed_capacity'
+        ? 'v19-FixedK'
+        : batchId === 'v18_codebook_ops_ablation'
+          ? 'v18-CodebookOps'
+          : batchId === 'v17_custom_formations'
     ? (method === 'dyim-v3-zero'
       ? 'v17-P0-ZeroAnneal'
       : ['5m_vs_6m', '10m_vs_11m', 'MMM2'].includes(scenario)
@@ -892,7 +939,90 @@ function buildCanonicalV17Groups(): { trainSteps: number; seeds: number[]; metho
   };
 }
 
+const V21_SYM7_SCENARIOS = ['3m', '8m', '25m', '2s3z', '3s5z', '1c3s5z', 'MMM'] as const;
+const V21_MM6_SCENARIOS = ['MM4', 'MM4m', 'MM4dist', 'MM4distm', 'MM8', 'MM8m'] as const;
+
+function buildCanonicalV21Groups(): { trainSteps: number; seeds: number[]; methods: string[]; groups: ManifestGroup[] } {
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  // Priority 0 (21 arenas, SMAC Sym-7): 5x5 locked direct replacement for Fig. 15 (320 matches/arena)
+  for (const seed of V14_SEEDS) {
+    for (const sc of V21_SYM7_SCENARIOS) {
+      groups.push({ index: idx++, track: 'v21-P0-Core5', scenario: sc, regime: 'pk-core5', seed, methods: ['arena-pk-core5'], train_steps: 320 });
+    }
+  }
+  // Priority 1 (21 arenas, SMAC Sym-7): 14x14 full dual-pipeline round-robin across all 7 Table V/VI baselines (1,456 matches/arena)
+  for (const seed of V14_SEEDS) {
+    for (const sc of V21_SYM7_SCENARIOS) {
+      groups.push({ index: idx++, track: 'v21-P1-Full14', scenario: sc, regime: 'pk-full14', seed, methods: ['arena-pk-full14'], train_steps: 1456 });
+    }
+  }
+  // Priority 2 (18 arenas, MM-6 separate tight-contact suite): 7x7 canonical MM-6 baselines (420 matches/arena)
+  for (const seed of V14_SEEDS) {
+    for (const sc of V21_MM6_SCENARIOS) {
+      groups.push({ index: idx++, track: 'v21-P2-MM6-Full7', scenario: sc, regime: 'pk-mm6-full7', seed, methods: ['arena-pk-mm6-full7'], train_steps: 420 });
+    }
+  }
+  return {
+    trainSteps: 1456,
+    seeds: [...V14_SEEDS],
+    methods: ['arena-pk-core5', 'arena-pk-full14', 'arena-pk-mm6-full7'],
+    groups,
+  };
+}
+
+function buildCanonicalV18To20Groups(batchId: 'v18_codebook_ops_ablation' | 'v19_fixed_capacity' | 'v20_gentle_anneal'): {
+  trainSteps: number;
+  seeds: number[];
+  methods: string[];
+  groups: ManifestGroup[];
+} {
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  if (batchId === 'v20_gentle_anneal') {
+    const scEp: [string, number][] = [['3m', 16000], ['2s3z', 19000], ['3s5z', 24000], ['1c3s5z', 24000], ['MMM', 19000]];
+    for (const [sc, ep] of scEp) {
+      for (const seed of V14_SEEDS) {
+        groups.push({ index: idx++, track: 'v20-GentleAnneal', scenario: sc, regime: 'pool-all9', seed, methods: ['dyim-v3-t040'], train_steps: ep });
+      }
+    }
+    return { trainSteps: 19000, seeds: [...V14_SEEDS], methods: ['dyim-v3-t040'], groups };
+  }
+  if (batchId === 'v19_fixed_capacity') {
+    const scEp: [string, number][] = [['MMM', 15000], ['1c3s5z', 20000]];
+    const methods = ['ab-fixed-k16', 'ab-fixed-k32', 'ab-fixed-k48'];
+    for (const [sc, ep] of scEp) {
+      for (const m of methods) {
+        for (const seed of V14_SEEDS) {
+          groups.push({ index: idx++, track: 'v19-FixedK', scenario: sc, regime: 'pool-all9', seed, methods: [m], train_steps: ep });
+        }
+      }
+    }
+    return { trainSteps: 20000, seeds: [...V14_SEEDS], methods, groups };
+  }
+  // v18_codebook_ops_ablation (30 arms)
+  const scMethods: [string, number, string[]][] = [
+    ['MMM', 15000, ['ab-no-split', 'ab-no-merge', 'ab-no-prune']],
+    ['1c3s5z', 20000, ['ab-no-split', 'ab-no-merge', 'ab-no-prune']],
+    ['3s5z_vs_3s6z', 20000, ['ab-no-split', 'ab-no-merge', 'ab-no-prune', 'ab-fixed-k']],
+  ];
+  for (const [sc, ep, ms] of scMethods) {
+    for (const m of ms) {
+      for (const seed of V14_SEEDS) {
+        groups.push({ index: idx++, track: 'v18-CodebookOps', scenario: sc, regime: 'pool-all9', seed, methods: [m], train_steps: ep });
+      }
+    }
+  }
+  return { trainSteps: 20000, seeds: [...V14_SEEDS], methods: ['ab-no-split', 'ab-no-merge', 'ab-no-prune', 'ab-fixed-k'], groups };
+}
+
 function buildCanonicalGroups(batchId: DistributedBatchId): { trainSteps: number; seeds: number[]; methods: string[]; groups: ManifestGroup[] } {
+  if (batchId === 'v21_locked_pk') {
+    return buildCanonicalV21Groups();
+  }
+  if (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
+    return buildCanonicalV18To20Groups(batchId);
+  }
   if (batchId === 'v17_custom_formations') {
     return buildCanonicalV17Groups();
   }
@@ -1020,6 +1150,10 @@ function fmtSecCompact(sec: number): string {
 }
 
 const ALL_DISTRIBUTED_BATCHES: readonly { id: DistributedBatchId; shortLabel: string }[] = [
+  { id: 'v21_locked_pk', shortLabel: 'v21 双主线PK' },
+  { id: 'v20_gentle_anneal', shortLabel: 'v20 温和退火' },
+  { id: 'v19_fixed_capacity', shortLabel: 'v19 固定容量' },
+  { id: 'v18_codebook_ops_ablation', shortLabel: 'v18 单算子消融' },
   { id: 'v17_custom_formations', shortLabel: 'v17 镜像自定义' },
   { id: 'v16_pymarl_baselines', shortLabel: 'v16 PyMARL基准' },
   { id: 'v15_anneal_eval', shortLabel: 'v15 退火+冻结' },
@@ -1040,18 +1174,27 @@ function invalidateVersionSummaryCache(batchId?: DistributedBatchId): void {
 function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<DistributedBoardPayload, 'all_versions'> {
   const roots = resolveHubRoots();
   const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+  const isV21 = batchId === 'v21_locked_pk';
+  const isV20 = batchId === 'v20_gentle_anneal';
+  const isV19 = batchId === 'v19_fixed_capacity';
+  const isV18 = batchId === 'v18_codebook_ops_ablation';
+  const isMechBatch = isV20 || isV19 || isV18;
   const isV17 = batchId === 'v17_custom_formations';
   const isV16 = batchId === 'v16_pymarl_baselines';
   const isV15 = batchId === 'v15_anneal_eval';
   const isV14 = batchId === 'v14_dyim_v3';
-  const isEpBatch = isV17 || isV16 || isV15 || isV14;
+  const isEpBatch = isMechBatch || isV17 || isV16 || isV15 || isV14;
   const isV13 = batchId === 'v13_dyim_scale';
   const isV12 = batchId === 'v12_dyim_v2';
-  const isHrlV2 = isV17 || isV16 || isV15 || isV14 || isV13 || isV12;
+  const isHrlV2 = isV21 || isMechBatch || isV17 || isV16 || isV15 || isV14 || isV13 || isV12;
   const runsDir = isHrlV2 ? join(sc2baRoot, 'hrl_v2', 'runs', batchId) : join(sc2baRoot, 'bch', 'runs', batchId);
   const manifestPath = join(
     runsDir,
-    isV17 ? 'v17_queue_manifest.json' : isV16 ? 'v16_queue_manifest.json' : isV15 ? 'v15_queue_manifest.json' : isV14 ? 'v14_queue_manifest.json' : isV13 ? 'v13_queue_manifest.json' : isV12 ? 'v12_queue_manifest.json' : 'v11_queue_manifest.json',
+    isV21
+      ? 'v21_queue_manifest.json'
+      : isMechBatch
+        ? 'manifest.json'
+        : isV17 ? 'v17_queue_manifest.json' : isV16 ? 'v16_queue_manifest.json' : isV15 ? 'v15_queue_manifest.json' : isV14 ? 'v14_queue_manifest.json' : isV13 ? 'v13_queue_manifest.json' : isV12 ? 'v12_queue_manifest.json' : 'v11_queue_manifest.json',
   );
   const manifestRaw = readJsonSafe<{
     created_at?: string;
@@ -1059,9 +1202,26 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
     seeds?: number[];
     methods?: string[];
     groups?: ManifestGroup[];
+    arms?: { key: string; method?: string; config?: { scenario?: string; regime?: string; seed?: number; train_episodes?: number; train_steps?: number } }[];
   }>(manifestPath);
   const canonical = buildCanonicalGroups(batchId);
-  const groups = Array.isArray(manifestRaw?.groups) && manifestRaw.groups.length > 0 ? [...manifestRaw.groups] : [...canonical.groups];
+  const mechGroupsFromManifest: ManifestGroup[] = isMechBatch && Array.isArray(manifestRaw?.arms) && manifestRaw.arms.length > 0
+    ? manifestRaw.arms.map((a, idx) => {
+        const parts = String(a.key ?? '').split('/');
+        const sc = a.config?.scenario ?? parts[0] ?? 'unknown';
+        const reg = a.config?.regime ?? parts[1] ?? 'pool-all9';
+        const met = a.method ?? parts[2] ?? 'dyim-v3';
+        const sd = Number(a.config?.seed ?? (parts[3]?.replace(/^seed_/, '') || 101));
+        const ep = Number(a.config?.train_episodes ?? a.config?.train_steps ?? canonical.trainSteps);
+        const trk = isV20 ? 'v20-GentleAnneal' : isV19 ? 'v19-FixedK' : 'v18-CodebookOps';
+        return { index: idx, track: trk, scenario: sc, regime: reg, seed: sd, methods: [met], train_steps: ep };
+      })
+    : [];
+  const groups = Array.isArray(manifestRaw?.groups) && manifestRaw.groups.length > 0
+    ? [...manifestRaw.groups]
+    : mechGroupsFromManifest.length > 0
+      ? mechGroupsFromManifest
+      : [...canonical.groups];
   // When v14_ext_queue_manifest.json is present on disk (CPU extension queue), merge its non-duplicate groups
   if (isV14) {
     const extManifestRaw = readJsonSafe<{ groups?: ManifestGroup[] }>(join(runsDir, 'v14_ext_queue_manifest.json'));
@@ -1147,6 +1307,27 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
   const liveProgressMap = isEpBatch
     ? (readJsonSafe<Record<string, [number, number]>>(join(runsDir, '.live_progress.json')) ?? {})
     : {};
+  const winNightRunningMap = new Map<string, { episodes: number; target: number; device: string; pid: number; updated: string }>();
+  if (isMechBatch) {
+    const wnRaw = readJsonSafe<{
+      updated?: string;
+      running?: { batch?: string; key?: string; episodes?: number; target?: number; device?: string; pid?: number; updated?: string }[];
+    }>(join(sc2baRoot, 'hrl_v2', 'runs', 'v18_codebook_ops_ablation', 'windows_night_status.json'));
+    const wnAgeMs = wnRaw?.updated ? (Date.now() - Date.parse(wnRaw.updated)) : Number.POSITIVE_INFINITY;
+    if (wnRaw?.running && wnAgeMs < 10 * 60 * 1000) {
+      for (const r of wnRaw.running) {
+        if (r.batch === batchId && r.key) {
+          winNightRunningMap.set(r.key, {
+            episodes: Number(r.episodes ?? 0),
+            target: Number(r.target ?? 0),
+            device: String(r.device ?? 'cpu'),
+            pid: Number(r.pid ?? 0),
+            updated: String(r.updated ?? wnRaw.updated ?? ''),
+          });
+        }
+      }
+    }
+  }
 
   for (const g of groups) {
     for (const method of g.methods) {
@@ -1261,6 +1442,16 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
           }
         } else if (dbHit) {
           state = dbHit.state;
+        }
+        const wnHit = winNightRunningMap.get(armKey);
+        if (wnHit && state !== 'completed') {
+          state = 'running';
+          hostId = 'local-win';
+          direction = 'forward';
+          gpu = wnHit.device === 'cuda' ? 0 : null;
+          if (wnHit.episodes > steps) steps = wnHit.episodes;
+          if (wnHit.target > 0) targetSteps = wnHit.target;
+          if (wnHit.updated) updatedAt = wnHit.updated;
         }
         if (state === 'running' && armDir && isEpBatch) {
           const relArm = `arms/${g.scenario}/${g.regime}/${method}/seed_${g.seed}`;
@@ -1468,7 +1659,15 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
     : '';
 
   const totalEpArms = groups.reduce((s, g) => s + g.methods.length, 0);
-  const batchLabel = isV17
+  const batchLabel = isV21
+    ? `v21 双主线锁定冻结两两对抗 PK（${totalEpArms} 擂台 · SMAC Sym-7 [P0 5×5 + P1 14×14 · 42擂台] + MM-6 [P2 7×7 · 18擂台] · 44,856 局）`
+    : isV20
+      ? `v20 温和退火温度补测（${totalEpArms} arms · T=0.40 · 与 v14/v15/v17 构成四档温度倒U全谱）`
+      : isV19
+        ? `v19 动态码本固定容量扫频（${totalEpArms} arms · K∈{16,32,48} 静态上限对照）`
+        : isV18
+          ? `v18 动态码本单算子独立开关消融（${totalEpArms} arms · 禁用 Split / Merge / Prune / Fixed-K）`
+          : isV17
     ? `v17 先导验证 + 自定义镜像/随机站位（${totalEpArms} arms · P0 51先导 → P1 432 [DyIM-egate/MAPPO/QMIX] → 剩≤5%解锁 P2 576）`
     : isV16
     ? `v16 PyMARL 多基准对比：VDN / IQL / QTRAN / COMA（${totalEpArms} arms · 19 场景 v14+v15 同口径）`
@@ -1484,16 +1683,26 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
               ? 'v10 初版验证（3 种子 × 8,000 步 · 444 arms）'
               : 'v11 正式扩展（10 种子 × 40,000 步 · 1,480 arms）';
 
-  const commands = isV17 ? {
+  const commands = isV21 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v21_locked_pk init --out-root ${runsDir}"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v21_locked_pk run --tracks v21-P0-Core5 --direction forward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s v21_pk_gpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v21_locked_pk run --direction forward --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '4'} --host-id gpu-server-v21 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v21_pk_gpu.log"`,
+    cpu_backward: `tmux new-session -d -s v21_pk_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v21_locked_pk run --direction backward --workers ${config.cpu_workers} --device cpu --host-id cpu-server-v21 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v21_pk_cpu.log"`,
+  } : isMechBatch ? {
+    init_manifest: `powershell -NoProfile -Command "Get-Content '${manifestPath}' | Select-Object -First 20"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v18_v20_runner run --direction forward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s ${batchId.split('_')[0]}_gpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v18_v20_runner run --direction forward --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '4'} --host-id gpu-server-${batchId.split('_')[0]} --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/${batchId.split('_')[0]}_gpu.log"`,
+    cpu_backward: `tmux new-session -d -s ${batchId.split('_')[0]}_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v18_v20_runner run --direction backward --workers ${config.cpu_workers} --device cpu --host-id cpu-server-${batchId.split('_')[0]} --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/${batchId.split('_')[0]}_cpu.log"`,
+  } : isV17 ? {
     init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v17_distributed init --out-root ${runsDir}"`,
     local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v17_distributed run --direction backward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
     server_backward: `tmux new-session -d -s v17_auto "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v17_distributed run --direction forward --workers ${config.server_workers} --auto-schedule --host-id gpu-server-v17-auto --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v17_auto.log"`,
-    cpu_backward: `tmux new-session -d -s v17_cpu "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v17_distributed run --direction backward --workers ${config.cpu_workers} --device cpu --host-id cpu-server --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v17_cpu.log"`,
+    cpu_backward: `tmux new-session -d -s v17_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v17_cpu/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v17_cpu/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -B ${remoteBase}/deployment/cpu_polite_dispatch.py v17 --repo-root ${remoteBase} --out-root ${remoteBase}/hrl_v2/runs/${batchId} --session v17_cpu --max-workers ${config.cpu_workers} --direction backward --host-id cpu-server --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/v17_cpu.log"`,
   } : isV16 ? {
     init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v16_distributed init --out-root ${runsDir}"`,
     local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v16_distributed run --direction backward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
     server_backward: `tmux new-session -d -s v16_gpu4 "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v16_distributed run --direction forward --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '4'} --host-id gpu-server-v16-gpu4 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v16_gpu4.log"`,
-    cpu_backward: `tmux new-session -d -s v16_cpu "cd ${remoteBase} && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v16_distributed run --direction forward --workers ${config.cpu_workers} --device cpu --host-id cpu-server --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v16_cpu.log"`,
+    cpu_backward: `tmux new-session -d -s v16_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v16_cpu/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v16_cpu/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -B ${remoteBase}/deployment/cpu_polite_dispatch.py exec --repo-root ${remoteBase} --out-root ${remoteBase}/hrl_v2/runs/${batchId} --session v16_cpu -- ${remoteBase}/.venv/bin/python -m hrl_v2.v16_distributed run --direction forward --workers ${config.cpu_workers} --device cpu --host-id cpu-server --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v16_cpu.log"`,
   } : isV15 ? {
     init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v15_distributed init --out-root ${runsDir}"`,
     local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v15_distributed run --direction backward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
@@ -1857,7 +2066,17 @@ function runCliSshBuffer(
   });
 }
 
-type SyncableHrlBatchId = 'v12_dyim_v2' | 'v13_dyim_scale' | 'v14_dyim_v3' | 'v15_anneal_eval' | 'v16_pymarl_baselines' | 'v17_custom_formations';
+type SyncableHrlBatchId =
+  | 'v12_dyim_v2'
+  | 'v13_dyim_scale'
+  | 'v14_dyim_v3'
+  | 'v15_anneal_eval'
+  | 'v16_pymarl_baselines'
+  | 'v17_custom_formations'
+  | 'v18_codebook_ops_ablation'
+  | 'v19_fixed_capacity'
+  | 'v20_gentle_anneal'
+  | 'v21_locked_pk';
 
 async function syncFromSingleServer(
   serverId: 'cpu' | 'gpu',
@@ -1867,7 +2086,11 @@ async function syncFromSingleServer(
   const resolved = resolveSshTarget(serverId);
   if (!resolved) return 0;
   const remoteDir = `/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/${batchId}`;
-  const topGlobs = batchId === 'v17_custom_formations'
+  const topGlobs = batchId === 'v21_locked_pk'
+    ? ['v21_*manifest*.json', 'v21_summary.json', 'v21_checkpoint_audit.json']
+    : (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation')
+      ? ['manifest.json', 'remote_status.json', 'placement.json']
+      : batchId === 'v17_custom_formations'
     ? ['v17_*manifest*.json', 'v17_run_summary*.json', 'v17_dispatch_policy.json', 'v17_scheduler_decisions.jsonl']
     : batchId === 'v16_pymarl_baselines'
     ? ['v16_*manifest*.json', 'v16_run_summary*.json', 'v16_dispatch_policy.json', 'v16_scheduler_decisions.jsonl']
@@ -2016,7 +2239,16 @@ export async function syncCpuBatchFromServer(
   mkdirSync(localOut, { recursive: true });
 
   let syncedFiles = 0;
-  if (batchId === 'v14_dyim_v3' || batchId === 'v15_anneal_eval' || batchId === 'v16_pymarl_baselines' || batchId === 'v17_custom_formations') {
+  if (
+    batchId === 'v14_dyim_v3'
+    || batchId === 'v15_anneal_eval'
+    || batchId === 'v16_pymarl_baselines'
+    || batchId === 'v17_custom_formations'
+    || batchId === 'v18_codebook_ops_ablation'
+    || batchId === 'v19_fixed_capacity'
+    || batchId === 'v20_gentle_anneal'
+    || batchId === 'v21_locked_pk'
+  ) {
     // Run GPU and CPU SSH syncs IN PARALLEL to cut sync latency in half!
     const [gpuRes, cpuRes] = await Promise.allSettled([
       syncFromSingleServer('gpu', batchId, localOut),
@@ -2304,7 +2536,7 @@ export interface BatchQueueCounts {
 }
 
 export interface ServerLiveTelemetry {
-  server_id: 'gpu' | 'cpu';
+  server_id: 'gpu' | 'cpu' | 'local';
   self_user: string;
   checked_at: string;
   v15_queue?: {
@@ -2503,8 +2735,57 @@ function classifyGpuUsability(
   };
 }
 
-export async function probeServerLiveTelemetry(
-  serverId: 'gpu' | 'cpu' = 'gpu',
+interface LocalTrackedSession {
+  session: string;
+  batch_id: DistributedBatchId;
+  device: 'cuda' | 'cpu';
+  pid: number;
+  count: number;
+  concurrency: number;
+  log_path: string;
+  started_at: string;
+}
+
+function localSessionsPath(sc2baRoot: string): string {
+  return join(sc2baRoot, 'deployment-logs', 'local_sessions.json');
+}
+
+function readLocalTrackedSessions(sc2baRoot: string): LocalTrackedSession[] {
+  const raw = readJsonSafe<LocalTrackedSession[]>(localSessionsPath(sc2baRoot));
+  return Array.isArray(raw) ? raw : [];
+}
+
+function writeLocalTrackedSessions(sc2baRoot: string, list: LocalTrackedSession[]): void {
+  const p = localSessionsPath(sc2baRoot);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(list.slice(-30), null, 2), 'utf8');
+}
+
+function execFileStdout(cmd: string, args: string[], timeoutMs = 6000): Promise<string> {
+  return new Promise<string>((resolveOut) => {
+    execFile(cmd, args, { windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+      resolveOut(err ? '' : String(stdout ?? ''));
+    });
+  });
+}
+
+function tagLocalProcess(name: string, cmdline: string): string {
+  const c = `${name} ${cmdline}`;
+  if (/SC2_x64/i.test(name) || /SC2_x64/i.test(cmdline)) return 'SC2_x64 仿真器';
+  if (/v21_locked_pk/i.test(c)) return 'v21-PK 队列';
+  if (/v20_gentle_anneal/i.test(c)) return 'v20 温和退火';
+  if (/v19_fixed_capacity/i.test(c)) return 'v19 固定容量';
+  if (/v18_codebook_ops_ablation/i.test(c)) return 'v18 单算子消融';
+  if (/v17_custom_formations|v17_distributed/i.test(c)) return 'v17 镜像自定义';
+  if (/v16_pymarl_baselines|v16_distributed/i.test(c)) return 'v16 PyMARL基准';
+  if (/v15_anneal_eval|v15_distributed/i.test(c)) return 'v15 退火评估';
+  if (/v14_dyim_v3|v14_distributed/i.test(c)) return 'v14 DyIM-v3';
+  if (/windows_night|night_queue/i.test(c)) return '本机夜间混合队列';
+  if (/hrl_v2\.trainer|hrl_v2\.run_|hrl_v2\.v18_v20/i.test(c)) return 'DyIM 训练进程';
+  return name.replace(/\.exe$/i, '') || 'proc';
+}
+
+export async function probeLocalHostTelemetry(
   policyInput?: V15DispatchPolicy,
   sampleSource: PerfSampleSource = 'hot',
   historyHours: number = 12,
@@ -2514,6 +2795,286 @@ export async function probeServerLiveTelemetry(
   recent_decisions: V15SchedulerDecision[];
   perf_history: ServerPerfHistoryPayload;
 }> {
+  const roots = resolveHubRoots();
+  const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+  const policy = policyInput ?? readV15DispatchPolicy();
+  const selfUser = (() => {
+    try {
+      return osUserInfo().username || 'local-win';
+    } catch {
+      return 'local-win';
+    }
+  })();
+  const cores = Math.max(1, osCpus().length);
+  const memTotalGib = Math.round((osTotalmem() / (1024 ** 3)) * 10) / 10;
+  const memFreeGib = Math.round((osFreemem() / (1024 ** 3)) * 10) / 10;
+
+  // Query local NVIDIA GPU + active compute apps + Windows CPU/process table in parallel
+  const psScript = [
+    '$ErrorActionPreference = "SilentlyContinue"',
+    '$cpuLoad = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average',
+    'if ($null -eq $cpuLoad) { $cpuLoad = 0 }',
+    '$cim = @{}',
+    'Get-CimInstance Win32_Process -Filter "Name=\'python.exe\' OR Name=\'SC2_x64.exe\' OR Name=\'powershell.exe\' OR Name=\'pwsh.exe\' OR Name=\'node.exe\'" | ForEach-Object { $cim[[int]$_.ProcessId] = [string]$_.CommandLine }',
+    '$allProcs = @(Get-Process)',
+    '$top = @($allProcs | Sort-Object WorkingSet64 -Descending | Select-Object -First 28)',
+    '$exp = @($allProcs | Where-Object { $_.ProcessName -match "^(python|SC2_x64)$" })',
+    '$seen = @{}',
+    '$merged = @()',
+    'foreach ($p in ($exp + $top)) { if (-not $seen.ContainsKey($p.Id)) { $seen[$p.Id] = $true; $merged += $p } }',
+    '$procs = @($merged | ForEach-Object {',
+    '  $p = $_',
+    '  $cl = if ($cim.ContainsKey($p.Id)) { $cim[$p.Id] } else { "" }',
+    '  $el = ""',
+    '  try { $ts = (Get-Date) - $p.StartTime; $el = ("{0:00}:{1:00}:{2:00}" -f [int]$ts.TotalHours, $ts.Minutes, $ts.Seconds) } catch {}',
+    '  [PSCustomObject]@{ pid = $p.Id; name = $p.ProcessName; ws_mb = [math]::Round($p.WorkingSet64 / 1MB, 1); cpu_s = [math]::Round(($p.CPU + 0), 1); elapsed = $el; cmd = $cl }',
+    '})',
+    '@{ cpu_pct = [math]::Round([double]$cpuLoad, 1); procs = $procs } | ConvertTo-Json -Depth 4 -Compress',
+  ].join('; ');
+
+  const [gpuCsv, appsCsv, psOut] = await Promise.all([
+    execFileStdout('nvidia-smi', ['--query-gpu=index,name,memory.used,memory.free,memory.total,utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits'], 5000),
+    execFileStdout('nvidia-smi', ['--query-compute-apps=gpu_uuid,pid,process_name,used_gpu_memory', '--format=csv,noheader,nounits'], 5000),
+    execFileStdout('powershell', ['-NoProfile', '-Command', psScript], 7000),
+  ]);
+  const gpuUuidCsv = gpuCsv
+    ? await execFileStdout('nvidia-smi', ['--query-gpu=index,uuid', '--format=csv,noheader'], 4000)
+    : '';
+
+  let cpuPctTotal = 0;
+  let winProcs: { pid: number; name: string; ws_mb: number; cpu_s: number; elapsed: string; cmd: string }[] = [];
+  if (psOut.trim()) {
+    try {
+      const parsed = JSON.parse(psOut.trim()) as {
+        cpu_pct?: number;
+        procs?: { pid?: number; name?: string; ws_mb?: number; cpu_s?: number; elapsed?: string; cmd?: string }[];
+      };
+      cpuPctTotal = Number(parsed.cpu_pct ?? 0);
+      if (Array.isArray(parsed.procs)) {
+        winProcs = parsed.procs.map((p) => ({
+          pid: Number(p.pid ?? 0),
+          name: String(p.name ?? ''),
+          ws_mb: Number(p.ws_mb ?? 0),
+          cpu_s: Number(p.cpu_s ?? 0),
+          elapsed: String(p.elapsed ?? ''),
+          cmd: String(p.cmd ?? ''),
+        }));
+      }
+    } catch {
+      // keep safe defaults
+    }
+  }
+
+  const procByPid = new Map(winProcs.map((p) => [p.pid, p]));
+  const alivePids = new Set(winProcs.map((p) => p.pid));
+
+  const uuidToIdx = new Map<string, number>();
+  for (const ln of gpuUuidCsv.split(/\r?\n/)) {
+    const parts = ln.split(',').map((s) => s.trim());
+    if (parts.length >= 2 && /^\d+$/.test(parts[0])) uuidToIdx.set(parts[1], Number(parts[0]));
+  }
+  const appsByGpu = new Map<number, GpuProcessItem[]>();
+  const guiAppsCountByGpu = new Map<number, number>();
+  const isComputeGpuProc = (procName: string, cmd: string): boolean => {
+    const s = `${procName} ${cmd}`;
+    return /python|SC2_x64|ollama|llama|torch|comfy|cuda/i.test(s);
+  };
+  for (const ln of appsCsv.split(/\r?\n/)) {
+    const parts = ln.split(',').map((s) => s.trim());
+    if (parts.length < 4) continue;
+    const gIdx = uuidToIdx.get(parts[0]) ?? 0;
+    const pid = Number(parts[1]);
+    const procName = parts[2] || '';
+    const vram = Number(parts[3]);
+    if (!Number.isFinite(pid) || pid <= 0) continue;
+    const pinfo = procByPid.get(pid);
+    const fullName = pinfo?.name || procName;
+    const fullCmd = pinfo?.cmd || procName;
+    // On Windows WDDM, nvidia-smi --query-compute-apps also lists desktop GUI / browser / Explorer apps;
+    // keep only real compute/experiment processes in self_procs & process table, and track GUI apps separately.
+    if (!isComputeGpuProc(fullName, fullCmd)) {
+      guiAppsCountByGpu.set(gIdx, (guiAppsCountByGpu.get(gIdx) ?? 0) + 1);
+      continue;
+    }
+    const list = appsByGpu.get(gIdx) ?? [];
+    list.push({
+      pid,
+      user: selfUser,
+      is_self: true,
+      vram_mib: Number.isFinite(vram) ? Math.round(vram) : 0,
+      cpu_pct: 0,
+      elapsed: pinfo?.elapsed ?? '',
+      tag: tagLocalProcess(fullName, fullCmd),
+      cmd: (pinfo?.cmd || fullName || `PID ${pid}`).slice(0, 180),
+    });
+    appsByGpu.set(gIdx, list);
+  }
+
+  const gpus: GpuLiveCard[] = [];
+  for (const ln of gpuCsv.split(/\r?\n/)) {
+    const parts = ln.split(',').map((s) => s.trim());
+    if (parts.length < 7 || !/^\d+$/.test(parts[0])) continue;
+    const idx = Number(parts[0]);
+    const used = Math.round(Number(parts[2]) || 0);
+    const free = Math.round(Number(parts[3]) || 0);
+    const tot = Math.round(Number(parts[4]) || 0);
+    const util = Math.round(Number(parts[5]) || 0);
+    const temp = Number.isFinite(Number(parts[6])) ? Math.round(Number(parts[6])) : null;
+    const procs = appsByGpu.get(idx) ?? [];
+    const guiCnt = guiAppsCountByGpu.get(idx) ?? 0;
+    const usable = free >= 1500 ? (procs.length === 0 && used < 500 && util <= 10 ? 'idle' : 'own_usable') : 'busy';
+    gpus.push({
+      index: idx,
+      name: parts[1] || 'Local GPU',
+      used_mib: used,
+      free_mib: free,
+      total_mib: tot,
+      util_pct: util,
+      temp_c: temp,
+      self_procs: procs.length,
+      other_procs: 0,
+      other_users: [],
+      usability: usable,
+      shared_approved: true,
+      usability_reason: usable === 'idle'
+        ? `本机独享空闲 · 余 ${(free / 1024).toFixed(1)} GiB`
+        : usable === 'own_usable'
+          ? `本机独享可用 (${procs.length} 实验/算力进程${guiCnt > 0 ? `，另含 ${guiCnt} 桌面 GUI` : ''}) · 余 ${(free / 1024).toFixed(1)} GiB · 算力 ${util}%`
+          : `本机显存余量偏低 (${(free / 1024).toFixed(1)} GiB)`,
+      processes: procs,
+    });
+  }
+
+  // Active local sessions: existing windows_night_status.json + WNC tracked local sessions
+  const activeSessions: string[] = [];
+  const wnRaw = readJsonSafe<{ pid?: number; updated?: string; running?: { batch?: string; key?: string }[] }>(
+    join(sc2baRoot, 'hrl_v2', 'runs', 'v18_codebook_ops_ablation', 'windows_night_status.json'),
+  );
+  if (wnRaw?.pid && wnRaw.updated && (Date.now() - Date.parse(wnRaw.updated)) < 10 * 60 * 1000) {
+    const runCnt = Array.isArray(wnRaw.running) ? wnRaw.running.length : 0;
+    activeSessions.push(`win_night_queue:PID${wnRaw.pid} (${runCnt}跑)`);
+  }
+  const tracked = readLocalTrackedSessions(sc2baRoot);
+  const stillAlive: LocalTrackedSession[] = [];
+  for (const s of tracked) {
+    let alive = alivePids.has(s.pid);
+    if (!alive && s.pid > 0) {
+      try {
+        process.kill(s.pid, 0);
+        alive = true;
+      } catch {
+        alive = false;
+      }
+    }
+    if (alive) {
+      stillAlive.push(s);
+      activeSessions.push(`${s.session}:PID${s.pid}`);
+    }
+  }
+  if (stillAlive.length !== tracked.length) {
+    writeLocalTrackedSessions(sc2baRoot, stillAlive);
+  }
+
+  // Compute local batch queue summaries directly from local boards
+  const localQueueBatches: DistributedBatchId[] = [
+    'v21_locked_pk',
+    'v20_gentle_anneal',
+    'v19_fixed_capacity',
+    'v18_codebook_ops_ablation',
+    'v17_custom_formations',
+    'v16_pymarl_baselines',
+    'v15_anneal_eval',
+    'v14_dyim_v3',
+  ];
+  const batchQueues: Record<string, BatchQueueCounts> = {};
+  for (const bid of localQueueBatches) {
+    const cached = versionSummaryCache.get(bid);
+    const snap = cached && cached.expiresAt > Date.now()
+      ? cached.summary
+      : (() => {
+          const b = readSingleDistributedBoard(bid);
+          return { completed: b.counts.completed, running: b.counts.running, queued: b.counts.queued, total: b.counts.total };
+        })();
+    batchQueues[bid] = {
+      ready_idle: snap.queued,
+      running: snap.running,
+      completed: snap.completed,
+      total: snap.total,
+    };
+  }
+
+  const relevantProcs = winProcs
+    .filter((p) => /python|SC2_x64|node|powershell|pwsh/i.test(p.name) || p.ws_mb >= 250)
+    .slice(0, 20);
+  const topProcesses: CpuProcessItem[] = relevantProcs.map((p) => ({
+    pid: p.pid,
+    user: selfUser,
+    is_self: true,
+    cpu_pct: Math.round(cpuPctTotal / Math.max(1, relevantProcs.length)),
+    mem_gib: Math.round((p.ws_mb / 1024) * 100) / 100,
+    elapsed: p.elapsed || '—',
+    tag: tagLocalProcess(p.name, p.cmd),
+    cmd: (p.cmd || p.name).slice(0, 180),
+  }));
+
+  const loadRatio = Math.round((cpuPctTotal / 100) * 1000) / 1000;
+  const load1 = Math.round(loadRatio * cores * 100) / 100;
+  const sc2Count = winProcs.filter((p) => /SC2_x64/i.test(p.name)).length;
+  const pyCount = winProcs.filter((p) => /python/i.test(p.name)).length;
+  const totalProcMem = Math.round((Math.max(0, memTotalGib - memFreeGib)) * 10) / 10;
+
+  const telemetry: ServerLiveTelemetry = {
+    server_id: 'local',
+    self_user: selfUser,
+    checked_at: new Date().toISOString(),
+    batch_queues: batchQueues,
+    cpu: {
+      cores,
+      load1,
+      load5: load1,
+      load15: load1,
+      load_ratio: loadRatio,
+      mem_free_gib: memFreeGib,
+      mem_total_gib: memTotalGib,
+      by_user: [
+        {
+          user: `${selfUser} (SC2×${sc2Count} · Py×${pyCount})`,
+          is_self: true,
+          procs: sc2Count + pyCount,
+          cpu_pct: Math.round(cpuPctTotal),
+          mem_gib: totalProcMem,
+        },
+      ],
+      top_processes: topProcesses,
+      tmux_sessions: activeSessions,
+    },
+    gpus,
+  };
+
+  recordPerfFromTelemetry(telemetry, sampleSource);
+  const perfHistory = readServerPerfHistory('local', historyHours);
+  return {
+    telemetry,
+    policy,
+    recent_decisions: [],
+    perf_history: perfHistory,
+  };
+}
+
+export async function probeServerLiveTelemetry(
+  serverId: 'gpu' | 'cpu' | 'local' = 'gpu',
+  policyInput?: V15DispatchPolicy,
+  sampleSource: PerfSampleSource = 'hot',
+  historyHours: number = 12,
+): Promise<{
+  telemetry: ServerLiveTelemetry;
+  policy: V15DispatchPolicy;
+  recent_decisions: V15SchedulerDecision[];
+  perf_history: ServerPerfHistoryPayload;
+}> {
+  if (serverId === 'local') {
+    return probeLocalHostTelemetry(policyInput, sampleSource, historyHours);
+  }
   const resolved = resolveSshTarget(serverId);
   if (!resolved) throw new Error(`未找到已注册的 ${serverId.toUpperCase()} 服务器 SSH 配置。`);
 
@@ -2534,6 +3095,15 @@ export async function probeServerLiveTelemetry(
     'except Exception:',
     '    pass',
     'def tag_cmd(cmd):',
+    '    if "v21_locked_pk" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v21-PK " + (m.group(1) if m else "runner")',
+    '    if "v20_gentle_anneal" in cmd:',
+    '        return "v20 温和退火"',
+    '    if "v19_fixed_capacity" in cmd:',
+    '        return "v19 固定容量"',
+    '    if "v18_codebook_ops_ablation" in cmd:',
+    '        return "v18 单算子消融"',
     '    if "v17_custom_formations" in cmd or "v17_distributed" in cmd:',
     '        m = re.search(r"arms/([^ ]+)", cmd)',
     '        return "v17 " + (m.group(1) if m else "runner")',
@@ -2714,6 +3284,8 @@ export async function probeServerLiveTelemetry(
     '        return {"ready_idle": q_ready, "running": q_run, "completed": q_done, "total": q_tot, "parent_done": q_parent}',
     '    except Exception:',
     '        return None',
+    'q21 = scan_batch_queue("v21_locked_pk", "v21_queue_manifest.json", None)',
+    'if q21: batch_queues["v21_locked_pk"] = {k: q21[k] for k in ("ready_idle", "running", "completed", "total")}',
     'q17 = scan_batch_queue("v17_custom_formations", "v17_queue_manifest.json", None)',
     'if q17: batch_queues["v17_custom_formations"] = {k: q17[k] for k in ("ready_idle", "running", "completed", "total")}',
     'q16 = scan_batch_queue("v16_pymarl_baselines", "v16_queue_manifest.json", None)',
@@ -2897,16 +3469,270 @@ export async function launchV15AutoScheduler(workersInput?: unknown): Promise<{ 
   return { ok: true, session: res.session, already_running: res.already_running };
 }
 
-export async function dispatchGlobalManualBatch(input: Record<string, unknown>): Promise<{
+export interface ManualDispatchCommandOptions {
+  batchId: DistributedBatchId;
+  serverId: 'gpu' | 'cpu';
+  device: 'cuda' | 'cpu';
+  gpuIndices: number[];
+  count: number;
+  concurrency: number;
+  session: string;
+  hostId: string;
+  remoteBase?: string;
+  skipQmixOnGpu?: boolean;
+  politeGuard?: boolean;
+}
+
+export function buildManualDispatchCommand(opts: ManualDispatchCommandOptions): {
+  runnerCmd: string;
+  politeGuard: boolean;
+} {
+  const {
+    batchId,
+    serverId,
+    device,
+    gpuIndices,
+    count,
+    concurrency,
+    session,
+    hostId,
+  } = opts;
+  const remoteBase = opts.remoteBase ?? '/data/Share/Student/2020/BaiChunhui/SC2BA-Lab';
+  const dirFlag = serverId === 'cpu' ? 'backward' : 'forward';
+  const politeGuard = serverId === 'cpu' && opts.politeGuard !== false;
+  const guardScript = `${remoteBase}/deployment/cpu_polite_dispatch.py`;
+  const devFlagsBase = device === 'cuda' ? `--device cuda --gpus ${gpuIndices.join(',')}` : '--device cpu';
+
+  const makeDirectEnvPrefix = (remoteOut: string) =>
+    `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128`;
+
+  const makePoliteEnvPrefix = (remoteOut: string) => {
+    const rt = `${remoteOut}/_runtime/${session}`;
+    return `cd ${remoteBase} && mkdir -p ${rt}/home ${rt}/cache ${rt}/config ${rt}/data ${rt}/state ${rt}/mpl ${rt}/torch ${rt}/tmp ${remoteBase}/deployment-logs ${remoteBase}/deployment && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 HOME=${rt}/home XDG_CACHE_HOME=${rt}/cache XDG_CONFIG_HOME=${rt}/config XDG_DATA_HOME=${rt}/data XDG_STATE_HOME=${rt}/state MPLCONFIGDIR=${rt}/mpl TORCH_HOME=${rt}/torch TMPDIR=${rt}/tmp TEMP=${rt}/tmp TMP=${rt}/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1`;
+  };
+
+  let runnerCmd = '';
+  if (batchId === 'v21_locked_pk') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v21_locked_pk`;
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v21_locked_pk run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --host-id ${hostId} --out-root ${remoteOut} --wnc-url ''`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/${batchId}`;
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v18_v20_runner run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --host-id ${hostId} --out-root ${remoteOut}`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v17_custom_formations') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v17_custom_formations`;
+    if (politeGuard) {
+      runnerCmd = `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} v17 --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} --max-arms ${count} --max-workers ${concurrency} --direction ${dirFlag} --host-id ${hostId} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+    } else {
+      runnerCmd = `${makeDirectEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -m hrl_v2.v17_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --host-id ${hostId} --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+    }
+  } else if (batchId === 'v16_pymarl_baselines') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v16_pymarl_baselines`;
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v16_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --host-id ${hostId} --out-root ${remoteOut} --wnc-url ''`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v15_anneal_eval') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v15_anneal_eval`;
+    const skipQmixOnGpu = opts.skipQmixOnGpu === undefined ? true : Boolean(opts.skipQmixOnGpu);
+    const devFlags = device === 'cuda'
+      ? `--device cuda --gpus ${gpuIndices.join(',')}${skipQmixOnGpu ? ' --skip-methods pymarl-qmix' : ' --qmix-on-cpu'}`
+      : '--device cpu';
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v15_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlags} --host-id ${hostId} --v14-root ${remoteBase}/hrl_v2/runs/v14_dyim_v3 --out-root ${remoteOut} --wnc-url ''`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v14_dyim_v3') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v14_dyim_v3`;
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v14_distributed run --direction ${dirFlag} --workers ${concurrency} ${devFlagsBase} --host-id ${hostId} --out-root ${remoteOut} --wnc-url ''`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else {
+    throw new Error(`批次 ${batchId} 已归档或不支持在线派发，请选择 v17 / v16 / v15 / v14。`);
+  }
+
+  return { runnerCmd, politeGuard };
+}
+
+function loadLocalCpuPoliteGuardScript(): { b64: string; sha256: string } | null {
+  try {
+    const candidates = [
+      resolve(dirname(fileURLToPath(import.meta.url)), '../../scripts/cpu_polite_dispatch.py'),
+      resolve(process.cwd(), 'scripts/cpu_polite_dispatch.py'),
+    ];
+    for (const p of candidates) {
+      if (existsSync(p)) {
+        const raw = readFileSync(p);
+        return {
+          b64: raw.toString('base64'),
+          sha256: createHash('sha256').update(raw).digest('hex'),
+        };
+      }
+    }
+  } catch {
+    // Fallback cleanly if script is unavailable in bundled mode
+  }
+  return null;
+}
+
+export async function dispatchLocalManualBatch(input: Record<string, unknown>): Promise<{
   ok: true;
   batch_id: DistributedBatchId;
-  server: 'gpu' | 'cpu';
+  server: 'local';
   session: string;
   target: string;
   count: number;
   concurrency: number;
+  polite_guard: boolean;
+}> {
+  const roots = resolveHubRoots();
+  const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+  const batchId = normalizeDistributedBatchId(input.batch_id ?? 'v18_codebook_ops_ablation');
+  const rawTargets: string[] = Array.isArray(input.targets)
+    ? input.targets.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
+    : [String(input.target ?? 'local-gpu').trim().toLowerCase()];
+  const useGpu = rawTargets.includes('local-gpu') || (!rawTargets.includes('local-cpu') && input.device !== 'cpu');
+  const device: 'cuda' | 'cpu' = useGpu ? 'cuda' : 'cpu';
+
+  const countRaw = Math.round(Number(input.count ?? 4));
+  const count = Number.isFinite(countRaw) ? Math.max(1, Math.min(100, countRaw)) : 4;
+  const concRaw = input.concurrency !== undefined && input.concurrency !== '' ? Math.round(Number(input.concurrency)) : Math.min(count, useGpu ? 2 : 4);
+  const concurrency = Number.isFinite(concRaw) ? Math.max(1, Math.min(count, 8, concRaw)) : Math.min(count, 4);
+
+  const runsDir = join(sc2baRoot, 'hrl_v2', 'runs', batchId);
+  const logsDir = join(sc2baRoot, 'deployment-logs');
+  mkdirSync(logsDir, { recursive: true });
+  const now = new Date();
+  const hhmmss = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0')).join('');
+  const shortBatch = batchId.split('_')[0];
+  const session = `${shortBatch}_loc_${useGpu ? 'gpu0' : 'cpu'}_${hhmmss}`;
+  const logPath = join(logsDir, `${session}.log`);
+  const pyExe = 'C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe';
+
+  let pyMod = '';
+  let extraArgs: string[] = [];
+  if (batchId === 'v21_locked_pk') {
+    pyMod = 'hrl_v2.v21_locked_pk';
+    extraArgs = ['--tracks', 'v21-P0-Core5', '--wnc-url', ''];
+  } else if (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
+    pyMod = 'hrl_v2.v18_v20_runner';
+  } else if (batchId === 'v17_custom_formations') {
+    pyMod = 'hrl_v2.v17_distributed';
+    extraArgs = ['--wnc-url', ''];
+  } else if (batchId === 'v16_pymarl_baselines') {
+    pyMod = 'hrl_v2.v16_distributed';
+    extraArgs = ['--wnc-url', ''];
+  } else if (batchId === 'v15_anneal_eval') {
+    pyMod = 'hrl_v2.v15_distributed';
+    extraArgs = ['--wnc-url', ''];
+  } else if (batchId === 'v14_dyim_v3') {
+    pyMod = 'hrl_v2.v14_distributed';
+    extraArgs = ['--wnc-url', ''];
+  } else {
+    throw new Error(`批次 ${batchId} 暂不支持本机一键派发。`);
+  }
+
+  const pyArgs = [
+    '-m', pyMod, 'run',
+    '--direction', 'forward',
+    '--workers', String(concurrency),
+    '--max-arms', String(count),
+    '--device', device,
+    ...(useGpu ? ['--gpus', '0'] : []),
+    '--host-id', 'local-win',
+    '--out-root', runsDir,
+    ...extraArgs,
+  ];
+  const psCmd = [
+    `$env:PYTHONUTF8='1'`,
+    `$env:PYTHONIOENCODING='utf-8'`,
+    `$env:PYTHONPATH='${sc2baRoot}'`,
+    `$env:PATH="C:\\Users\\Binich\\.conda\\envs\\smacv2;C:\\Users\\Binich\\.conda\\envs\\smacv2\\Scripts;$env:PATH"`,
+    ...(useGpu ? [] : [`$env:CUDA_VISIBLE_DEVICES=''`]),
+    `& '${pyExe}' ${pyArgs.map((a) => `'${a.replace(/'/g, "''")}'`).join(' ')} *>> '${logPath.replace(/'/g, "''")}'`,
+  ].join('; ');
+
+  const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], {
+    cwd: sc2baRoot,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.unref();
+
+  const pid = child.pid ?? 0;
+  const existing = readLocalTrackedSessions(sc2baRoot);
+  existing.push({
+    session,
+    batch_id: batchId,
+    device,
+    pid,
+    count,
+    concurrency,
+    log_path: logPath,
+    started_at: new Date().toISOString(),
+  });
+  writeLocalTrackedSessions(sc2baRoot, existing);
+  invalidateVersionSummaryCache(batchId);
+
+  return {
+    ok: true,
+    batch_id: batchId,
+    server: 'local',
+    session,
+    target: useGpu ? '本机 Windows GPU 0 (RTX 4070)' : '本机 Windows CPU',
+    count,
+    concurrency,
+    polite_guard: false,
+  };
+}
+
+export async function stopLocalSession(sessionOrPid: unknown): Promise<{ ok: true; stopped: string }> {
+  const roots = resolveHubRoots();
+  const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+  const raw = String(sessionOrPid ?? '').trim();
+  if (!raw) throw new Error('请指定要停止的本机会话名称或 PID。');
+
+  const pidMatch = /:PID(\d+)/i.exec(raw) ?? /^(\d+)$/.exec(raw);
+  const tracked = readLocalTrackedSessions(sc2baRoot);
+  const hit = tracked.find((s) => raw.startsWith(s.session) || (pidMatch && s.pid === Number(pidMatch[1])));
+  const targetPid = hit?.pid ?? (pidMatch ? Number(pidMatch[1]) : 0);
+  if (!targetPid || targetPid <= 0) {
+    throw new Error(`未解析到有效本机 PID：${raw}`);
+  }
+  await execFileStdout('taskkill', ['/PID', String(targetPid), '/T', '/F'], 6000);
+  if (hit) {
+    writeLocalTrackedSessions(sc2baRoot, tracked.filter((s) => s.pid !== targetPid));
+  }
+  return { ok: true, stopped: `${hit?.session ?? raw} (PID ${targetPid})` };
+}
+
+export async function dispatchGlobalManualBatch(input: Record<string, unknown>): Promise<{
+  ok: true;
+  batch_id: DistributedBatchId;
+  server: 'gpu' | 'cpu' | 'local';
+  session: string;
+  target: string;
+  count: number;
+  concurrency: number;
+  polite_guard: boolean;
 }> {
   const batchId = normalizeDistributedBatchId(input.batch_id ?? 'v15_anneal_eval');
+  const rawTargetsPreview: string[] = Array.isArray(input.targets)
+    ? input.targets.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
+    : [String(input.target ?? '').trim().toLowerCase()];
+  if (
+    input.server === 'local'
+    || rawTargetsPreview.some((t) => t === 'local-gpu' || t === 'local-cpu' || t === 'local')
+  ) {
+    return dispatchLocalManualBatch({ ...input, batch_id: batchId });
+  }
   const rawServer = input.server === 'cpu' ? 'cpu' : 'gpu';
 
   // Accept either `targets: string[]` (multi-card selection) or single `target: string`
@@ -2960,33 +3786,43 @@ export async function dispatchGlobalManualBatch(input: Record<string, unknown>):
   const hostId = serverId === 'cpu' ? 'cpu-server' : `gpu-server-${shortBatch}-m-${targetSlug}`;
   const remoteBase = '/data/Share/Student/2020/BaiChunhui/SC2BA-Lab';
 
-  const dirFlag = serverId === 'cpu' ? 'backward' : 'forward';
-  let runnerCmd = '';
-  if (batchId === 'v17_custom_formations') {
-    const remoteOut = `${remoteBase}/hrl_v2/runs/v17_custom_formations`;
-    const devFlags = device === 'cuda' ? `--device cuda --gpus ${gpuIndices.join(',')}` : '--device cpu';
-    runnerCmd = `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m hrl_v2.v17_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlags} --host-id ${hostId} --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
-  } else if (batchId === 'v16_pymarl_baselines') {
-    const remoteOut = `${remoteBase}/hrl_v2/runs/v16_pymarl_baselines`;
-    const devFlags = device === 'cuda' ? `--device cuda --gpus ${gpuIndices.join(',')}` : '--device cpu';
-    runnerCmd = `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m hrl_v2.v16_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlags} --host-id ${hostId} --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
-  } else if (batchId === 'v15_anneal_eval') {
-    const remoteOut = `${remoteBase}/hrl_v2/runs/v15_anneal_eval`;
-    const skipQmixOnGpu = input.skip_qmix_on_gpu === undefined ? true : Boolean(input.skip_qmix_on_gpu);
-    const devFlags = device === 'cuda'
-      ? `--device cuda --gpus ${gpuIndices.join(',')}${skipQmixOnGpu ? ' --skip-methods pymarl-qmix' : ' --qmix-on-cpu'}`
-      : '--device cpu';
-    runnerCmd = `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m hrl_v2.v15_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlags} --host-id ${hostId} --v14-root ${remoteBase}/hrl_v2/runs/v14_dyim_v3 --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
-  } else if (batchId === 'v14_dyim_v3') {
-    const remoteOut = `${remoteBase}/hrl_v2/runs/v14_dyim_v3`;
-    const devFlags = device === 'cuda' ? `--device cuda --gpus ${gpuIndices.join(',')}` : '--device cpu';
-    runnerCmd = `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m hrl_v2.v14_distributed run --direction ${dirFlag} --workers ${concurrency} ${devFlags} --host-id ${hostId} --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
-  } else {
-    throw new Error(`批次 ${batchId} 已归档或不支持在线派发，请选择 v16 / v15 / v14。`);
+  const { runnerCmd, politeGuard } = buildManualDispatchCommand({
+    batchId,
+    serverId,
+    device,
+    gpuIndices,
+    count,
+    concurrency,
+    session,
+    hostId,
+    remoteBase,
+    skipQmixOnGpu: input.skip_qmix_on_gpu === undefined ? true : Boolean(input.skip_qmix_on_gpu),
+    politeGuard: input.polite_guard === undefined ? undefined : Boolean(input.polite_guard),
+  });
+
+  const guardBootstrapLines: string[] = [];
+  if (politeGuard) {
+    const localGuard = loadLocalCpuPoliteGuardScript();
+    if (localGuard) {
+      guardBootstrapLines.push(
+        'import base64, hashlib, os',
+        'from pathlib import Path',
+        `guard_dst = Path(${JSON.stringify(`${remoteBase}/deployment/cpu_polite_dispatch.py`)})`,
+        'guard_dst.parent.mkdir(parents=True, exist_ok=True)',
+        `want_sha = ${JSON.stringify(localGuard.sha256)}`,
+        'cur_sha = hashlib.sha256(guard_dst.read_bytes()).hexdigest() if guard_dst.is_file() else ""',
+        'if cur_sha != want_sha:',
+        `    raw = base64.b64decode(${JSON.stringify(localGuard.b64)})`,
+        '    tmp = guard_dst.with_suffix(".py.tmp")',
+        '    tmp.write_bytes(raw)',
+        '    os.replace(tmp, guard_dst)',
+      );
+    }
   }
 
   const script = [
     'import subprocess, time',
+    ...guardBootstrapLines,
     `sess = "${session}"`,
     `cmd = ${JSON.stringify(runnerCmd)}`,
     'subprocess.run(["tmux", "new-session", "-d", "-s", sess, cmd], check=True)',
@@ -3016,6 +3852,7 @@ export async function dispatchGlobalManualBatch(input: Record<string, unknown>):
     target: targetLabel,
     count,
     concurrency,
+    polite_guard: politeGuard,
   };
 }
 

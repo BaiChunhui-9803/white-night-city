@@ -1,19 +1,20 @@
 import '../styles/network.css';
-import type {
-  DirectOptimizationCandidate,
-  ExpectedRoute,
-  ExpectationTargetKind,
-  NetworkControllerMode,
-  NetworkRuntimeRuleAudit,
-  NetworkSnapshot,
-  PeriodTrafficSummary,
-  ProcessTrafficSummary,
-  RoutingExpectation,
-  TrafficConnectionRow,
-  TrendBucket,
-  TrendGranularity,
-  UsageLogRouteFilter,
-  UsageLogSort,
+import {
+  isInspectionExemptProcess,
+  type DirectOptimizationCandidate,
+  type ExpectedRoute,
+  type ExpectationTargetKind,
+  type NetworkControllerMode,
+  type NetworkRuntimeRuleAudit,
+  type NetworkSnapshot,
+  type PeriodTrafficSummary,
+  type ProcessTrafficSummary,
+  type RoutingExpectation,
+  type TrafficConnectionRow,
+  type TrendBucket,
+  type TrendGranularity,
+  type UsageLogRouteFilter,
+  type UsageLogSort,
 } from '../data/network-types';
 import { element } from '../scripts/render-record';
 
@@ -1732,7 +1733,12 @@ export function mountNetworkMonitor(target: HTMLElement) {
       procTd.append(nameRow);
 
       const expTd = element('td', '');
-      if (g.expectedRoute) {
+      const gExempt = isInspectionExemptProcess(g.process);
+      if (gExempt) {
+        const exPill = element('span', 'net-pill', '跳过检查');
+        exPill.dataset.route = 'direct';
+        expTd.append(exPill);
+      } else if (g.expectedRoute) {
         const pill = element('span', 'net-pill', g.expectedRoute === 'direct' ? `期望直连 · ${g.expectationLabel}` : `期望代理 · ${g.expectationLabel}`);
         pill.dataset.route = g.expectedRoute;
         expTd.append(pill);
@@ -1750,7 +1756,7 @@ export function mountNetworkMonitor(target: HTMLElement) {
       const remTd = element('td', 'net-mono', g.remotes.join(', ') || '—');
       const actTd = element('td', '');
       const acts = element('div', 'net-row-actions');
-      if (g.process && g.process.toLowerCase() !== 'unknown') {
+      if (g.process && g.process.toLowerCase() !== 'unknown' && !gExempt) {
         const mkDir = element('button', 'net-button net-button-direct net-button-xs', '+直连');
         mkDir.type = 'button';
         mkDir.addEventListener('click', () => addQuickExpectation('process', g.process, 'direct', g.hostApp || g.process));
@@ -1758,6 +1764,8 @@ export function mountNetworkMonitor(target: HTMLElement) {
         mkPrx.type = 'button';
         mkPrx.addEventListener('click', () => addQuickExpectation('process', g.process, 'proxy', g.hostApp || g.process));
         acts.append(mkDir, mkPrx);
+      } else if (gExempt) {
+        acts.append(element('span', 'net-sub-text', '免检放行'));
       }
       actTd.append(acts);
       tr.append(procTd, expTd, modeTd, remTd, actTd);
@@ -1772,13 +1780,19 @@ export function mountNetworkMonitor(target: HTMLElement) {
     const tr = element('tr', '');
     if (proc.anomalyConnections > 0) tr.dataset.anomaly = 'true';
     const isUnknown = !proc.process || proc.process.toLowerCase() === 'unknown';
+    const isExempt = !isUnknown && isInspectionExemptProcess(proc.process);
     const isLocked = Boolean(proc.locked);
 
     const procTd = element('td', '');
     const procCell = element('div', 'net-proc-cell');
     const nameRow = element('div', 'net-proc-name', isUnknown ? '未归属进程 (unknown)' : proc.process);
     if (!isUnknown && proc.hostApp) nameRow.append(element('span', 'net-hostapp-tag', proc.hostApp));
-    if (!isUnknown && isLocked) {
+    if (isExempt) {
+      const exPill = element('span', 'net-pill', '已免检');
+      exPill.dataset.route = 'direct';
+      exPill.title = '网易邮箱大师内访问其他外链统一跳过异常检查，不再做规则区分与限制';
+      nameRow.append(exPill);
+    } else if (!isUnknown && isLocked) {
       const lPill = element('span', 'net-pill', '已锁定');
       lPill.dataset.route = 'warn';
       lPill.title = '已锁定防误触：已隐藏快捷分流按钮';
@@ -1796,6 +1810,8 @@ export function mountNetworkMonitor(target: HTMLElement) {
     procCell.append(nameRow);
     if (isUnknown) {
       procCell.append(element('span', 'net-sub-text', '域名规则提前命中或全局模式下未反查进程，混合多个应用，请按具体域名分流'));
+    } else if (isExempt) {
+      procCell.append(element('span', 'net-sub-text', '网易邮箱大师 · 邮件内访问外部链接统一跳过检查，不做规则区分与限制'));
     } else if (proc.processPath) {
       procCell.append(element('span', 'net-sub-text', proc.processPath));
     }
@@ -1806,6 +1822,10 @@ export function mountNetworkMonitor(target: HTMLElement) {
       const uPill = element('span', 'net-pill', '按域名独立分流');
       uPill.dataset.route = 'warn';
       expTd.append(uPill, element('div', 'net-sub-text', '不可按进程统一设定'));
+    } else if (isExempt) {
+      const exPill = element('span', 'net-pill', '跳过检查');
+      exPill.dataset.route = 'direct';
+      expTd.append(exPill, element('div', 'net-sub-text', '邮件外链不做规则限制'));
     } else if (proc.expectedRoute) {
       const pill = element('span', 'net-pill', proc.expectedRoute === 'direct' ? '期望 DIRECT' : '期望 PROXY');
       pill.dataset.route = proc.expectedRoute;
@@ -1860,7 +1880,7 @@ export function mountNetworkMonitor(target: HTMLElement) {
     logBtn.type = 'button';
     logBtn.addEventListener('click', () => jumpToLog({ process: proc.process, group: 'all', route: 'all' }));
     acts.append(logBtn);
-    if (!isUnknown) {
+    if (!isUnknown && !isExempt) {
       if (!isLocked) {
         const dirBtn = element('button', 'net-button net-button-direct net-button-xs', '设直连');
         dirBtn.type = 'button';
@@ -2304,9 +2324,13 @@ export function mountNetworkMonitor(target: HTMLElement) {
       aBadge.style.whiteSpace = 'normal';
       detailTd.append(aBadge);
     }
+    const rowExempt = !rowUnknown && isInspectionExemptProcess(row.process);
+    if (rowExempt) {
+      detailTd.append(element('div', 'net-sub-text', '邮件客户端外链已跳过策略检查（不做规则限制）'));
+    }
     const acts = element('div', 'net-row-actions');
     acts.style.marginTop = '4px';
-    const canDomainQuick = Boolean(row.host && !/^[\d.]+$/.test(row.host) && !row.host.includes(':'));
+    const canDomainQuick = Boolean(!rowExempt && row.host && !/^[\d.]+$/.test(row.host) && !row.host.includes(':'));
     if (logMerge && isMerged) {
       const expandBtn = element('button', 'net-button net-button-xs', `展开明细 (${mergedCount})`);
       expandBtn.type = 'button';
@@ -2334,7 +2358,7 @@ export function mountNetworkMonitor(target: HTMLElement) {
     const lockedSet = new Set(snapshot?.lockedProcesses ?? []);
     const rowProcKey = row.hostApp ? `${row.process.toLowerCase()}::${row.hostApp.toLowerCase()}` : row.process.toLowerCase();
     const rowLocked = !rowUnknown && (lockedSet.has(rowProcKey) || lockedSet.has(row.process.toLowerCase()));
-    if (!rowUnknown && !rowLocked && !canDomainQuick) {
+    if (!rowUnknown && !rowExempt && !rowLocked && !canDomainQuick) {
       const procDir = element('button', 'net-button net-button-direct net-button-xs', '进程+直连');
       procDir.type = 'button';
       procDir.title = `添加进程规则 PROCESS-NAME,${row.process},DIRECT（需更新一次 Script.js 生效）`;

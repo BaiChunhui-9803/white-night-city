@@ -313,3 +313,9 @@ export interface NetworkSnapshot {
   generatedScript: string;
   socketPreview: SocketPreviewRow[];
 }
+
+export const INSPECTION_EXEMPT_PROCESSES = new Set<string>(['mailmaster.exe']);
+
+export function isInspectionExemptProcess(processName: string): boolean {
+  return INSPECTION_EXEMPT_PROCESSES.has(processName.trim().toLowerCase());
+}

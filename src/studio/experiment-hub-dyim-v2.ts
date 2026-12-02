@@ -334,6 +334,8 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
   const v19ArmsRoot = join(v19Root, 'arms');
   const v20Root = join(runsRoot, 'v20_gentle_anneal');
   const v20ArmsRoot = join(v20Root, 'arms');
+  const v21Root = join(runsRoot, 'v21_locked_pk');
+  const v21ArmsRoot = join(v21Root, 'arms');
   const mechFigDir = join(figDir, 'mechanistic_v14_v15');
   const liveAvailable = existsSync(v2Root);
 
@@ -346,7 +348,7 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
   // =========================================================================
   // Batch V2-A: Finalized DyIM-CHRL v3 Modular Architecture Figures (Figs 2-6)
   // =========================================================================
-  const paperPdf = makeLabArtifact(lab, 'manuscript-v22-pdf', 'DyIM-CHRL 论文定稿 v2.5 (20 页 PDF · 全 24 图 8 表严格顺位 · 零空白页)', 'hrl_v2/figures/paper_v22/DyIM-CHRL_Manuscript_v2.pdf');
+  const paperPdf = makeLabArtifact(lab, 'manuscript-v22-pdf', 'DyIM-CHRL 论文定稿 (19 页 PDF · 双主线锁定 · 横版双栏表 V/VI · 15 图 6 表)', 'hrl_v2/figures/paper_v22/DyIM-CHRL_Manuscript_v2.pdf');
 
   const archCompareTable: HubTable = {
     id: 'dyim-vs-v1-table',
@@ -2793,6 +2795,16 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
   appendSmacMasterGroup('SMAC 全 13 图总均值', [...smacSym7Scens, ...smacAsym6Scens], false);
 
   const v14CurveArts: HubArtifact[] = [];
+  const figPanoramaPng = pushArt(v14CurveArts, 'fig-v15-7algo-panorama-png', 'Fig. 12 · 全 7 算法双主线全景总览 (9/9 对手横扫热力图 + 6 套件总榜, PNG)', 'hrl_v2/figures/paper_v22/fig_v15_7algo_panorama.png');
+  const figPanoramaPdf = pushArt(v14CurveArts, 'fig-v15-7algo-panorama-pdf', 'Fig. 12 · 全 7 算法双主线全景总览 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_v15_7algo_panorama.pdf');
+  const figDualPipelinePng = pushArt(v14CurveArts, 'fig-smac-dual-pipeline-png', 'Fig. 14 · SMAC 连续退火反超曲线 (v14→v15) + 100% 满编双主线箱线图 (PNG)', 'hrl_v2/figures/paper_v22/fig_smac_dual_pipeline_curves_box.png');
+  const figDualPipelinePdf = pushArt(v14CurveArts, 'fig-smac-dual-pipeline-pdf', 'Fig. 14 · SMAC 连续退火反超曲线 + 双主线箱线图 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_smac_dual_pipeline_curves_box.pdf');
+  const figAnnealUPng = makeLabArtifact(lab, 'fig-anneal-inverted-u-png', 'Fig. 9 · 四档温度退火倒 U 平台与坍缩边界 (T=1.0→0.40→0.08→0.01, PNG)', 'hrl_v2/figures/paper_v22/fig_anneal_inverted_u.png');
+  const figAnnealUPdf = makeLabArtifact(lab, 'fig-anneal-inverted-u-pdf', 'Fig. 9 · 四档温度退火倒 U 平台与坍缩边界 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_anneal_inverted_u.pdf');
+  const figCodebookOpsPng = makeLabArtifact(lab, 'fig-v18-codebook-ops-png', 'Fig. 11 · v18 动态码本 Split / Merge / Prune 单算子因果消融与容量模式 (PNG)', 'hrl_v2/figures/paper_v22/fig_v18_codebook_ops.png');
+  const figCodebookOpsPdf = makeLabArtifact(lab, 'fig-v18-codebook-ops-pdf', 'Fig. 11 · v18 动态码本单算子因果消融 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_v18_codebook_ops.pdf');
+  const figSkills2x2Png = makeLabArtifact(lab, 'fig-mech-skills-2x2-png', 'Fig. 8 · 中层簇战术指令涌现 2×2 全景图 (桑基 + 甘特生命周期 + 三层因果树 + 三兵种原子动作, PNG)', 'hrl_v2/figures/paper_v22/fig_mech_skills_2x2.png');
+  const figSkills2x2Pdf = makeLabArtifact(lab, 'fig-mech-skills-2x2-pdf', 'Fig. 8 · 中层簇战术指令涌现 2×2 全景图 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_mech_skills_2x2.pdf');
   const v14CurvePng = pushArt(v14CurveArts, 'v14-curves-png', 'Fig. 17 · v14 稠密纯实线 Rolling-100 曲线总板 (PNG)', 'hrl_v2/figures/paper_v22/fig_v14_completed_curves.png');
   const v14CurvePdf = pushArt(v14CurveArts, 'v14-curves-pdf', 'Fig. 17 · v14 稠密纯实线 Rolling-100 曲线总板 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_v14_completed_curves.pdf');
   const v14FairMm6Png = pushArt(v14CurveArts, 'v14-fair-mm6-png', '严格公平曲线 A · 原 6 个自定义场景纯实线对比 (PNG)', 'hrl_v2/figures/paper_v22/fig_v14_fair_mm6_curves.png');
@@ -2803,8 +2815,8 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
   const v14FairSmacBotPdf = pushArt(v14CurveArts, 'v14-fair-smac-bot-pdf', '严格公平曲线 B2 · 无续训 SMAC 单对手 8 场景纯实线同序对齐 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_v14_fair_smac_bot_curves.pdf');
   const v14FairMm6BoxPng = pushArt(v14CurveArts, 'v14-fair-mm6-box-png', '终局评估箱线图 C1 · MM-6 胜率(左)与净存活血差(右)期刊箱线图 (PNG)', 'hrl_v2/figures/paper_v22/fig_v14_fair_mm6_boxplot.png');
   const v14FairMm6BoxPdf = pushArt(v14CurveArts, 'v14-fair-mm6-box-pdf', '终局评估箱线图 C1 · MM-6 胜率(左)与净存活血差(右)期刊箱线图 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_v14_fair_mm6_boxplot.pdf');
-  const v14FairSmacBoxPng = pushArt(v14CurveArts, 'v14-fair-smac-box-png', '终局评估箱线图 C2 · SMAC 全 13 场景 pool vs bot 统一风格箱线图 (PNG)', 'hrl_v2/figures/paper_v22/fig_v14_fair_smac_boxplot.png');
-  const v14FairSmacBoxPdf = pushArt(v14CurveArts, 'v14-fair-smac-box-pdf', '终局评估箱线图 C2 · SMAC 全 13 场景 pool vs bot 统一风格箱线图 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_v14_fair_smac_boxplot.pdf');
+  pushArt(v14CurveArts, 'v14-fair-smac-box-png', '旧版留档箱线图 C2 · v14 基础预算 SMAC 13 场景箱线图 (PNG)', 'hrl_v2/figures/paper_v22/fig_v14_fair_smac_boxplot.png');
+  pushArt(v14CurveArts, 'v14-fair-smac-box-pdf', '旧版留档箱线图 C2 · v14 基础预算 SMAC 13 场景箱线图 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_v14_fair_smac_boxplot.pdf');
   const v14FairPk5Png = pushArt(v14CurveArts, 'v14-fair-pk5-png', '两两对抗总图 D · 5×5 期刊白格热力图 + 全 7 场景胜率矩阵 (PNG)', 'hrl_v2/figures/paper_v22/fig_v14_fair_pk_5x5.png');
   const v14FairPk5Pdf = pushArt(v14CurveArts, 'v14-fair-pk5-pdf', '两两对抗总图 D · 5×5 期刊白格热力图 + 全 7 场景胜率矩阵 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_v14_fair_pk_5x5.pdf');
   for (const key of ['MM8m_bot', '3m_bot', '2s3z_bot', 'MMM_bot', '3s5z_bot', '2s3z_pool', 'MMM_pool', '3m_pool_ab']) {
@@ -2812,6 +2824,10 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
   }
 
   const v14FinalArts: HubArtifact[] = [];
+  if (figPanoramaPng) v14FinalArts.push(figPanoramaPng);
+  if (figPanoramaPdf) v14FinalArts.push(figPanoramaPdf);
+  if (figDualPipelinePng) v14FinalArts.push(figDualPipelinePng);
+  if (figDualPipelinePdf) v14FinalArts.push(figDualPipelinePdf);
   const v14FinalPng = pushArt(v14FinalArts, 'v14-final-png', 'Fig. 18 · v14 独立终局评估对比总板 (PNG)', 'hrl_v2/figures/paper_v22/fig_v14_completed_final.png');
   const v14FinalPdf = pushArt(v14FinalArts, 'v14-final-pdf', 'Fig. 18 · v14 独立终局评估对比总板 (矢量 PDF)', 'hrl_v2/figures/paper_v22/fig_v14_completed_final.pdf');
   for (const key of ['MM8m_bot', '3m_bot', '2s3z_bot', 'MMM_bot', '3s5z_bot', '2s3z_pool', 'MMM_pool', '3m_pool_ab']) {
@@ -4069,7 +4085,16 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       { label: '神族对 Bot 共性特例', value: '全算法 0% vs RL8 75–91%', caption: 'MapScript 0.5s 贴脸集火 + 1/9 池占比引发共性失衡', tone: 'accent' },
     ],
     opponentBreakdownBoard: v2fOpponentBreakdownBoard,
-    artifacts: [],
+    figure: figPanoramaPng ? {
+      title: 'Fig. 12 — 全 7 算法双主线全景总览（9/9 逐对手金色描边横扫热力图 + 6 大权威套件柱状总榜）',
+      url: figPanoramaPng.url,
+      alt: '全 7 算法双主线全景总览：pool-all9 + v15 9/9 对手横扫热力图与 6 套件均胜率总榜',
+      downloads: [
+        ...(figPanoramaPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figPanoramaPdf.downloadUrl }] : []),
+        ...(figPanoramaPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figPanoramaPng.downloadUrl }] : []),
+      ],
+    } : undefined,
+    artifacts: [figPanoramaPng, figPanoramaPdf].filter((a): a is HubArtifact => Boolean(a)),
     sources: [
       { label: '查看 V2-F6 · 场景×算法实验覆盖矩阵（点击任意单元格联动分项） →', href: '?batch=v2-v14-pilot-20261129&version=v14-v15-v16-coverage-matrix' },
       { label: '查看 V2-F1 · 全算法稠密曲线与双栏联动检视器 →', href: '?batch=v2-v14-pilot-20261129&version=v14-dense-curves-v3' },
@@ -4130,6 +4155,15 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     ],
     barCharts: v17ZeroVsV15Bar ? [v17ZeroVsV15Bar] : undefined,
     lineCharts: v17PeriodicFrozenChart ? [v17PeriodicFrozenChart] : undefined,
+    figure: figAnnealUPng ? {
+      title: 'Fig. 9 — 四档温度退火倒 U 平台与坍缩边界（T = 1.0 → 0.40 → 0.08 → 0.01）',
+      url: figAnnealUPng.url,
+      alt: '四档温度退火倒 U 曲线与分场景冻结胜率对比图',
+      downloads: [
+        ...(figAnnealUPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figAnnealUPdf.downloadUrl }] : []),
+        ...(figAnnealUPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figAnnealUPng.downloadUrl }] : []),
+      ],
+    } : undefined,
     notesTitle: 'v17 P0/P1 实测诊断：归零过退火坍缩机制、Egate 负结果归因与与 v20 的闭环',
     notes: [
       `ZeroAnneal 18/18 全量证伪：在全部 6 张核心图上，从 v15 (T=0.08, 均胜率 ${v17ZeroMean15.toFixed(1)}%) 进一步压至 T→0.01 & ent→0 后，均胜率跌至 ${v17ZeroMean17.toFixed(1)}%（${fmtSigned(v17ZeroDeltaVs15, 1)} pp），其中 3m (-32.1 pp)、8m (-27.8 pp)、MMM (-17.6 pp) 坍缩最剧烈，且 6 图无一实现正增益。`,
@@ -4166,7 +4200,7 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
         rows: v17TrackSummaryRows,
       },
     ],
-    artifacts: [],
+    artifacts: [figAnnealUPng, figAnnealUPdf].filter((a): a is HubArtifact => Boolean(a)),
     sources: [
       { label: '查看 V2-F9 · v18 单算子消融、v20 四档退火全谱与 v19 固定容量专板 →', href: '?batch=v2-v14-pilot-20261129&version=v18-v20-mech-followup-v3' },
       { label: '返回 V2-F1 · v14/v15/v16/v17 曲线联动与覆盖矩阵 ←', href: '?batch=v2-v14-pilot-20261129&version=v14-dense-curves-v3' },
@@ -4221,6 +4255,28 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       },
     ],
     barCharts: [v18OpBarChart, v20TempCurveBarChart].filter((b): b is HubBarChartSpec => Boolean(b)),
+    figure: figCodebookOpsPng ? {
+      title: 'Fig. 11 — v18 动态码本 Split / Merge / Prune 单算子因果消融与终局容量失效模式',
+      url: figCodebookOpsPng.url,
+      alt: 'v18 动态码本单算子独立消融配对跌幅与终局原型数 K_final 对比',
+      downloads: [
+        ...(figCodebookOpsPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figCodebookOpsPdf.downloadUrl }] : []),
+        ...(figCodebookOpsPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figCodebookOpsPng.downloadUrl }] : []),
+      ],
+    } : undefined,
+    extraFigures: [
+      ...(figAnnealUPng ? [{
+        id: 'v20-fig-anneal-inverted-u',
+        title: 'Fig. 9 — 四档温度退火倒 U 平台与坍缩边界（T = 1.0 → 0.40 → 0.08 → 0.01）',
+        subtitle: '联动 v14 / v20 / v15 / v17 同种子实测，刻画 [0.08, 0.40] 温和平台与 T=0.01 断崖坍缩',
+        url: figAnnealUPng.url,
+        alt: '四档温度退火倒 U 平台与坍缩边界图',
+        downloads: [
+          ...(figAnnealUPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figAnnealUPdf.downloadUrl }] : []),
+          ...(figAnnealUPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figAnnealUPng.downloadUrl }] : []),
+        ],
+      }] : []),
+    ],
     notesTitle: '机理因果补证对论文与审稿答辩的直接价值',
     notes: [
       'v18 逐算子独立拆解直接回应“动态码本是否只需单一扩容算子”的潜在审稿质疑：禁用 Split 令异构场景码本锁死于 K=6–8（All-9 暴跌 -21.1 pp）；禁用 Merge 或 Prune 虽可扩至 K=48，但因缺乏冗余合并与死槽清理同样造成 -16 pp 性能损失，证明三算子稳态闭环缺一不可。',
@@ -4248,7 +4304,7 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
         rows: v18ArmDetailRows,
       }] : []),
     ],
-    artifacts: [],
+    artifacts: [figCodebookOpsPng, figCodebookOpsPdf, figAnnealUPng, figAnnealUPdf].filter((a): a is HubArtifact => Boolean(a)),
     sources: [
       { label: '查看 V2-F8 · v17 归零退火、Egate 门控与 P1 自定义镜像阵型 →', href: '?batch=v2-v14-pilot-20261129&version=v17-zero-egate-v3' },
       { label: '查看 V2-F5 · 真实权重流形探针 (Fig. 24) 与 4 幅零重训机理图 (Mech 1–4) →', href: '?batch=v2-v14-pilot-20261129&version=v14-state-action-space-probe' },
@@ -4258,6 +4314,332 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       { label: 'v18 单算子消融目录', path: v18Root },
       { label: 'v20 温和退火目录', path: v20Root },
       { label: 'v19 固定容量目录', path: v19Root },
+    ],
+  };
+
+  // --- Record V2-F10: Locked Dual-Pipeline SMAC Sym-7 (5x5 & 14x14) + MM-6 (7x7) Separate Reciprocal PK Queue (v21_locked_pk) ---
+  const V21_SYM7 = ['3m', '8m', '25m', '2s3z', '3s5z', '1c3s5z', 'MMM'] as const;
+  const V21_MM6 = ['MM4', 'MM4m', 'MM4dist', 'MM4distm', 'MM8', 'MM8m'] as const;
+  const V21_SEEDS = [101, 202, 303] as const;
+  const V21_CORE5_LABELS = ['dyim_p', 'dyim_b', 'mappo_p', 'mappo_b', 'qmix_p'] as const;
+  const V21_FULL14_LABELS = [
+    'dyim_p', 'vdn_p', 'mappo_p', 'qmix_p', 'qtran_p', 'coma_p', 'iql_p',
+    'dyim_b', 'vdn_b', 'mappo_b', 'qmix_b', 'qtran_b', 'coma_b', 'iql_b',
+  ] as const;
+  const V21_MM6_FULL7_LABELS = ['dyim_b', 'vdn_b', 'mappo_b', 'qmix_b', 'qtran_b', 'coma_b', 'iql_b'] as const;
+  const v21ContenderCatalog: readonly {
+    label: string;
+    display: string;
+    pipeline: string;
+    table: string;
+    kind: string;
+    batch: string;
+    ckpt: string;
+    tracks: string;
+  }[] = [
+    { label: 'dyim_p',  display: 'DyIM-p (Ours)',  pipeline: 'pool-all9 + v15 退火终局', table: 'Table VI', kind: 'dyim',  batch: 'v15_anneal_eval',      ckpt: 'checkpoint_final.pt',    tracks: 'P0 + P1 (SMAC)' },
+    { label: 'vdn_p',   display: 'VDN-p',          pipeline: 'pool-all9 + v15 退火终局', table: 'Table VI', kind: 'vdn',   batch: 'v16_pymarl_baselines', ckpt: 'checkpoint_final.pt',    tracks: 'P1 (SMAC)' },
+    { label: 'mappo_p', display: 'R-MAPPO-p',      pipeline: 'pool-all9 + v15 退火终局', table: 'Table VI', kind: 'mappo', batch: 'v15_anneal_eval',      ckpt: 'checkpoint_final.pt',    tracks: 'P0 + P1 (SMAC)' },
+    { label: 'qmix_p',  display: 'QMIX-p',         pipeline: 'pool-all9 + v15 退火终局', table: 'Table VI', kind: 'qmix',  batch: 'v15_anneal_eval',      ckpt: 'checkpoint_final.pt',    tracks: 'P0 + P1 (SMAC)' },
+    { label: 'qtran_p', display: 'QTRAN-p',        pipeline: 'pool-all9 + v15 退火终局', table: 'Table VI', kind: 'qtran', batch: 'v16_pymarl_baselines', ckpt: 'checkpoint_final.pt',    tracks: 'P1 (SMAC)' },
+    { label: 'coma_p',  display: 'COMA-p',         pipeline: 'pool-all9 + v15 退火终局', table: 'Table VI', kind: 'coma',  batch: 'v16_pymarl_baselines', ckpt: 'checkpoint_final.pt',    tracks: 'P1 (SMAC)' },
+    { label: 'iql_p',   display: 'IQL-p',          pipeline: 'pool-all9 + v15 退火终局', table: 'Table VI', kind: 'iql',   batch: 'v16_pymarl_baselines', ckpt: 'checkpoint_final.pt',    tracks: 'P1 (SMAC)' },
+    { label: 'dyim_b',  display: 'DyIM-b (Ours)',  pipeline: 'fixed-bot + v14 基础预算', table: 'Table V + MM-6', kind: 'dyim',  batch: 'v14_dyim_v3',          ckpt: 'checkpoint_final.pt',    tracks: 'P0 + P1 + P2 (MM-6)' },
+    { label: 'vdn_b',   display: 'VDN-b',          pipeline: 'fixed-bot + v14 基础预算', table: 'Table V + MM-6', kind: 'vdn',   batch: 'v16_pymarl_baselines', ckpt: 'checkpoint_v14_base.pt', tracks: 'P1 + P2 (MM-6)' },
+    { label: 'mappo_b', display: 'R-MAPPO-b',      pipeline: 'fixed-bot + v14 基础预算', table: 'Table V + MM-6', kind: 'mappo', batch: 'v14_dyim_v3',          ckpt: 'checkpoint_final.pt',    tracks: 'P0 + P1 + P2 (MM-6)' },
+    { label: 'qmix_b',  display: 'QMIX-b',         pipeline: 'fixed-bot + v14 基础预算', table: 'Table V + MM-6', kind: 'qmix',  batch: 'v14_dyim_v3',          ckpt: 'checkpoint_final.pt',    tracks: 'P1 + P2 (MM-6)' },
+    { label: 'qtran_b', display: 'QTRAN-b',        pipeline: 'fixed-bot + v14 基础预算', table: 'Table V + MM-6', kind: 'qtran', batch: 'v16_pymarl_baselines', ckpt: 'checkpoint_v14_base.pt', tracks: 'P1 + P2 (MM-6)' },
+    { label: 'coma_b',  display: 'COMA-b',         pipeline: 'fixed-bot + v14 基础预算', table: 'Table V + MM-6', kind: 'coma',  batch: 'v16_pymarl_baselines', ckpt: 'checkpoint_v14_base.pt', tracks: 'P1 + P2 (MM-6)' },
+    { label: 'iql_b',   display: 'IQL-b',          pipeline: 'fixed-bot + v14 基础预算', table: 'Table V + MM-6', kind: 'iql',   batch: 'v16_pymarl_baselines', ckpt: 'checkpoint_v14_base.pt', tracks: 'P1 + P2 (MM-6)' },
+  ];
+
+  const v21Audit = readJsonSafe<{
+    per_contender?: { label: string; found: number; total: number; found_mm6?: number; total_mm6?: number }[];
+    tracks?: Record<string, { ready_arenas: number; total_arenas: number }>;
+  }>(join(v21Root, 'v21_checkpoint_audit.json'));
+  const v21AuditMap = new Map((v21Audit?.per_contender ?? []).map((x) => [x.label, x]));
+
+  const scanV21Track = (scenarios: readonly string[], regime: string, method: string, labels: readonly string[]) => {
+    let done = 0;
+    let running = 0;
+    let blocked = 0;
+    let matches = 0;
+    const aggPair = new Map<string, { policy: string; opponent: string; games: number; wins: number; losses: number; draws: number; redWins: number; redGames: number; blueWins: number; blueGames: number }>();
+    const scenRows: string[][] = [];
+    for (const sc of scenarios) {
+      for (const sd of V21_SEEDS) {
+        const ad = join(v21ArmsRoot, sc, regime, method, `seed_${sd}`);
+        const pmPath = join(ad, 'pk_matrix.json');
+        const stPath = join(ad, 'status.json');
+        if (existsSync(pmPath)) {
+          const pm = readJsonSafe<PkMatrixPayload>(pmPath);
+          if (pm?.pairwise) {
+            done += 1;
+            matches += pm.total_matches ?? 0;
+            for (const c of pm.pairwise) {
+              const k = `${c.policy}|${c.opponent}`;
+              const cur = aggPair.get(k) ?? {
+                policy: c.policy, opponent: c.opponent,
+                games: 0, wins: 0, losses: 0, draws: 0,
+                redWins: 0, redGames: 0, blueWins: 0, blueGames: 0,
+              };
+              cur.games += c.games;
+              cur.wins += c.wins;
+              cur.losses += c.losses;
+              cur.draws += c.draws;
+              cur.redWins += c.red_wins;
+              cur.redGames += c.red_games;
+              cur.blueWins += c.blue_wins;
+              cur.blueGames += c.blue_games;
+              aggPair.set(k, cur);
+            }
+            const top = pm.ranking?.[0];
+            scenRows.push([
+              `${sc} (s${sd})`,
+              String(pm.total_matches ?? 0),
+              top ? `${top.policy} (${(top.mean_win_rate * 100).toFixed(1)}%)` : '—',
+              ...labels.slice(0, 7).map((lb) => {
+                const hit = pm.ranking?.find((r) => r.policy === lb);
+                return hit ? `${(hit.mean_win_rate * 100).toFixed(1)}%` : '—';
+              }),
+            ]);
+            continue;
+          }
+        }
+        if (existsSync(stPath)) {
+          const st = readJsonSafe<{ state?: string }>(stPath);
+          if (st?.state === 'running') running += 1;
+          else if (st?.state === 'blocked') blocked += 1;
+        }
+      }
+    }
+    const ranking = labels.map((pol) => {
+      const oppCells = labels.filter((o) => o !== pol).map((o) => aggPair.get(`${pol}|${o}`)).filter((x): x is NonNullable<typeof x> => Boolean(x && x.games > 0));
+      const meanWr = oppCells.length > 0
+        ? oppCells.reduce((s, c) => s + (c.wins + 0.5 * c.draws) / c.games, 0) / oppCells.length
+        : null;
+      return { policy: pol, meanWr, games: oppCells.reduce((s, c) => s + c.games, 0) };
+    }).sort((a, b) => (b.meanWr ?? -1) - (a.meanWr ?? -1));
+    return { done, running, blocked, matches, aggPair, ranking, scenRows };
+  };
+
+  const v21P0 = scanV21Track(V21_SYM7, 'pk-core5', 'arena-pk-core5', V21_CORE5_LABELS);
+  const v21P1 = scanV21Track(V21_SYM7, 'pk-full14', 'arena-pk-full14', V21_FULL14_LABELS);
+  const v21P2 = scanV21Track(V21_MM6, 'pk-mm6-full7', 'arena-pk-mm6-full7', V21_MM6_FULL7_LABELS);
+  const v21TotalDone = v21P0.done + v21P1.done + v21P2.done;
+  const v21TotalRunning = v21P0.running + v21P1.running + v21P2.running;
+  const v21TotalBlocked = v21P0.blocked + v21P1.blocked + v21P2.blocked;
+  const v21TotalMatchesDone = v21P0.matches + v21P1.matches + v21P2.matches;
+
+  const v21Heatmaps: HubHeatmapSpec[] = [];
+  const pushV21Heatmap = (id: string, title: string, subtitle: string, policies: readonly string[], aggPair: typeof v21P0.aggPair) => {
+    v21Heatmaps.push({
+      id,
+      title,
+      subtitle,
+      policies: [...policies],
+      cells: [...aggPair.values()].map((c) => ({
+        policy: c.policy,
+        opponent: c.opponent,
+        games: c.games,
+        wins: c.wins,
+        losses: c.losses,
+        draws: c.draws,
+        winRate: c.games > 0 ? Number(((c.wins + 0.5 * c.draws) / c.games).toFixed(4)) : 0,
+        redWins: c.redWins,
+        redLosses: Math.max(0, c.redGames - c.redWins),
+        redDraws: 0,
+        blueWins: c.blueWins,
+        blueLosses: Math.max(0, c.blueGames - c.blueWins),
+        blueDraws: 0,
+      })),
+    });
+  };
+  if (v21P0.done > 0) {
+    pushV21Heatmap(
+      'v21-p0-core5-agg',
+      `[SMAC Sym-7] v21-P0-Core5 聚合 5×5 双主线锁定 PK 矩阵（已完结 ${v21P0.done}/21 擂台 · ${v21P0.matches.toLocaleString('en-US')} 场 · Fig. 15 升级）`,
+      '独立统计 SMAC Sym-7：dyim_p/mappo_p/qmix_p（表 VI 退火终局）vs dyim_b/mappo_b（表 V 基础预算），4 阵型互换红蓝',
+      V21_CORE5_LABELS,
+      v21P0.aggPair,
+    );
+  }
+  if (v21P1.done > 0) {
+    pushV21Heatmap(
+      'v21-p1-full14-agg',
+      `[SMAC Sym-7] v21-P1-Full14 聚合 14×14 全基线双主线 PK 矩阵（已完结 ${v21P1.done}/21 擂台 · ${v21P1.matches.toLocaleString('en-US')} 场）`,
+      '独立统计 SMAC Sym-7：表 V（fixed-bot + v14 全 7 算法）× 表 VI（pool-all9 + v15 全 7 算法）完整 14×14 红蓝互换大循环',
+      V21_FULL14_LABELS,
+      v21P1.aggPair,
+    );
+  }
+  if (v21P2.done > 0) {
+    pushV21Heatmap(
+      'v21-p2-mm6-full7-agg',
+      `[MM-6 独立统计] v21-P2-MM6-Full7 紧密交战 7×7 全基线镜像 PK 矩阵（已完结 ${v21P2.done}/18 擂台 · ${v21P2.matches.toLocaleString('en-US')} 场）`,
+      '独立统计 MM-6（MM4 / MM4m / MM4dist / MM4distm / MM8 / MM8m）：全 7 紧密交战基线 180° 中心镜像互换红蓝对决，与 SMAC Sym-7 分开统计出图',
+      V21_MM6_FULL7_LABELS,
+      v21P2.aggPair,
+    );
+  }
+
+  const recV21LockedPk: HubRecord = {
+    id: 'v21-locked-dual-pk',
+    batchId: 'v2-v14-pilot-20261129',
+    recordNumber: 'V2-F10',
+    task: 'v14-pilot',
+    taskLabel: `v21 双主线 PK (${v21TotalDone}/60)`,
+    title: `v21 双主线锁定冻结两两对抗 PK（SMAC Sym-7 [42] + MM-6 独立统计 [18] · ${v21TotalDone}/60 擂台 · 远端运行）`,
+    description: '面向论文表 V（builtin_bot + v14 基础预算）与表 VI（algo_pool + v15 退火终局）全部 7 类对比算法，建立完全锁定的冻结两两对抗批次 v21_locked_pk 并发布至远端 Linux 服务器：按 SMAC Sym-7（P0-Core5 5×5 + P1-Full14 14×14，42 擂台 / 37,296 场）与 MM-6 紧密交战套件（P2-MM6-Full7 7×7，18 擂台 / 7,560 场）严格分开统计与出图，总计 60 擂台 / 44,856 场互换红蓝实测；非对称场景（Asym-6）因缺少反向兵力冻结参数已在论文正文明确说明不纳入直接两两 PK。',
+    createdAt: '2026-12-02T21:15:00+08:00',
+    phase: v21TotalDone >= 60 ? 'complete' : v21TotalDone > 0 || v21TotalRunning > 0 ? 'running' : 'planned',
+    section: 'active',
+    headline: v21TotalDone > 0
+      ? `v21 双主线锁定 PK 已完结 ${v21TotalDone}/60 擂台（SMAC Core5 ${v21P0.done}/21 · SMAC Full14 ${v21P1.done}/21 · MM-6 Full7 ${v21P2.done}/18 · 累计 ${v21TotalMatchesDone.toLocaleString('en-US')}/44,856 场），SMAC 与 MM-6 严格分开聚合`
+      : `v21_locked_pk 60 擂台队列（44,856 场 · SMAC Sym-7 与 MM-6 分开统计）已发布至远端 Linux 服务器与白夜城控制台：arena_pk.py 已新增 LegacyMMDualPKArena 支持 MM-6 双智能体 180° 镜像互换与全 7 算法跨 OS 加载`,
+    kpis: [
+      {
+        label: '总队列规模与完成度',
+        value: `${v21TotalDone} / 60 擂台`,
+        caption: `累计实测 ${v21TotalMatchesDone.toLocaleString('en-US')} / 44,856 场 · 运行中 ${v21TotalRunning} · 阻塞 ${v21TotalBlocked}`,
+        tone: v21TotalDone >= 60 ? 'positive' : 'accent',
+      },
+      {
+        label: 'SMAC Sym-7 · P0-Core5 (5×5)',
+        value: `${v21P0.done} / 21 擂台`,
+        caption: '1-to-1 替换原 Fig.15 · 20 有序对 × 4×4 = 320 场/擂台 (6,720 场)',
+        tone: v21P0.done >= 21 ? 'positive' : 'accent',
+      },
+      {
+        label: 'SMAC Sym-7 · P1-Full14 (14×14)',
+        value: `${v21P1.done} / 21 擂台`,
+        caption: '表 V/VI 全 7 算法 × 双主线 · 182 有序对 × 4×2 = 1,456 场/擂台 (30,576 场)',
+        tone: v21P1.done >= 21 ? 'positive' : 'accent',
+      },
+      {
+        label: 'MM-6 独立统计 · P2-Full7 (7×7)',
+        value: `${v21P2.done} / 18 擂台`,
+        caption: '6 张紧密交战镜像图 × 全 7 基线 · 42 有序对 × 10 = 420 场/擂台 (7,560 场)',
+        tone: v21P2.done >= 18 ? 'positive' : 'accent',
+      },
+    ],
+    heatmaps: v21Heatmaps.length > 0 ? v21Heatmaps : undefined,
+    notesTitle: '双套件独立统计口径与非对称场景排除依据（已同步写入论文 Section IV-E）',
+    notes: [
+      'SMAC Sym-7 与 MM-6 严格分开统计与出图：SMAC Sym-7（P0-Core5 5×5 + P1-Full14 14×14）评估表 V（builtin_bot）与表 VI（algo_pool）双主线共 14 路权重；MM-6（P2-MM6-Full7 7×7）独立评估 6 张高密度陆战队员镜像微操图（MM4 / MM4m / MM4dist / MM4distm / MM8 / MM8m）全 7 类基线，依托 LegacyMMDualPKArena 对蓝方执行 180° 中心坐标镜像与 N↔S / E↔W 动作映射，并结合红蓝互换彻底消除边位偏差。',
+      '非对称场景（Asym-6，如 5m_vs_6m、10m_vs_11m、3z_vs_3s、5z_vs_3s、3s5z_vs_3s6z、MMM2）不纳入直接两两 PK：以 4m vs 3s 或 5z vs 3s 为例，若让两个学得策略直接对打并互换红蓝，则必须同时训练反向兵力配置（3s vs 4m / 3s vs 5z）的对应冻结参数（观测维度、动作槽位与兵种结构均发生转置），单边标准训练并不产出反向参数；因此非对称泛化通过表 V/VI 共享 9 对手冻结策略库严谨评测，并在论文正文显式说明。',
+      '本批次面向远端 Linux 服务器运行（无需本机执行），支持在白夜城控制台（#laboratory/records/servers）切换「v21 双主线PK」直接远端派发与一键增量同步；同时控制台已补齐 v18 / v19 / v20 独立批次与「本机 Windows (RTX 4070)」实时算力/内存监控和派发管理。',
+    ],
+    tables: [
+      {
+        id: 'v21-track-plan-table',
+        title: 'v21_locked_pk 三轨独立统计排产与实时进度（60 擂台 · SMAC Sym-7 与 MM-6 严格分开聚合）',
+        columns: ['优先级轨道（独立套件）', '体制 / 方法标识', '参评选手规模', '有序对 × 阵型 × 复测', '单擂台场次', '总场次', '已完成 / 运行 / 排队'],
+        wrapCells: true,
+        rows: [
+          [
+            'P0 · v21-P0-Core5 [SMAC Sym-7]',
+            'pk-core5 / arena-pk-core5',
+            '5 选手 (dyim_p, dyim_b, mappo_p, mappo_b, qmix_p)',
+            '20 × 4 × 4',
+            '320',
+            '6,720',
+            `${v21P0.done} / ${v21P0.running} / ${Math.max(0, 21 - v21P0.done - v21P0.running - v21P0.blocked)}`,
+          ],
+          [
+            'P1 · v21-P1-Full14 [SMAC Sym-7]',
+            'pk-full14 / arena-pk-full14',
+            '14 选手 (表 VI 全 7 xxx-p + 表 V 全 7 xxx-b)',
+            '182 × 4 × 2',
+            '1,456',
+            '30,576',
+            `${v21P1.done} / ${v21P1.running} / ${Math.max(0, 21 - v21P1.done - v21P1.running - v21P1.blocked)}`,
+          ],
+          [
+            'P2 · v21-P2-MM6-Full7 [MM-6 独立]',
+            'pk-mm6-full7 / arena-pk-mm6-full7',
+            '7 选手 (MM-6 全 7 基线：dyim_b..iql_b)',
+            '42 × 1 × 10',
+            '420',
+            '7,560',
+            `${v21P2.done} / ${v21P2.running} / ${Math.max(0, 18 - v21P2.done - v21P2.running - v21P2.blocked)}`,
+          ],
+          [
+            '合计 (v21_locked_pk)',
+            '7 对称 SMAC + 6 镜像 MM-6 × s101/202/303',
+            '全 7 类表 V/VI & MM-6 算法',
+            'extended_horizon + stalemate=40',
+            '—',
+            '44,856',
+            `${v21TotalDone} / ${v21TotalRunning} / ${Math.max(0, 60 - v21TotalDone - v21TotalRunning - v21TotalBlocked)}`,
+          ],
+        ],
+      },
+      {
+        id: 'v21-contender-provenance-table',
+        title: '14 路参评选手权重溯源清单（100% 锁定论文表 V / 表 VI / MM-6 精确检查点）',
+        columns: ['选手代号', '展示名称', '锁定主线', '对应论文表', 'PK 适配器', '来源批次与检查点文件', '入选轨道'],
+        wrapCells: true,
+        rows: v21ContenderCatalog.map((c) => {
+          const au = v21AuditMap.get(c.label);
+          const readyNote = au && au.found === 0 && c.batch === 'v16_pymarl_baselines'
+            ? `${c.tracks}（远端 NFS 就绪）`
+            : c.tracks;
+          return [
+            c.label,
+            c.display,
+            c.pipeline,
+            c.table,
+            c.kind,
+            `${c.batch} · ${c.ckpt}`,
+            readyNote,
+          ];
+        }),
+      },
+      ...(v21P0.done > 0 ? [{
+        id: 'v21-p0-live-ranking',
+        title: `[SMAC Sym-7] v21-P0-Core5 实时聚合排行（已完结 ${v21P0.done}/21 擂台 · ${v21P0.matches.toLocaleString('en-US')} 场）`,
+        columns: ['顺位', '选手代号', '对局总数', '跨对手平均胜率'],
+        rows: v21P0.ranking.map((r, i) => [
+          `#${i + 1}`,
+          r.policy,
+          String(r.games),
+          r.meanWr !== null ? `${(r.meanWr * 100).toFixed(2)}%` : '—',
+        ]),
+      }] : []),
+      ...(v21P1.done > 0 ? [{
+        id: 'v21-p1-live-ranking',
+        title: `[SMAC Sym-7] v21-P1-Full14 实时聚合排行（已完结 ${v21P1.done}/21 擂台 · ${v21P1.matches.toLocaleString('en-US')} 场）`,
+        columns: ['顺位', '选手代号', '对局总数', '跨对手平均胜率'],
+        rows: v21P1.ranking.map((r, i) => [
+          `#${i + 1}`,
+          r.policy,
+          String(r.games),
+          r.meanWr !== null ? `${(r.meanWr * 100).toFixed(2)}%` : '—',
+        ]),
+      }] : []),
+      ...(v21P2.done > 0 ? [{
+        id: 'v21-p2-mm6-live-ranking',
+        title: `[MM-6 独立统计] v21-P2-MM6-Full7 实时聚合排行（已完结 ${v21P2.done}/18 擂台 · ${v21P2.matches.toLocaleString('en-US')} 场）`,
+        columns: ['顺位', '选手代号', '对局总数', '跨对手平均胜率'],
+        rows: v21P2.ranking.map((r, i) => [
+          `#${i + 1}`,
+          r.policy,
+          String(r.games),
+          r.meanWr !== null ? `${(r.meanWr * 100).toFixed(2)}%` : '—',
+        ]),
+      }] : []),
+    ],
+    artifacts: [],
+    sources: [
+      { label: '前往分布式待跑实验控制台（远端派发「v21 双主线PK」/ 监控本机与 v18–v20）→', href: '/#laboratory/records/servers' },
+      { label: '对照 V2-F7 · 论文表 V (fixed-bot+v14) 与表 VI (pool-all9+v15) 逐对手总榜 →', href: '?batch=v2-v14-pilot-20261129&version=v14-v15-v16-opponent-breakdown' },
+      { label: '对照 V2-F3 · 旧版 v14 基础预算 6×6 PK（21/21 满编）→', href: '?batch=v2-v14-pilot-20261129&version=v14-pk-mirror-v3' },
+    ],
+    rawPaths: [
+      { label: 'v21_locked_pk 队列清单', path: join(v21Root, 'v21_queue_manifest.json') },
+      { label: 'v21_locked_pk 分布式脚本', path: join(v2Root, 'v21_locked_pk.py') },
+      { label: 'SMAC + MM-6 全 7 基线 PK 内核', path: join(v2Root, 'arena_pk.py') },
     ],
   };
 
@@ -4352,15 +4734,26 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
           ...(v14FairMm6BoxPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: v14FairMm6BoxPng.downloadUrl }] : []),
         ],
       }] : []),
-      ...(v14FairSmacBoxPng ? [{
-        id: 'release-chart-fair-smac-boxplot',
-        title: '终局评估箱线图 C2 — SMAC 全部 13 场景 pool-all9 vs fixed-bot 统一期刊箱线图（含对称/非对称/全 13 图均值）',
-        subtitle: '与 C1 完全统一视觉风格，扩展覆盖全部 13 个 SMAC 场景并上下逐列对齐：(a) 多对手 pool-all9（非对称均值 DyIM 46.1% #1）；(b) 单对手 fixed-bot（13/13 场景 117/117 臂 100% 完结，全 13 图均值 DyIM 54.9% #1）',
-        url: v14FairSmacBoxPng.url,
-        alt: 'SMAC 全部 13 场景 pool-all9 与 fixed-bot 统一期刊箱线图',
+      ...(figPanoramaPng ? [{
+        id: 'release-chart-7algo-panorama',
+        title: 'Fig. 12 — 全 7 算法双主线全景总览（pool-all9 + v15 9/9 对手横扫热力图 + 6 大权威套件总榜）',
+        subtitle: '100% 3/3 种子满编（672 主对比臂）：锁定主线 1 (fixed-bot + v14, 均排名 1.62/7) 与主线 2 (pool-all9 + v15, 均排名 1.92/7) 6/6 套件全部 #1',
+        url: figPanoramaPng.url,
+        alt: '全 7 算法双主线全景总览热力图与柱状总榜',
         downloads: [
-          ...(v14FairSmacBoxPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: v14FairSmacBoxPdf.downloadUrl }] : []),
-          ...(v14FairSmacBoxPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: v14FairSmacBoxPng.downloadUrl }] : []),
+          ...(figPanoramaPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figPanoramaPdf.downloadUrl }] : []),
+          ...(figPanoramaPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figPanoramaPng.downloadUrl }] : []),
+        ],
+      }] : []),
+      ...(figDualPipelinePng ? [{
+        id: 'release-chart-fair-smac-boxplot',
+        title: 'Fig. 14 — SMAC 连续退火反超曲线 (v14→v15) + 100% 3/3 满编双主线期刊箱线图（已替换旧版 2/3 标注图）',
+        subtitle: '上部 (a)–(h) 展示从第 0 局跨越 4k 退火尾段的完整 Rolling-100 曲线与终局冻结棱形标记（直击 DyIM 释放探索税反超 R-MAPPO）；下部 (i)–(j) 为主线 2 (pool-all9 v15, 55.9% #1) 与主线 1 (fixed-bot v14, 54.9% #1) 117/117 全满编箱线图',
+        url: figDualPipelinePng.url,
+        alt: 'SMAC 连续退火反超曲线与 100% 满编双主线期刊箱线图',
+        downloads: [
+          ...(figDualPipelinePdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figDualPipelinePdf.downloadUrl }] : []),
+          ...(figDualPipelinePng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figDualPipelinePng.downloadUrl }] : []),
         ],
       }] : []),
       ...(v14FairPk5Png ? [{
@@ -4427,7 +4820,15 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       { label: '核函数敏感性', value: 'v14 72/72 · v15 72/72', caption: 'Sens-4 6 类核变体双批次 100% 完结', tone: 'accent' },
     ],
     barCharts: [v14BotBarChart, v14PoolBarChart, ...(v15VsV14PairedBar ? [v15VsV14PairedBar] : [])],
-    figure: v14FinalPng ? {
+    figure: figPanoramaPng ? {
+      title: 'Fig. 12 — 全 7 算法双主线全景总览（9/9 逐对手横扫热力图 + 6 套件总榜）',
+      url: figPanoramaPng.url,
+      alt: '全 7 算法双主线全景总览图',
+      downloads: [
+        ...(figPanoramaPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figPanoramaPdf.downloadUrl }] : []),
+        ...(figPanoramaPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figPanoramaPng.downloadUrl }] : []),
+      ],
+    } : (v14FinalPng ? {
       title: 'Fig. 18 — Stage-1 v14 Separate Final Frozen Evaluation Comparison (Final Eval Only)',
       url: v14FinalPng.url,
       alt: 'v14 独立终局冻结评估对比图',
@@ -4435,7 +4836,20 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
         ...(v14FinalPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: v14FinalPdf.downloadUrl }] : []),
         ...(v14FinalPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: v14FinalPng.downloadUrl }] : []),
       ],
-    } : undefined,
+    } : undefined),
+    extraFigures: [
+      ...(figDualPipelinePng ? [{
+        id: 'v2f2-dual-pipeline-smac',
+        title: 'Fig. 14 — SMAC 连续退火反超曲线 (v14→v15) + 100% 满编双主线箱线图',
+        subtitle: '主线 2 (pool-all9 + v15, DyIM 55.9% #1) 与主线 1 (fixed-bot + v14, DyIM 54.9% #1) 全 13 场景 117/117 满编实测',
+        url: figDualPipelinePng.url,
+        alt: 'SMAC 连续退火反超曲线与双主线箱线图',
+        downloads: [
+          ...(figDualPipelinePdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figDualPipelinePdf.downloadUrl }] : []),
+          ...(figDualPipelinePng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figDualPipelinePng.downloadUrl }] : []),
+        ],
+      }] : []),
+    ],
     tables: [
       {
         id: 'v14-pool-summary-table',
@@ -4530,7 +4944,7 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       { label: 'v14 6×6 PK 完结度', value: `${v14PkFiles.length} / 21 擂台 (100%)`, caption: `7 对称场景 × 3 种子 · 共 ${v14PkTotalMatches.toLocaleString('en-US')} 场互换红蓝`, tone: 'positive' },
       { label: '单对手直面净胜', value: `${fmtSigned(dyimBotVsMappoBotNet, 1)} pp`, caption: 'dyim_v3_bot 正面击败 mappo_bot（7 图胜 6 图）', tone: 'positive' },
       { label: '多对手综合第一梯队', value: `${dyimPoolPkPct.toFixed(1)}% vs ${mappoPoolPkPct.toFixed(1)}%`, caption: `DyIM 夺得 ${dyimPkWinnerScens.size}/7 场景单图冠军`, tone: 'accent' },
-      { label: '后续 PK 可选扩展', value: 'v15 退火 / v16 10×10', caption: 'v15 权重已 100% 就绪可跑退火 PK（见 V2-F6 矩阵 M4）', tone: 'accent' },
+      { label: '新版双主线冻结 PK', value: `v21 (${v21TotalDone}/60 擂台)`, caption: 'SMAC Sym-7 (5×5 / 14×14) + MM-6 (7×7) 独立统计已发布远端（见 V2-F10）', tone: 'accent' },
     ],
     heatmaps: v14PkHeatmaps.length > 0 ? v14PkHeatmaps : undefined,
     figure: v14PkPng ? {
@@ -4558,6 +4972,7 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     ],
     artifacts: v14PkArts,
     sources: [
+      { label: '前往 V2-F10 · v21 双主线锁定 5×5 & 14×14 全基线 PK 队列 →', href: '?batch=v2-v14-pilot-20261129&version=v21-locked-dual-pk' },
       { label: '查看 V2-F6 · M4 镜像 PK 与待补 v15/v16 PK 矩阵 →', href: '?batch=v2-v14-pilot-20261129&version=v14-v15-v16-coverage-matrix' },
     ],
     rawPaths: [{ label: 'PK 镜像评测代码', path: join(v2Root, 'arena_pk.py') }],
@@ -4998,6 +5413,17 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
           ...(figMech3Png.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figMech3Png.downloadUrl }] : []),
         ],
       }] : []),
+      ...(figSkills2x2Png ? [{
+        id: 'mech-fig-3b-skills-2x2',
+        title: 'Fig. 8 — 中层簇战术指令涌现 2×2 全景剖析（桑基流 + 真实胜局甘特/54 局生命周期 + 三层因果树 + 全三兵种原子动作占比）',
+        subtitle: '基于 MMM 真实探针 54 局 / 1,036 宏步 / 21,062 单位步零抽样直出，直观打通上层原型 k* → 中层指令 z_{t,m}/w_{t,m} → 下层零初始化 FiLM 分角色动作执行',
+        url: figSkills2x2Png.url,
+        alt: '中层簇战术指令涌现 2x2 全景图',
+        downloads: [
+          ...(figSkills2x2Pdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figSkills2x2Pdf.downloadUrl }] : []),
+          ...(figSkills2x2Png.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figSkills2x2Png.downloadUrl }] : []),
+        ],
+      }] : []),
       ...(figMech4Png ? [{
         id: 'mech-fig-4-ablation-kernel-sens',
         title: 'Mech Fig. 4 — v14 / v15 双批次满编结构消融（198+198 臂）与核函数敏感性（72+72 臂）出版级汇总图',
@@ -5030,7 +5456,7 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       '事件触发宏重分簇（消除 τ=4 开局延迟）：在 3s5z 未见 near 开局下，t=2–3 即发生高速交战但上层受 τ=4 锁定无法重分簇，导致前 4 步失血 -27.0 HP（vs MAPPO -7.4 HP）；加入“交战场突变量 ΔE_t > θ 提前触发宏重分簇”即可根治近距秒接触延迟。',
       '高层离散技能熵退火（补齐大编队集火度）：实测 DyIM 上层离散技能熵末段仍高达 H(z)=1.70–1.77（接近 6 技能均匀分布 ln 6 = 1.79），致使 3s5z 下层集火集中度停在 56.0%（vs R-MAPPO 82.3%）；引入余弦退火技能熵系数（1.7 → 0.5）可在保留 ATIF OOD 泛化优势的同时将 8 单位集火锐化至 80%+。',
     ],
-    artifacts: fig24Arts,
+    artifacts: [...fig24Arts, ...[figSkills2x2Png, figSkills2x2Pdf].filter((a): a is HubArtifact => Boolean(a))],
     sources: [
       { label: '查看 V2-F6 · 场景×算法实验覆盖矩阵与待扩充探针 (M4) →', href: '?batch=v2-v14-pilot-20261129&version=v14-v15-v16-coverage-matrix' },
       { label: '返回 V2-F4 · 三层采样与退火综合机理诊断 (Fig. 23) ←', href: '?batch=v2-v14-pilot-20261129&version=v14-dyim-vs-rmappo-diagnostics' },
@@ -6197,11 +6623,11 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     {
       id: 'v2-v14-pilot-20261129',
       code: 'V2-F',
-      title: `v14–v20 主实验、全 8 算法满编收官与机理因果补证（v14/15/16 1,599/1,599 · v17 ${v17TotalDone} · v18 ${v18Scan.doneList.length}/${v18Scan.planned} · v20 ${v20Scan.doneList.length}/${v20Scan.planned}）`,
-      createdAt: '2026-12-02T08:55:00+08:00',
+      title: `v14–v21 主实验、全 8 算法满编收官、机理补证与双主线锁定 PK（v14/15/16 1,599/1,599 · v17 ${v17TotalDone} · v18/v20 ${v18Scan.doneList.length}/${v20Scan.doneList.length} · v21 PK ${v21TotalDone}/60）`,
+      createdAt: '2026-12-02T21:15:00+08:00',
       section: 'active',
-      summary: `v14 (618/618)、v15 (${v15ShortStatus}) 与 v16 (${v16ShortStatus}) 三大主力批次共 ${totalDoneArmsAll3}/${totalPlannedArmsAll3} 臂全部满编收官；拓展批次 v17 已完结 ${v17TotalDone} 臂（ZeroAnneal 18/18 全量证伪过退火，P1 自定义镜像阵型已出首批 ${v17P1DoneList.length} 臂），本机+远端混合队列 v18 单算子消融 (${v18Scan.doneList.length}/${v18Scan.planned}) 与 v20 温和退火 T=0.40 (${v20Scan.doneList.length}/${v20Scan.planned}) 持续产出。`,
-      records: [recV14Curves, recV14CoverageMatrix, recV14OpponentBreakdown, recV17ZeroEgate, recV18V20MechFollowup, recV14Final, recV14Pk, recV14Diagnostics, recV14StateActionProbe],
+      summary: `v14 (618/618)、v15 (${v15ShortStatus}) 与 v16 (${v16ShortStatus}) 三大主力批次共 ${totalDoneArmsAll3}/${totalPlannedArmsAll3} 臂全部满编收官；拓展批次 v17 已完结 ${v17TotalDone} 臂，本机+远端混合队列 v18 单算子消融 (${v18Scan.doneList.length}/${v18Scan.planned}) 与 v20 温和退火 T=0.40 (${v20Scan.doneList.length}/${v20Scan.planned}) 持续产出；双主线锁定冻结 PK 批次 v21_locked_pk（V2-F10，SMAC Sym-7 42 擂台 + MM-6 独立 18 擂台 = 60 擂台 / 44,856 场）已发布至远端服务器。`,
+      records: [recV14Curves, recV14CoverageMatrix, recV14OpponentBreakdown, recV21LockedPk, recV17ZeroEgate, recV18V20MechFollowup, recV14Final, recV14Pk, recV14Diagnostics, recV14StateActionProbe],
     },
     {
       id: 'v2-v13-scale-20261128',

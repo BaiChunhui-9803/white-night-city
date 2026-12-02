@@ -233,8 +233,8 @@ for (const [gran, expectedLen] of [['minute', 60], ['hour', 24], ['day', 14], ['
 // Ingest a domestic app & system process leaking via Proxy to verify Direct Optimization Advisor + Usage Log filters
 ingestMihomoConnections([
   {
-    id: 'conn-mailmaster-proxy',
-    metadata: { network: 'tcp', type: 'TUN', host: 'imap.163.com', destinationIP: '123.125.50.1', destinationPort: '993', sourcePort: '54001', process: 'mailmaster.exe' },
+    id: 'conn-qqmusic-proxy',
+    metadata: { network: 'tcp', type: 'TUN', host: 'music.163.com', destinationIP: '123.125.50.1', destinationPort: '443', sourcePort: '54001', process: 'qqmusic.exe' },
     upload: 12_000,
     download: 240_000,
     start: new Date(t0 + 4500).toISOString(),
@@ -253,11 +253,11 @@ const afterAdvisor = queryNetworkStore({
   logPage: 1,
   logPageSize: 10,
 }, t0 + 6000);
-assert.equal(afterAdvisor.usageLog.items[0].id, 'conn-mailmaster-proxy', 'Usage log orders strictly newest-first by first_seen_ms DESC.');
+assert.equal(afterAdvisor.usageLog.items[0].id, 'conn-qqmusic-proxy', 'Usage log orders strictly newest-first by first_seen_ms DESC.');
 assert.ok(afterAdvisor.usageLog.items.every((item) => item.exitNode === '🇺🇸 美国 02' && item.routeKind === 'proxy'));
 const candidates = detectDirectOptimizationCandidates(afterAdvisor.processes);
-const mailCandidate = candidates.find((c) => c.process === 'mailmaster.exe');
-assert.ok(mailCandidate && mailCandidate.confidence === 'high', 'Domestic app mailmaster.exe via proxy is flagged as high-confidence Direct optimization candidate.');
+const musicCandidate = candidates.find((c) => c.process === 'qqmusic.exe');
+assert.ok(musicCandidate && musicCandidate.confidence === 'high', 'Domestic app qqmusic.exe via proxy is flagged as high-confidence Direct optimization candidate.');
 assert.ok(!candidates.some((c) => c.process === 'node.exe' && c.hostApp === 'codex'), 'Explicit proxy-expected codex is never nagged to switch to Direct.');
 
 // 4c. Live-order vs Time-order usage log & self-healing rollup reconciliation
@@ -269,7 +269,7 @@ assert.ok(closedOnlyLog.usageLog.items.every((item) => !item.active), 'Closed fi
 // Simulate a stale writer updating network_connections without touching network_hourly_stats
 const rawDb = openNetworkDatabase();
 try {
-  rawDb.prepare("UPDATE network_connections SET upload_bytes = upload_bytes + 500000 WHERE id = 'conn-mailmaster-proxy'").run();
+  rawDb.prepare("UPDATE network_connections SET upload_bytes = upload_bytes + 500000 WHERE id = 'conn-qqmusic-proxy'").run();
 } finally {
   rawDb.close();
 }
@@ -694,7 +694,7 @@ try {
   ingestMihomoConnections([
     {
       id: 'conn-outlook-long',
-      metadata: { network: 'tcp', type: 'TUN', host: 'imap-mail.outlook.com', destinationIP: '52.98.1.1', destinationPort: '993', sourcePort: '58101', process: 'mailmaster.exe' },
+      metadata: { network: 'tcp', type: 'TUN', host: 'imap-mail.outlook.com', destinationIP: '52.98.1.1', destinationPort: '993', sourcePort: '58101', process: 'thunderbird.exe' },
       upload: 2700,
       download: 5300,
       start: new Date(longStart).toISOString(),
@@ -802,6 +802,44 @@ try {
   assert.ok(Array.isArray(bridgeSummary.expectations) && bridgeSummary.expectations.length > 0);
   assert.equal(findRecentConnectionForHost('127.0.0.1'), null, 'Local IP returns null without wildcard scan.');
   assert.equal(findRecentConnectionForHost('hb.compact.qq.com')?.host, 'hb.compact.qq.com');
+
+  // 14. Inspection-exempt mail client (mailmaster.exe) skips all anomaly/rule checks and Direct optimization nudges
+  assert.throws(
+    () => upsertExpectation({ targetKind: 'process', pattern: 'mailmaster.exe', expectedRoute: 'direct' }),
+    /免检/,
+    'Adding a process-level rule for exempt mailmaster.exe must be rejected.',
+  );
+  const mmTs = Date.now() + 400;
+  ingestMihomoConnections([
+    {
+      id: 'conn-mm-jetbrains',
+      metadata: { network: 'tcp', type: 'HTTPS', host: 'go.jetbrains.com', destinationIP: '3.164.1.1', destinationPort: '443', sourcePort: '59801', process: 'mailmaster.exe' },
+      upload: 1200,
+      download: 18000,
+      start: new Date(mmTs).toISOString(),
+      chains: ['🇺🇸 美国 02', 'Proxy', 'Others'],
+      rule: 'MATCH',
+      rulePayload: '',
+    },
+    {
+      id: 'conn-mm-qq-proxy',
+      metadata: { network: 'tcp', type: 'HTTPS', host: 'weixin.qq.com', destinationIP: '101.91.1.1', destinationPort: '443', sourcePort: '59802', process: 'mailmaster.exe' },
+      upload: 800,
+      download: 4000,
+      start: new Date(mmTs).toISOString(),
+      chains: ['🇺🇸 美国 02', 'Proxy'],
+      rule: 'MATCH',
+      rulePayload: '',
+    },
+  ], new Map(), mmTs + 50);
+  const mmSnap = queryNetworkStore({ window: '24h' }, mmTs + 100);
+  const mmJet = mmSnap.connections.find((c) => c.id === 'conn-mm-jetbrains');
+  const mmQq = mmSnap.connections.find((c) => c.id === 'conn-mm-qq-proxy');
+  assert.equal(mmJet?.anomaly, false, 'mailmaster.exe external links skip anomaly inspection.');
+  assert.equal(mmJet?.expectedRoute, null);
+  assert.equal(mmQq?.anomaly, false, 'mailmaster.exe even skips domain-level anomaly inspection.');
+  assert.equal(mmQq?.expectedRoute, null);
+  assert.ok(!mmSnap.directCandidates.some((c) => c.process === 'mailmaster.exe'), 'mailmaster.exe is never suggested for Direct optimization.');
 } finally {
   await new Promise((resolve) => mockServer.close(resolve));
 }

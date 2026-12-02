@@ -18,6 +18,7 @@ import {
   retryBlockedArm,
   saveAndPushGlobalDispatchPolicy,
   saveDistributedConfig,
+  stopLocalSession,
   syncCpuBatchFromServer,
   syncGpuHold,
 } from './experiment-distributed-store';
@@ -63,14 +64,16 @@ export const GET: APIRoute = async (context) => {
       return json(readDistributedBoard(context.url.searchParams.get('batch')));
     }
     if (view === 'v15-telemetry') {
-      const srv = context.url.searchParams.get('server') === 'cpu' ? 'cpu' : 'gpu';
+      const srvRaw = context.url.searchParams.get('server');
+      const srv = srvRaw === 'local' ? 'local' : srvRaw === 'cpu' ? 'cpu' : 'gpu';
       const srcRaw = context.url.searchParams.get('source');
       const source = srcRaw === 'manual' ? 'manual' : srcRaw === 'cold' ? 'cold' : 'hot';
       const hours = Number(context.url.searchParams.get('hours') ?? 12);
       return json({ ok: true, ...(await probeServerLiveTelemetry(srv, undefined, source, hours)) });
     }
     if (view === 'perf-history') {
-      const srv = context.url.searchParams.get('server') === 'cpu' ? 'cpu' : 'gpu';
+      const srvRaw = context.url.searchParams.get('server');
+      const srv = srvRaw === 'local' ? 'local' : srvRaw === 'cpu' ? 'cpu' : 'gpu';
       const hours = Number(context.url.searchParams.get('hours') ?? 12);
       return json({ ok: true, perf_history: readServerPerfHistory(srv, hours) });
     }
@@ -91,7 +94,7 @@ export const POST: APIRoute = async (context) => {
     if (body.length > 65536) return json({ error: 'The request is too large.' }, 413);
     const data = JSON.parse(body) as Record<string, unknown> | null;
     const action = typeof data?.action === 'string' ? data.action : '';
-    const isDistributedAction = action.startsWith('gpu-') || action.startsWith('distributed-') || action.startsWith('v15-') || action.startsWith('global-');
+    const isDistributedAction = action.startsWith('gpu-') || action.startsWith('distributed-') || action.startsWith('v15-') || action.startsWith('global-') || action.startsWith('local-');
     if (!isDistributedAction && body.length > 8000) return json({ error: 'The request is too large.' }, 413);
 
     if (action === 'gpu-hold') {
@@ -124,7 +127,15 @@ export const POST: APIRoute = async (context) => {
     }
     if (action === 'distributed-sync-cpu') {
       const targetBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v15_anneal_eval');
-      const syncBatch = targetBatch === 'v17_custom_formations'
+      const syncBatch = targetBatch === 'v21_locked_pk'
+        ? 'v21_locked_pk'
+        : targetBatch === 'v20_gentle_anneal'
+          ? 'v20_gentle_anneal'
+          : targetBatch === 'v19_fixed_capacity'
+            ? 'v19_fixed_capacity'
+            : targetBatch === 'v18_codebook_ops_ablation'
+              ? 'v18_codebook_ops_ablation'
+              : targetBatch === 'v17_custom_formations'
         ? 'v17_custom_formations'
         : targetBatch === 'v16_pymarl_baselines'
         ? 'v16_pymarl_baselines'
@@ -169,15 +180,35 @@ export const POST: APIRoute = async (context) => {
         ...(tele ? { telemetry: tele.telemetry, policy: tele.policy, recent_decisions: tele.recent_decisions, perf_history: tele.perf_history } : {}),
       });
     }
+    if (action === 'local-stop-session') {
+      const stopped = await stopLocalSession(data?.session);
+      const tele = await probeServerLiveTelemetry('local', undefined, 'manual').catch(() => null);
+      return json({
+        ...stopped,
+        ...(tele ? { telemetry: tele.telemetry, policy: tele.policy, recent_decisions: tele.recent_decisions, perf_history: tele.perf_history } : {}),
+      });
+    }
     if (action === 'global-manual-dispatch' || action === 'v15-manual-dispatch') {
       const res = action === 'global-manual-dispatch'
         ? await dispatchGlobalManualBatch(data ?? {})
         : await dispatchV15ManualBatch(data ?? {});
       const dispBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v15_anneal_eval');
-      const syncBatch = dispBatch === 'v17_custom_formations' || dispBatch === 'v16_pymarl_baselines' || dispBatch === 'v15_anneal_eval' || dispBatch === 'v14_dyim_v3'
+      const isLocalDispatch = 'server' in res && res.server === 'local';
+      const syncBatch = !isLocalDispatch && (
+        dispBatch === 'v21_locked_pk'
+        || dispBatch === 'v20_gentle_anneal'
+        || dispBatch === 'v19_fixed_capacity'
+        || dispBatch === 'v18_codebook_ops_ablation'
+        || dispBatch === 'v17_custom_formations'
+        || dispBatch === 'v16_pymarl_baselines'
+        || dispBatch === 'v15_anneal_eval'
+        || dispBatch === 'v14_dyim_v3'
+      )
         ? dispBatch
         : null;
-      const srv: 'gpu' | 'cpu' = data?.server === 'cpu' ? 'cpu' : 'gpu';
+      const srv: 'gpu' | 'cpu' | 'local' = isLocalDispatch || data?.server === 'local'
+        ? 'local'
+        : data?.server === 'cpu' ? 'cpu' : 'gpu';
       const [tele] = await Promise.all([
         probeServerLiveTelemetry(srv, undefined, 'manual').catch(() => null),
         syncBatch ? syncCpuBatchFromServer(syncBatch).catch(() => null) : Promise.resolve(null),

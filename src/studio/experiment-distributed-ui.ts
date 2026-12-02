@@ -111,6 +111,10 @@ interface DeviceBucket {
 const MATRIX_VIEW_STORAGE_KEY = 'wnc-dist-matrix-view';
 const ACTIVE_BATCH_STORAGE_KEY = 'wnc-dist-active-batch';
 const DISPATCHABLE_BATCHES: readonly { id: DistributedBatchId; label: string }[] = [
+  { id: 'v21_locked_pk', label: 'v21 双主线锁定冻结 PK (SMAC 5×5 + 14×14 [42] + MM-6 7×7 [18] · 共 60 擂台 · 远端运行)' },
+  { id: 'v20_gentle_anneal', label: 'v20 温和退火补测 (T=0.40 · 15 臂 · 四档温度倒U全谱)' },
+  { id: 'v19_fixed_capacity', label: 'v19 固定码本容量扫频 (K∈{16,32,48} · 18 臂)' },
+  { id: 'v18_codebook_ops_ablation', label: 'v18 动态码本单算子消融 (Split/Merge/Prune · 30 臂)' },
   { id: 'v17_custom_formations', label: 'v17 先导验证 + 自定义镜像/随机站位 (P0 51先导 → P1 432 → 剩≤5%解锁 P2 576)' },
   { id: 'v16_pymarl_baselines', label: 'v16 PyMARL 多基准 (VDN/IQL/QTRAN/COMA)' },
   { id: 'v15_anneal_eval', label: 'v15 末段退火 + 每500局冻结评估' },
@@ -121,7 +125,11 @@ function loadSavedBatch(): DistributedBatchId {
   try {
     const raw = window.localStorage.getItem(ACTIVE_BATCH_STORAGE_KEY);
     if (
-      raw === 'v17_custom_formations'
+      raw === 'v21_locked_pk'
+      || raw === 'v20_gentle_anneal'
+      || raw === 'v19_fixed_capacity'
+      || raw === 'v18_codebook_ops_ablation'
+      || raw === 'v17_custom_formations'
       || raw === 'v16_pymarl_baselines'
       || raw === 'v15_anneal_eval'
       || raw === 'v14_dyim_v3'
@@ -295,7 +303,7 @@ export function createDistributedBoard(
   let matrixView: MatrixViewMode = loadMatrixViewMode();
   let selectedArmKey = '';
   let configOpen = false;
-  let teleServer: 'gpu' | 'cpu' = 'gpu';
+  let teleServer: 'gpu' | 'cpu' | 'local' = 'gpu';
   let telemetry: ServerLiveTelemetry | null = null;
   let perfHistory: ServerPerfHistoryPayload | null = null;
   let perfChannel: PerfChannelId = 'overview';
@@ -323,7 +331,11 @@ export function createDistributedBoard(
 
   function isSyncableBatch(b: DistributedBatchId): boolean {
     return (
-      b === 'v17_custom_formations'
+      b === 'v21_locked_pk'
+      || b === 'v20_gentle_anneal'
+      || b === 'v19_fixed_capacity'
+      || b === 'v18_codebook_ops_ablation'
+      || b === 'v17_custom_formations'
       || b === 'v16_pymarl_baselines'
       || b === 'v15_anneal_eval'
       || b === 'v14_dyim_v3'
@@ -351,7 +363,7 @@ export function createDistributedBoard(
   }
 
   async function loadTelemetry(
-    targetServer: 'gpu' | 'cpu' = teleServer,
+    targetServer: 'gpu' | 'cpu' | 'local' = teleServer,
     source: PerfSampleSource = 'hot',
     quiet = false,
   ) {
@@ -505,7 +517,9 @@ export function createDistributedBoard(
       return;
     }
     const safeCount = Math.max(1, Math.min(400, Math.round(Number(count) || 8)));
-    const useCpuSrv = targets.includes('cpu-server') || (teleServer === 'cpu' && !targets.some((t) => t.startsWith('gpu:')));
+    const useLocal = targets.some((t) => t === 'local-gpu' || t === 'local-cpu' || t === 'local')
+      || (teleServer === 'local' && !targets.some((t) => t.startsWith('gpu:') || t === 'cpu-server' || t === 'cpu'));
+    const useCpuSrv = !useLocal && (targets.includes('cpu-server') || (teleServer === 'cpu' && !targets.some((t) => t.startsWith('gpu:'))));
     busy = true;
     statusError = false;
     statusMessage = `正在向 ${targets.join(' + ').toUpperCase()} 派发 ${safeCount} 个 ${targetBatchId} 待跑实例…`;
@@ -514,7 +528,7 @@ export function createDistributedBoard(
       const res = await apiPost({
         action: 'global-manual-dispatch',
         batch_id: targetBatchId,
-        server: useCpuSrv ? 'cpu' : 'gpu',
+        server: useLocal ? 'local' : useCpuSrv ? 'cpu' : 'gpu',
         targets,
         count: safeCount,
       });
@@ -528,7 +542,7 @@ export function createDistributedBoard(
         lastSyncAtMs = Date.now();
       }
       statusError = false;
-      statusMessage = `已向 ${String(res.target ?? targets.join('+'))} 派发 ${Number(res.count ?? safeCount)} 个 ${targetBatchId} 待跑任务（并发 ${Number(res.concurrency ?? safeCount)} 路 · 会话 ${String(res.session ?? '')}）。`;
+      statusMessage = `已向 ${String(res.target ?? targets.join('+'))} 派发 ${Number(res.count ?? safeCount)} 个 ${targetBatchId} 待跑任务（并发 ${Number(res.concurrency ?? safeCount)} 路 · 会话 ${String(res.session ?? '')}${res.polite_guard ? ' · 已启用 SCHED_IDLE 礼让/负载护栏' : ''}）。`;
       // Follow-up sync after 3s to capture freshly written status.json heartbeats
       window.setTimeout(() => {
         if (!signal.aborted) void syncRemoteAndRefresh(targetBatchId, true);
@@ -771,10 +785,10 @@ export function createDistributedBoard(
         </div>
         <div class="tele-gpu-actions">
           <div class="tele-inline-dispatch">
-            <input type="number" class="tele-inline-count" data-card-count="gpu:${g.index}" min="1" max="100" value="4" aria-label="GPU ${g.index} 派发实例数" />
-            <button type="button" class="experiment-button experiment-primary" data-quick-dispatch="gpu:${g.index}" ${busy ? 'disabled' : ''}>派发 ${dispatchBatch.split('_')[0]}</button>
+            <input type="number" class="tele-inline-count" data-card-count="${teleServer === 'local' ? 'local-gpu' : `gpu:${g.index}`}" min="1" max="100" value="4" aria-label="GPU ${g.index} 派发实例数" />
+            <button type="button" class="experiment-button experiment-primary" data-quick-dispatch="${teleServer === 'local' ? 'local-gpu' : `gpu:${g.index}`}" ${busy ? 'disabled' : ''}>派发 ${dispatchBatch.split('_')[0]}</button>
           </div>
-          <button type="button" class="experiment-button" data-global-toggle-gpu="${g.index}" ${busy ? 'disabled' : ''}>${isBlocked ? '恢复自动' : '排除自动'}</button>
+          ${teleServer === 'local' ? '' : `<button type="button" class="experiment-button" data-global-toggle-gpu="${g.index}" ${busy ? 'disabled' : ''}>${isBlocked ? '恢复自动' : '排除自动'}</button>`}
         </div>
       </article>`;
   }
@@ -827,7 +841,9 @@ export function createDistributedBoard(
         }).join('')
       : '';
 
-    const presetCounts = (dispatchBatch === 'v17_custom_formations' || dispatchBatch === 'v16_pymarl_baselines') ? [12, 24, 36, 64, 96] : [4, 8, 12, 24, 36];
+    const presetCounts = dispatchBatch === 'v21_locked_pk'
+      ? [3, 7, 14, 21, 42]
+      : (dispatchBatch === 'v17_custom_formations' || dispatchBatch === 'v16_pymarl_baselines') ? [12, 24, 36, 64, 96] : [4, 8, 12, 24, 36];
 
     return `
       <details class="tele-panel" id="v15-live-telemetry" ${teleOpen ? 'open' : ''}>
@@ -836,9 +852,10 @@ export function createDistributedBoard(
         </summary>
         <div class="tele-body">
           <div class="tele-toolbar">
-            <div class="dist-view-switch" role="group" aria-label="选择透视服务器">
+            <div class="dist-view-switch" role="group" aria-label="选择透视节点">
               <button type="button" class="dist-view-btn" data-tele-srv="gpu" aria-pressed="${String(teleServer === 'gpu')}">GPU 服务器 (10.33.101.35)</button>
               <button type="button" class="dist-view-btn" data-tele-srv="cpu" aria-pressed="${String(teleServer === 'cpu')}">CPU 服务器 (10.33.101.42)</button>
+              <button type="button" class="dist-view-btn" data-tele-srv="local" aria-pressed="${String(teleServer === 'local')}">本机 Windows (RTX 4070)</button>
             </div>
             <div class="experiment-server-tools">
               ${liveQ ? `<span class="tele-queue-pill">${esc(shortBatch)} 待跑可派发 <strong>${liveQ.ready_idle}</strong> · 运行 <strong>${liveQ.running}</strong> · 完成 <strong>${liveQ.completed}/${liveQ.total}</strong></span>` : ''}
@@ -862,7 +879,7 @@ export function createDistributedBoard(
             autoEnabledOverride,
           })}
 
-          ${!t ? `<p class="dist-hint">${teleLoading ? '正在通过 SSH 实时采集每张 GPU 卡与 CPU 的逐用户/逐进程明细…' : '点击上方「刷新实时透视」查看各卡逐用户占用。'}</p>` : `
+          ${!t ? `<p class="dist-hint">${teleLoading ? '正在实时采集 GPU 显存/算力与 CPU 内存占用明细…' : '点击上方「刷新实时透视」查看各节点算力、内存与进程明细。'}</p>` : `
             ${t.gpus.length ? `
               <div class="tele-gpu-grid">
                 ${t.gpus.map((g) => renderGpuCard(g)).join('')}
@@ -871,17 +888,19 @@ export function createDistributedBoard(
             <div class="tele-cpu-box">
               <div class="tele-cpu-head">
                 <div>
-                  <strong>${t.server_id.toUpperCase()} 服务器 CPU 与内存实时占用</strong>
+                  <strong>${t.server_id === 'local' ? '本机 Windows' : `${t.server_id.toUpperCase()} 服务器`} CPU 与内存实时占用</strong>
                   <small>核数 ${t.cpu.cores} · Load ${t.cpu.load1} / ${t.cpu.load5} / ${t.cpu.load15}（负载比 <strong>${t.cpu.load_ratio.toFixed(2)}×</strong>） · 可用内存 ${t.cpu.mem_free_gib} / ${t.cpu.mem_total_gib} GiB</small>
                 </div>
                 <div class="tele-cpu-head-right">
                   <div class="tele-inline-dispatch">
-                    <input type="number" class="tele-inline-count" data-card-count="${t.server_id === 'cpu' ? 'cpu-server' : 'cpu'}" min="1" max="200" value="${t.server_id === 'cpu' ? 24 : 6}" aria-label="CPU 派发数量" />
-                    <button type="button" class="experiment-button experiment-primary" data-quick-dispatch="${t.server_id === 'cpu' ? 'cpu-server' : 'cpu'}" ${busy ? 'disabled' : ''}>派发 ${esc(shortBatch)} 到此 CPU</button>
+                    <input type="number" class="tele-inline-count" data-card-count="${t.server_id === 'local' ? 'local-cpu' : t.server_id === 'cpu' ? 'cpu-server' : 'cpu'}" min="1" max="200" value="${t.server_id === 'local' ? 4 : t.server_id === 'cpu' ? 24 : 6}" aria-label="CPU 派发数量" />
+                    <button type="button" class="experiment-button experiment-primary" data-quick-dispatch="${t.server_id === 'local' ? 'local-cpu' : t.server_id === 'cpu' ? 'cpu-server' : 'cpu'}" ${busy ? 'disabled' : ''}>派发 ${esc(shortBatch)} 到此 CPU</button>
                   </div>
                   <div class="tele-tmux-list">
-                    <span>活跃 tmux：</span>
-                    ${t.cpu.tmux_sessions.length ? t.cpu.tmux_sessions.map((s) => `<code class="tele-tmux-chip" data-v15="${String(/^v1[4567]/.test(s))}">${esc(s)}</code>`).join('') : '<small>无</small>'}
+                    <span>${t.server_id === 'local' ? '活跃本机会话：' : '活跃 tmux：'}</span>
+                    ${t.cpu.tmux_sessions.length ? t.cpu.tmux_sessions.map((s) => t.server_id === 'local'
+                      ? `<code class="tele-tmux-chip" data-v15="true">${esc(s)}</code> <button type="button" class="experiment-button" data-stop-local-session="${esc(s)}" ${busy ? 'disabled' : ''}>停止</button>`
+                      : `<code class="tele-tmux-chip" data-v15="${String(/^v(1[4-9]|2[01])/.test(s))}">${esc(s)}</code>`).join('') : '<small>无</small>'}
                   </div>
                 </div>
               </div>
@@ -941,6 +960,8 @@ export function createDistributedBoard(
                     ${gpuChips}
                     <button type="button" class="tele-card-chip" data-pick-target="cpu" aria-pressed="${String(selectedTargets.has('cpu'))}">GPU服 CPU${t && t.server_id === 'gpu' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
                     <button type="button" class="tele-card-chip" data-pick-target="cpu-server" aria-pressed="${String(selectedTargets.has('cpu-server'))}">256核独立 CPU服${t && t.server_id === 'cpu' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
+                    <button type="button" class="tele-card-chip" data-pick-target="local-gpu" aria-pressed="${String(selectedTargets.has('local-gpu'))}">本机 GPU (RTX 4070)</button>
+                    <button type="button" class="tele-card-chip" data-pick-target="local-cpu" aria-pressed="${String(selectedTargets.has('local-cpu'))}">本机 CPU${t && t.server_id === 'local' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
                   </div>
                 </div>
                 <div class="tele-mode-footer">
@@ -1025,8 +1046,8 @@ export function createDistributedBoard(
           <span>执行节点：<strong>${esc(arm.host_id ?? '等待认领')}</strong></span>
           <span>队列方向：<strong>${dirLabel}</strong></span>
           <span>绑定设备：<strong>${arm.gpu !== null ? `GPU ${arm.gpu}` : 'CPU'}</strong></span>
-          <span>${batch === 'v17_custom_formations' || batch === 'v16_pymarl_baselines' || batch === 'v15_anneal_eval' || batch === 'v14_dyim_v3' ? '局数进度' : '步数进度'}：<strong>${arm.steps.toLocaleString()} / ${arm.target_steps.toLocaleString()}</strong></span>
-          <span>All-9 胜率：<strong>${arm.all9_win_rate !== null ? `${arm.all9_win_rate.toFixed(2)}%` : '—'}</strong></span>
+          <span>${batch === 'v21_locked_pk' ? '对局进度' : (batch === 'v20_gentle_anneal' || batch === 'v19_fixed_capacity' || batch === 'v18_codebook_ops_ablation' || batch === 'v17_custom_formations' || batch === 'v16_pymarl_baselines' || batch === 'v15_anneal_eval' || batch === 'v14_dyim_v3' ? '局数进度' : '步数进度')}：<strong>${arm.steps.toLocaleString()} / ${arm.target_steps.toLocaleString()}</strong></span>
+          <span>${batch === 'v21_locked_pk' ? '榜首均胜率' : 'All-9 胜率'}：<strong>${arm.all9_win_rate !== null ? `${arm.all9_win_rate.toFixed(2)}%` : '—'}</strong></span>
           <span>耗时：<strong>${arm.wall_seconds !== null ? `${arm.wall_seconds.toFixed(1)}s` : '—'}</strong></span>
         </div>
         ${arm.error ? `<pre class="dist-error-log">${esc(arm.error)}</pre>` : ''}
@@ -1125,6 +1146,10 @@ export function createDistributedBoard(
         </div>
         <div class="experiment-server-tools">
           <select class="dist-select" id="dist-batch-select" aria-label="选择实验批次">
+            <option value="v21_locked_pk" ${batch === 'v21_locked_pk' ? 'selected' : ''}>v21 双主线锁定冻结 PK：SMAC Sym-7 [P0 5×5 + P1 14×14] + MM-6 [P2 7×7]（${batch === 'v21_locked_pk' ? total : 60} 擂台 · 13 场景 · 44,856 局）</option>
+            <option value="v20_gentle_anneal" ${batch === 'v20_gentle_anneal' ? 'selected' : ''}>v20 温和退火补测：T=0.40 四档温度全谱（${batch === 'v20_gentle_anneal' ? total : 15} arms · 本机/远端可管理）</option>
+            <option value="v19_fixed_capacity" ${batch === 'v19_fixed_capacity' ? 'selected' : ''}>v19 固定码本容量扫频：K∈{16,32,48} 静态对照（${batch === 'v19_fixed_capacity' ? total : 18} arms · 本机/远端可管理）</option>
+            <option value="v18_codebook_ops_ablation" ${batch === 'v18_codebook_ops_ablation' ? 'selected' : ''}>v18 动态码本单算子消融：Split / Merge / Prune（${batch === 'v18_codebook_ops_ablation' ? total : 30} arms · 本机/远端可管理）</option>
             <option value="v17_custom_formations" ${batch === 'v17_custom_formations' ? 'selected' : ''}>v17 先导验证 + 自定义镜像/随机站位：P0 51先导 → P1 432 [DyIM-egate/MAPPO/QMIX] → 剩≤5%解锁 P2 576（${batch === 'v17_custom_formations' ? total : 1059} arms · 34 场景）</option>
             <option value="v16_pymarl_baselines" ${batch === 'v16_pymarl_baselines' ? 'selected' : ''}>v16 PyMARL 多基准对比：VDN / IQL / QTRAN / COMA（${batch === 'v16_pymarl_baselines' ? total : 384} arms · 19 场景）</option>
             <option value="v15_anneal_eval" ${batch === 'v15_anneal_eval' ? 'selected' : ''}>v15 末段三层退火 + 每500局冻结评估（续训自 v14 · ${batch === 'v15_anneal_eval' ? total : 597} arms）</option>
@@ -1135,7 +1160,7 @@ export function createDistributedBoard(
             <option value="v10_all13" ${batch === 'v10_all13' ? 'selected' : ''}>v10 初版验证（3 种子 × 8k 步 · 444 arms）</option>
           </select>
           ${blocked > 0 ? `<button type="button" class="experiment-button dist-repair-btn" id="dist-repair-blocked-btn" ${busy ? 'disabled' : ''}>一键按报错修复并入队 (${blocked})</button>` : ''}
-          ${isSyncableBatch(batch) ? `<button type="button" class="experiment-button experiment-primary" id="dist-sync-cpu-btn" ${busy ? 'disabled' : ''}>${batch === 'v17_custom_formations' || batch === 'v16_pymarl_baselines' || batch === 'v15_anneal_eval' || batch === 'v14_dyim_v3' ? '同步 GPU/CPU 进度' : '同步 CPU 进度'}</button>` : ''}
+          ${isSyncableBatch(batch) ? `<button type="button" class="experiment-button experiment-primary" id="dist-sync-cpu-btn" ${busy ? 'disabled' : ''}>${batch === 'v21_locked_pk' || batch === 'v20_gentle_anneal' || batch === 'v19_fixed_capacity' || batch === 'v18_codebook_ops_ablation' || batch === 'v17_custom_formations' || batch === 'v16_pymarl_baselines' || batch === 'v15_anneal_eval' || batch === 'v14_dyim_v3' ? '同步 GPU/CPU 进度' : '同步 CPU 进度'}</button>` : ''}
           <button type="button" class="experiment-button" id="dist-refresh-btn" ${busy ? 'disabled' : ''}>刷新进度</button>
           <a class="experiment-button" href="${isSyncableBatch(batch) ? '/experiment-panels/dyim-chrl-v2/' : '/experiment-panels/hrl-imcbs-state-encoding/?batch=sc2ba-migration-20261125&version=sc2ba-v10-all13-matrix-v1'}" target="_blank" rel="noopener">${isSyncableBatch(batch) ? '查看 DyIM-CHRL v2 面板 ↗' : '查看 v10/v11 曲线面板 ↗'}</a>
         </div>
@@ -1549,8 +1574,31 @@ export function createDistributedBoard(
     bindPerfMonitorHover(section);
     section.querySelectorAll<HTMLButtonElement>('[data-tele-srv]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const srv = btn.dataset.teleSrv === 'cpu' ? 'cpu' : 'gpu';
+        const raw = btn.dataset.teleSrv;
+        const srv: 'gpu' | 'cpu' | 'local' = raw === 'local' ? 'local' : raw === 'cpu' ? 'cpu' : 'gpu';
         if (srv !== teleServer || !telemetry) void loadTelemetry(srv, 'manual');
+      });
+    });
+    section.querySelectorAll<HTMLButtonElement>('[data-stop-local-session]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const sess = btn.dataset.stopLocalSession || '';
+        if (!sess || busy) return;
+        busy = true;
+        statusError = false;
+        statusMessage = `正在停止本机会话 ${sess}…`;
+        render();
+        try {
+          const res = await apiPost({ action: 'local-stop-session', session: sess });
+          if (res.telemetry) telemetry = res.telemetry as ServerLiveTelemetry;
+          if (res.perf_history) perfHistory = res.perf_history as ServerPerfHistoryPayload;
+          statusMessage = `已停止本机会话：${String(res.stopped ?? sess)}。`;
+        } catch (err) {
+          statusError = true;
+          statusMessage = err instanceof Error ? err.message : '停止本机会话失败。';
+        } finally {
+          busy = false;
+          if (!signal.aborted) render();
+        }
       });
     });
     section.querySelector('#tele-refresh-btn')?.addEventListener('click', () => {
