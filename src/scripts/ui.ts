@@ -1,12 +1,11 @@
-import { CatController } from './cat-controller';
 import { Interior } from './interior';
+import type { StreetFocus } from './city-game';
 import { RecordStore } from './record-store';
 import { setupCopyLinks, setPageQuery } from './copy-link';
 import { openCity } from './city-opening';
 import { constructionLabels, entryScene, parseSceneHash, sceneHash, type CityRecord, type ConstructionStage, type ScenePath } from '../data/interiors';
 import { readingBuildingHref } from '../data/building-addresses';
 import { districtLabels, type CityDistrict, type PlaceId } from '../data/world';
-import { sites } from '../lib/city-layout';
 
 const root = document.documentElement;
 const body = document.body;
@@ -15,7 +14,11 @@ const exterior = document.querySelector<HTMLElement>('#city-exterior');
 const homeMenu = document.querySelector<HTMLElement>('#home-menu');
 const menuHome = () => root.dataset.homeView === 'menu';
 const stage = document.querySelector<HTMLElement>('#city-interior');
-const scene = document.querySelector<SVGSVGElement>('#city-scene');
+const scene = document.querySelector<HTMLElement>('#city-scene');
+const gameField = scene?.querySelector<HTMLElement>('#city-game');
+const minimap = scene?.querySelector<HTMLCanvasElement>('#street-minimap') ?? null;
+const mapToggle = document.querySelector<HTMLButtonElement>('#street-map-mode');
+const entrance = document.querySelector<HTMLButtonElement>('#inspect-location');
 const events = new AbortController();
 const options = { signal: events.signal };
 const menu = document.querySelector<HTMLDialogElement>('#directory-dialog');
@@ -25,12 +28,10 @@ const sidebarToggle = document.querySelector<HTMLButtonElement>('#module-toggle'
 const scrim = document.querySelector<HTMLButtonElement>('#sidebar-scrim');
 const retry = document.querySelector<HTMLButtonElement>('#retry-visit');
 const fallback = document.querySelector<HTMLAnchorElement>('#journey-fallback');
-const buildings = [...document.querySelectorAll<SVGAElement>('[data-building]')];
+const buildings = [...document.querySelectorAll<HTMLAnchorElement>('#city-scene [data-building]')];
 const reducePreference = matchMedia('(prefers-reduced-motion: reduce)');
 const reduced = () => root.dataset.motion === 'reduced' || reducePreference.matches;
 
-const catElement = document.querySelector<SVGGElement>('#city-cat');
-const cat = catElement ? new CatController(catElement, reduced) : null;
 const interior = stage ? new Interior(stage, reduced, (path) => {
   if (returnTransition) return;
   const hash = sceneHash(path);
@@ -39,13 +40,18 @@ const interior = stage ? new Interior(stage, reduced, (path) => {
 let storage: Storage | null = null;
 try { storage = sessionStorage; } catch {}
 const store = new RecordStore(city?.dataset.recordVersion ?? '', { storage, live: import.meta.env.DEV });
-let selectedId: PlaceId = 'about';
+let selectedId: PlaceId = 'dispatch';
+let streetFocus: StreetFocus = { id: selectedId, nearby: true, walking: false };
+let returnSite: PlaceId | undefined;
 let serial = 0;
 let journey: AbortController | null = null;
 let returnTransition: ViewTransition | null = null;
 let lastTrigger: Element | null = null;
 let menuTrigger: HTMLElement | null = null;
 let toastTimer: ReturnType<typeof setTimeout>;
+let cityGame: Awaited<ReturnType<typeof import('./city-game').mountCityGame>> | undefined;
+let gameLoading = false;
+let gameUnavailable = false;
 let requestedOverlay = new URLSearchParams(location.search).get('overlay');
 const sceneQuery = { view: null, month: null, period: null, from: null, to: null, directions: null, focus: null, skills: null, skill: null, skillId: null, repository: null, experiment: null, gitRange: null, roadmap: null };
 
@@ -71,35 +77,99 @@ function status(state: string, message: string, detail: string) {
     fallback.hidden = state !== 'error';
     fallback.href = readingBuildingHref(selectedId);
   }
+  updateEntrance();
 }
 function selectBuilding(id: PlaceId) {
   const building = buildings.find((item) => item.dataset.building === id);
   if (!building) return;
   selectedId = id;
   setText('selected-name', building.dataset.name ?? '');
-  setText('selected-number', building.dataset.number + ' / ' + buildings.length);
   setText('selected-summary', building.dataset.summary ?? '');
-  setText('selected-district', (districtLabels[building.dataset.district as CityDistrict] ?? '').toUpperCase());
+  setText('selected-district', building.dataset.district === 'neutral' ? 'Planning'
+    : districtLabels[building.dataset.district as CityDistrict] ?? '');
   setText('selected-stage', constructionLabels[building.dataset.stage as ConstructionStage] ?? constructionLabels.planned);
-  document.querySelectorAll<HTMLElement | SVGAElement>('[data-visit]').forEach((element) => {
+  markBuilding(id);
+}
+function markBuilding(id?: PlaceId) {
+  document.querySelectorAll<HTMLElement>('[data-visit]').forEach((element) => {
     const active = element.dataset.visit === id;
     element.classList.toggle('is-selected', active);
     if (active) element.setAttribute('aria-current', 'location');
     else element.removeAttribute('aria-current');
   });
-  document.querySelectorAll<HTMLElement>('[data-compass]').forEach((element) => element.classList.toggle('is-selected', element.dataset.compass === id));
 }
-function clearDoors() {
-  buildings.forEach((building) => building.classList.remove('is-destination', 'is-entered'));
+function updateEntrance() {
+  if (!city || !entrance) return;
+  city.dataset.nearby = String(streetFocus.nearby);
+  const loading = city.dataset.journey === 'loading';
+  entrance.disabled = loading || (!!cityGame && !streetFocus.id);
+  setText('street-action', loading ? '进入中…' : !streetFocus.id ? '靠近或点击建筑'
+    : '进入建筑');
+}
+function showStreetFocus(focus: StreetFocus) {
+  streetFocus = focus;
+  if (journey || city?.dataset.view !== 'city') return;
+  if (focus.id) selectBuilding(focus.id);
+  else {
+    markBuilding();
+    setText('selected-name', 'City streets');
+    setText('selected-stage', '');
+    setText('selected-district', 'On foot');
+    setText('selected-summary', '双击街道可闪现，靠近建筑按 F 或直接鼠标点击建筑进入。');
+  }
+  if (city.dataset.journey !== 'loading') status('idle', '', '');
+  else updateEntrance();
+}
+function prefetchBuilding(id: PlaceId) {
+  if (!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) store.prefetch(id);
+}
+const visibleStreet = () => !menuHome() && city?.dataset.view === 'city';
+function syncCityRenderer() {
+  cityGame?.setActive(visibleStreet());
+  if (!visibleStreet() || !scene || !gameField || cityGame || gameLoading || gameUnavailable) return;
+  gameLoading = true;
+  scene.dataset.renderer = 'starting';
+  void import('./city-game').then(({ mountCityGame }) => {
+    if (!visibleStreet() || events.signal.aborted) return;
+    const places = buildings.map(({ dataset }) => ({ id: dataset.building as PlaceId,
+      name: dataset.name ?? '', stage: dataset.stage as ConstructionStage }));
+    return mountCityGame(gameField, minimap, places, {
+      enabled: () => visibleStreet() && !journey && !city?.inert && !exterior?.inert && body.dataset.sidebar !== 'open'
+        && !root.hasAttribute('data-city-opening') && !root.hasAttribute('data-city-return') && !document.querySelector('dialog[open]'),
+      still: () => reduced() || body.dataset.paused === 'true' || root.hasAttribute('data-city-return'),
+      focus: showStreetFocus,
+      overview: (open) => {
+        scene.dataset.overview = String(open);
+        mapToggle?.setAttribute('aria-pressed', String(open));
+      },
+      enter: visitBuilding,
+      prefetch: prefetchBuilding,
+    }, events.signal);
+  }).then((runtime) => {
+    if (!runtime || events.signal.aborted) return;
+    cityGame = runtime;
+    scene.dataset.renderer = 'phaser';
+    scene.querySelector('.street-fallback')?.setAttribute('aria-label', 'Enter a building');
+    if (mapToggle) mapToggle.hidden = true;
+    runtime.setActive(visibleStreet());
+    if (returnSite) runtime.returnTo(returnSite);
+    updateEntrance();
+  }).catch((error: unknown) => {
+    if (events.signal.aborted) return;
+    gameUnavailable = visibleStreet();
+    if (import.meta.env.DEV && gameUnavailable) console.warn('The game scene is unavailable.', error);
+  }).finally(() => {
+    if (!cityGame) delete scene.dataset.renderer;
+    gameLoading = false;
+  });
 }
 function cancelJourney(message = 'Back on the street.') {
   serial++;
   journey?.abort();
   journey = null;
   if (!interior?.path && parsePath()) resetAddress();
-  cat?.cancel();
-  clearDoors();
-  status('idle', message, 'Choose another building.');
+  cityGame?.cancelWalk();
+  status('idle', message, '');
 }
 function setSidebar(open: boolean) {
   if (!sidebar) return;
@@ -123,10 +193,15 @@ function setView(view: 'city' | 'interior') {
   if (homeMenu) homeMenu.inert = inside;
   stage.inert = !inside;
   stage.setAttribute('aria-hidden', String(!inside));
+  syncCityRenderer();
 }
 function finishReturn(focus: boolean) {
+  returnSite = interior?.building?.id;
   interior?.clear();
-  void cat?.leave();
+  if (returnSite) {
+    if (cityGame) cityGame.returnTo(returnSite);
+    else showStreetFocus({ id: returnSite, nearby: true, walking: false });
+  }
   if (focus) {
     const trigger = lastTrigger;
     if ((trigger instanceof HTMLElement || trigger instanceof SVGElement) && trigger.isConnected
@@ -155,8 +230,7 @@ function returnToCity(focus = true, clearAddress = false) {
     root.dataset.cityReturn = '';
     if (clearAddress && location.href === address) resetAddress();
     setView('city');
-    status('idle', 'Back on the street.', 'Choose another building.');
-    clearDoors();
+    status('idle', '', '');
   };
   if (!focus || menuHome() || reduced() || !document.startViewTransition || document.visibilityState !== 'visible') {
     showStreet();
@@ -195,15 +269,13 @@ function renderInside(building: CityRecord, path: ScenePath, focus = true) {
   restoreOverlay();
 }
 function visitBuilding(id: string, refresh = false) {
-  const site = sites.find((item) => item.id === id);
   if (!refresh && id !== interior?.building?.id) setPageQuery({ ...sceneQuery, overlay: null });
-  if (site) void visit(entryScene(site.id), refresh);
+  if (buildings.some((item) => item.dataset.building === id)) void visit(entryScene(id as PlaceId), refresh);
 }
 
 async function visit(path: ScenePath, refresh = false, fromAddress = false) {
-  const site = sites.find((item) => item.id === path.building);
   const building = buildings.find((item) => item.dataset.building === path.building);
-  if (!city || !site || !building || !cat || !interior) return;
+  if (!city || !building || !interior) return;
   cancelReturnTransition();
   if (interior.building?.id === path.building && !refresh) {
     menu?.close();
@@ -215,42 +287,27 @@ async function visit(path: ScenePath, refresh = false, fromAddress = false) {
   if (interior.building) returnToCity(false);
   const ticket = ++serial;
   journey?.abort();
-  cat.cancel();
+  cityGame?.cancelWalk();
   journey = new AbortController();
   const signal = journey.signal;
   const current = () => ticket === serial && !signal.aborted && !events.signal.aborted;
   const direct = menuHome();
   lastTrigger = document.activeElement;
   selectBuilding(path.building);
-  clearDoors();
-  building.classList.add('is-destination');
-  status('travelling', 'On my way.', building.dataset.name + ' is up ahead.');
+  status('loading', 'Opening ' + building.dataset.name + '…', '');
   menu?.close();
   setSidebar(false);
-  let settled = false;
-  const load = store.load(path.building, refresh)
-    .then((result) => { settled = true; return result; })
-    .catch((error: unknown) => {
-      settled = true;
-      if (import.meta.env.DEV) console.warn('Building request failed.', error);
-      return null;
-    });
-  const walk = (direct ? Promise.resolve(true) : cat.travelTo(site, signal)).then((arrived) => {
-    if (arrived && current() && !settled) status('waiting', 'Waiting at the door.', 'The building will open when its contents are ready.');
-    return arrived;
+  const result = await store.load(path.building, refresh).catch((error: unknown) => {
+    if (import.meta.env.DEV) console.warn('Building request failed.', error);
+    return null;
   });
-  const [arrived, result] = await Promise.all([walk, load]);
-  if (!current() || !arrived) return;
+  if (!current()) return;
+  journey = null;
   if (!result?.record || (result.record.layout !== 'board' && !result.record.floors?.length)) {
     status('error', 'This building is unavailable.', 'Try again, or use the text index.');
     if (direct) notify('This building is unavailable. Try the text index.');
     return;
   }
-  status('entering', 'Come in.', 'The light is on.');
-  const entered = direct || await cat.enter(site, signal);
-  if (!current() || !entered) return;
-  journey = null;
-  building.classList.add('is-entered');
   city.dataset.loadSource = result.source;
   status('inside', 'Inside ' + result.record.name + '.', '');
   if (!fromAddress) history.pushState(null, '', sceneHash(path));
@@ -261,11 +318,13 @@ for (const link of document.querySelectorAll<HTMLElement | SVGAElement>('[data-v
   link.addEventListener('click', (event) => {
     if (event instanceof MouseEvent && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0)) return;
     event.preventDefault();
+    if (cityGame && link.dataset.building) {
+      cityGame.walkTo(link.dataset.building as PlaceId);
+      return;
+    }
     visitBuilding(link.dataset.visit ?? 'about');
   }, options);
-  const prefetch = () => {
-    if (!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) store.prefetch(link.dataset.visit ?? 'about');
-  };
+  const prefetch = () => prefetchBuilding((link.dataset.visit ?? 'about') as PlaceId);
   link.addEventListener('pointerenter', prefetch, options);
   link.addEventListener('focus', prefetch, options);
 }
@@ -273,7 +332,13 @@ sidebarToggle?.addEventListener('click', () => setSidebar(body.dataset.sidebar !
 for (const selector of ['#close-module-sidebar', '#sidebar-scrim']) {
   document.querySelector(selector)?.addEventListener('click', () => { setSidebar(false); sidebarToggle?.focus(); }, options);
 }
-document.querySelector('#inspect-location')?.addEventListener('click', () => visitBuilding(selectedId), options);
+function interactWithStreet() {
+  if (journey) return;
+  if (cityGame) cityGame.interact();
+  else visitBuilding(selectedId);
+}
+entrance?.addEventListener('click', interactWithStreet, options);
+mapToggle?.addEventListener('click', () => cityGame?.toggleMap(), options);
 retry?.addEventListener('click', () => {
   const path = parsePath();
   if (path && path.building === selectedId) void visit(path, true, true);
@@ -316,7 +381,7 @@ refreshButton?.addEventListener('click', async () => {
 function openMenu(trigger?: HTMLElement) {
   if (!menu || menu.open) return;
   if (fontPanel?.open) fontPanel.close();
-  if (city && ['travelling', 'waiting', 'entering', 'error'].includes(city.dataset.journey ?? '')) cancelJourney('The walk can wait.');
+  if (city && ['loading', 'error'].includes(city.dataset.journey ?? '')) cancelJourney('Back on the street.');
   setSidebar(false);
   menuTrigger = trigger ?? document.activeElement as HTMLElement | null;
   body.dataset.paused = 'true';
@@ -357,6 +422,7 @@ const homeChoices = [...document.querySelectorAll<HTMLInputElement>('[name="home
 function syncHomeView() {
   for (const choice of homeChoices) choice.checked = choice.value === (menuHome() ? 'menu' : 'game');
   city?.setAttribute('aria-labelledby', menuHome() ? 'home-menu-title' : 'world-title');
+  syncCityRenderer();
 }
 for (const choice of homeChoices) choice.addEventListener('change', () => {
   if (!choice.checked) return;
@@ -438,14 +504,6 @@ fontPanel?.addEventListener('close', () => {
 }, options);
 
 if (city) {
-  const map = scene?.parentElement;
-  const smallMap = matchMedia('(max-width: 720px), (max-height: 550px) and (pointer: coarse)');
-  const centerMap = () => {
-    if (map) map.scrollLeft = smallMap.matches ? (map.scrollWidth - map.clientWidth) / 2 : 0;
-  };
-  const firstMapFrame = requestAnimationFrame(centerMap);
-  smallMap.addEventListener('change', centerMap, options);
-  events.signal.addEventListener('abort', () => cancelAnimationFrame(firstMapFrame), { once: true });
   const syncHash = () => {
     const path = parsePath();
     if (path) void visit(path, false, true);
@@ -487,34 +545,27 @@ if (city) {
     }
     if (key === 'escape') {
       event.preventDefault();
-      if (['travelling', 'waiting', 'entering', 'error'].includes(city.dataset.journey ?? '')) {
+      if (['loading', 'error'].includes(city.dataset.journey ?? '')) {
         cancelJourney('Route cancelled.');
-      } else {
+      } else if (!cityGame?.cancelWalk()) {
         openMenu();
       }
     } else if (menuHome()) return;
     else if (key === 'm') {
       event.preventDefault();
       setSidebar(true);
-    } else if (['arrowright', 'arrowleft', 'd', 'a'].includes(key)) {
+    } else if (key === 'f' || key === 'e' || (key === 'enter' && event.target === scene)) {
       event.preventDefault();
-      if (journey) cancelJourney();
-      const index = sites.findIndex((item) => item.id === selectedId);
-      const next = sites[(index + (key === 'arrowright' || key === 'd' ? 1 : -1) + sites.length) % sites.length];
-      selectBuilding(next.id);
-      store.prefetch(next.id);
-    } else if (key === 'e' || key === 'enter' && event.target === scene) {
-      event.preventDefault();
-      visitBuilding(selectedId);
+      interactWithStreet();
     }
   }, options);
 }
 
 if (import.meta.hot) import.meta.hot.dispose(() => {
+  if (scene) delete scene.dataset.renderer;
   events.abort();
   cancelReturnTransition();
   journey?.abort();
-  cat?.destroy();
   interior?.clear();
   clearTimeout(toastTimer);
 });

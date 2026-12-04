@@ -4,6 +4,7 @@ import { element } from '../scripts/render-record';
 import { setPageQuery } from '../scripts/copy-link';
 import type { ActivityReport, SkillDocument, WorkshopState } from './skill-types';
 import { drawActivity } from './skills-activity-ui';
+import { mountSkillsOrganizer } from './skills-organizer-ui';
 
 const endpoint = '/studio/skills.json';
 const template = '---\nname: my-skill\ndescription: Describe when the agent should use this skill.\n---\n\n# My skill\n\n';
@@ -22,7 +23,8 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   panel.innerHTML = `
     <div class="workshop-nav">
       <div class="workshop-tabs">
-        <button type="button" data-panel="library" aria-pressed="true">Library</button>
+        <button type="button" data-panel="tasks" aria-pressed="true">Tasks</button>
+        <button type="button" data-panel="library" aria-pressed="false">Library</button>
         <button type="button" data-panel="activity" aria-pressed="false">Activity</button>
       </div>
       <div class="workshop-agent-bar">
@@ -35,7 +37,8 @@ export function mountSkillsWorkshop(view: HTMLElement) {
       </div>
     </div>
     <p class="workshop-status" role="status">Loading local skills…</p>
-    <section class="workshop-library">
+    <section class="workshop-tasks"></section>
+    <section class="workshop-library" hidden>
       <div class="workshop-catalogue">
         <div class="workshop-tools">
           <label class="sr-only" for="skill-search">Search skills</label>
@@ -64,6 +67,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     </section>`;
   view.append(panel);
   const library = panel.querySelector<HTMLElement>('.workshop-library')!;
+  const tasks = panel.querySelector<HTMLElement>('.workshop-tasks')!;
   const activity = panel.querySelector<HTMLElement>('.workshop-activity')!;
   const report = panel.querySelector<HTMLElement>('.workshop-report')!;
   const status = panel.querySelector<HTMLElement>('.workshop-status')!;
@@ -77,7 +81,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   const newButton = panel.querySelector<HTMLButtonElement>('[data-new-skill]')!;
   const syncButton = panel.querySelector<HTMLButtonElement>('[data-sync]')!;
   const initialParams = new URLSearchParams(location.search);
-  let agentFilter: AgentFilter = parseAgentFilter(initialParams.get('agent'));
+  let agentFilter: AgentFilter = initialParams.has('agent') ? parseAgentFilter(initialParams.get('agent')) : 'codex';
   let state: WorkshopState | null = null;
   let selected: SkillDocument | null = null;
   let selection = 0;
@@ -87,6 +91,17 @@ export function mountSkillsWorkshop(view: HTMLElement) {
   let page = 1;
   const lifetime = new AbortController();
   const send = <T>(query = '', body?: Record<string, unknown>) => request<T>(query, body, lifetime.signal);
+  const organizer = mountSkillsOrganizer(tasks, {
+    send,
+    agent: () => agentFilter,
+    openFile(id) {
+      const file = state?.skills.find((item) => item.id === id);
+      if (file && agentFilter !== 'all' && !file.agents?.includes(agentFilter)) { agentFilter = 'all'; updateAgentButtons(); }
+      tab('library');
+      void selectSkill(id);
+    },
+    openActivity(id) { skillFilter = id; page = 1; tab('activity'); },
+  });
 
   function say(message: string, error = false) {
     if (!view.isConnected || lifetime.signal.aborted) return;
@@ -123,19 +138,21 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     if (!matching.length) list.append(element('p', 'skills-muted workshop-no-results', 'No matching skills.'));
   }
 
-  function tab(which: 'library' | 'activity') {
+  function tab(which: 'tasks' | 'library' | 'activity') {
     library.hidden = which !== 'library';
     activity.hidden = which !== 'activity';
+    tasks.hidden = which !== 'tasks';
     for (const button of panel.querySelectorAll<HTMLButtonElement>('.workshop-tabs [data-panel]')) {
       button.setAttribute('aria-pressed', String(button.dataset.panel === which));
     }
     setPageQuery({
-      skills: which === 'activity' ? 'activity' : null,
+      skills: which,
       skill: null,
       skillId: which === 'library' ? selected?.id ?? null : null,
-      agent: agentFilter === 'all' ? null : agentFilter,
+      agent: agentFilter,
     });
     if (which === 'activity') refreshActivity();
+    if (which === 'tasks') void organizer.load();
   }
 
   function activityQuery() {
@@ -271,7 +288,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
       const { skill } = await send<{ skill: SkillDocument }>('?id=' + encodeURIComponent(id));
       if (!view.isConnected || lifetime.signal.aborted || ticket !== selection) return;
       selected = skill;
-      setPageQuery({ skills: null, skill: null, skillId: skill.id, agent: agentFilter === 'all' ? null : agentFilter });
+      setPageQuery({ skills: 'library', skill: null, skillId: skill.id, agent: agentFilter });
       renderEditor(skill);
       renderList();
       say(skill.valid ? skill.scope + ' skill loaded.' : 'This SKILL.md needs valid front matter.');
@@ -280,6 +297,7 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     }
   }
 
+  panel.querySelector('[data-panel="tasks"]')?.addEventListener('click', () => tab('tasks'));
   panel.querySelector('[data-panel="library"]')?.addEventListener('click', () => tab('library'));
   panel.querySelector('[data-panel="activity"]')?.addEventListener('click', () => tab('activity'));
   for (const button of panel.querySelectorAll<HTMLButtonElement>('.workshop-agents [data-agent]')) {
@@ -290,8 +308,9 @@ export function mountSkillsWorkshop(view: HTMLElement) {
       skillFilter = '';
       page = 1;
       updateAgentButtons();
-      setPageQuery({ agent: agentFilter === 'all' ? null : agentFilter });
+      setPageQuery({ agent: agentFilter });
       renderList();
+      organizer.render();
       if (!activity.hidden) refreshActivity();
       else if (state) say(visibleSkills().length + ' matching local skill files');
     });
@@ -319,15 +338,18 @@ export function mountSkillsWorkshop(view: HTMLElement) {
     const requestedId = params.get('skillId');
     const match = state.skills.find((skill) => skill.id === requestedId || requested && !skill.archived && skill.name === requested);
     if (match) {
+      tab('library');
       search.value = match.name;
       void selectSkill(match.id);
     } else {
       say(visibleSkills().length + ' local skill files');
       if (params.get('skills') === 'activity') tab('activity');
+      else if (params.get('skills') === 'library') tab('library');
+      else tab('tasks');
     }
   }).catch((error: unknown) => say(error instanceof Error ? error.message : 'Unable to load the local library.', true));
   const timer = setInterval(() => {
     if (!activity.hidden && !saving && document.visibilityState === 'visible' && !report.contains(document.activeElement)) refreshActivity();
   }, 15_000);
-  return () => { clearInterval(timer); lifetime.abort(); };
+  return () => { clearInterval(timer); organizer.dispose(); lifetime.abort(); };
 }

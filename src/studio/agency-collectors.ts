@@ -10,7 +10,8 @@ import { syncXunji, trainingConnected } from './dispatch-xunji.ts';
 import { needsCommitHistoryCache, syncRepositoryCommitHistories } from './github-commit-history.ts';
 import { readGitHubCalendar, savedGitHubCalendar } from './github-contributions.ts';
 import { watchBackgroundRefresh } from './refresh-control.ts';
-import { startExperimentBackground } from './experiment-console.ts';
+import { refreshExperimentConsole, startExperimentBackground } from './experiment-console.ts';
+import { probeExcludedServersScheduled } from './experiment-recovery-probe.ts';
 import { startNetworkCollector } from './network-collector.ts';
 
 export function startAgencyCollectors(onError?: (service: RefreshService) => void) {
@@ -27,6 +28,9 @@ export function startAgencyCollectors(onError?: (service: RefreshService) => voi
     'codex-skills': () => syncActivity(),
     'antigravity-sessions': () => syncDispatchAntigravity(readCurrentPeriod(), true),
     'antigravity-skills': () => syncAntigravitySkillActivity(),
+    'experiment-recovery-probe': () => probeExcludedServersScheduled({
+      onRestored: (ids) => refreshExperimentConsole(ids, 'cold'),
+    }),
   };
   const initial: Partial<Record<RefreshService, () => boolean>> = {
     'github-calendar': () => !savedGitHubCalendar(), 'github-repositories': needsRegisteredRepositoryCheck, 'github-commits': needsCommitHistoryCache,

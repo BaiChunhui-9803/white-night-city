@@ -1,7 +1,7 @@
 import type { APIContext, APIRoute } from 'astro';
 import {
   archiveExperiment, changeDispatchRequest, controlExperiment, dispatchPlannedExperiment, ExperimentConsoleError,
-  linkExperiment, organizeExperiments, readExperimentBoard, restoreExperiment, submitExperiment, validateExperimentProject, validateExperimentSubmission,
+  linkExperiment, organizeExperiments, probeServerRecovery, readExperimentBoard, restoreExperiment, submitExperiment, validateExperimentProject, validateExperimentSubmission,
 } from './experiment-console';
 import {
   dispatchGlobalManualBatch,
@@ -24,6 +24,7 @@ import {
 } from './experiment-distributed-store';
 import { readServerPerfHistory } from './experiment-perf-store';
 import { experimentServerId } from './experiment-console-config';
+import { isServerSkipped, readServerFilter, readSkippedServerIds, saveSkippedServerIds, setServerSkipped } from './experiment-server-filter';
 import { codexExperimentConversations } from './dispatch-db';
 import { registeredServerPassword, saveRegisteredServer, setDispatchOrder } from './experiment-server-management';
 
@@ -65,11 +66,15 @@ export const GET: APIRoute = async (context) => {
     }
     if (view === 'v15-telemetry') {
       const srvRaw = context.url.searchParams.get('server');
-      const srv = srvRaw === 'local' ? 'local' : srvRaw === 'cpu' ? 'cpu' : 'gpu';
+      const defaultSrv: 'gpu' | 'cpu' | 'local' = !isServerSkipped('gpu') ? 'gpu' : !isServerSkipped('cpu') ? 'cpu' : 'local';
+      const srv = srvRaw === 'local' ? 'local' : srvRaw === 'cpu' ? 'cpu' : srvRaw === 'gpu' ? 'gpu' : defaultSrv;
       const srcRaw = context.url.searchParams.get('source');
       const source = srcRaw === 'manual' ? 'manual' : srcRaw === 'cold' ? 'cold' : 'hot';
       const hours = Number(context.url.searchParams.get('hours') ?? 12);
       return json({ ok: true, ...(await probeServerLiveTelemetry(srv, undefined, source, hours)) });
+    }
+    if (view === 'server-filter') {
+      return json({ ok: true, ...readServerFilter() });
     }
     if (view === 'perf-history') {
       const srvRaw = context.url.searchParams.get('server');
@@ -97,6 +102,27 @@ export const POST: APIRoute = async (context) => {
     const isDistributedAction = action.startsWith('gpu-') || action.startsWith('distributed-') || action.startsWith('v15-') || action.startsWith('global-') || action.startsWith('local-');
     if (!isDistributedAction && body.length > 8000) return json({ error: 'The request is too large.' }, 413);
 
+    if (action === 'probe-recovery') {
+      const targetId = identifier(data?.server, experimentServerId);
+      const report = await probeServerRecovery(targetId);
+      return json({
+        ok: true,
+        report,
+        skippedServers: readSkippedServerIds(),
+        board: await readExperimentBoard('saved'),
+      });
+    }
+    if (action === 'server-filter') {
+      const state = Array.isArray(data?.skippedServers)
+        ? saveSkippedServerIds(data.skippedServers)
+        : setServerSkipped(
+            identifier(data?.server, experimentServerId),
+            data?.enabled !== undefined ? !Boolean(data.enabled) : Boolean(data?.skipped),
+            typeof data?.reason === 'string' ? data.reason : undefined,
+            'manual',
+          );
+      return json({ ok: true, ...state, board: await readExperimentBoard('saved') });
+    }
     if (action === 'gpu-hold') {
       const hold = requestGpuHold(data ?? {});
       const batch = typeof data?.batch_id === 'string' ? data.batch_id : undefined;

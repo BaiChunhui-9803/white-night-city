@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempDisposableSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { archiveSkill, catalogue, createSkill, readSkill, restoreSkill, saveSkill } from '../src/studio/codex-skills.ts';
 import { skillTurnGroup, syncActivity } from '../src/studio/codex-activity.ts';
@@ -8,6 +8,8 @@ import { syncAntigravitySkillActivity } from '../src/studio/antigravity-activity
 import { antigravityTurnId } from '../src/studio/antigravity-index.ts';
 import { activityDay, activityReport, skillsDatabase } from '../src/studio/skills-db.ts';
 import { saveEmailToSelfExecution, saveXunjiExecution } from '../src/studio/skill-execution.ts';
+import { applySkillRoutes, previewSkillRoutes, readSkillOrganization, updateSkillOrganization } from '../src/studio/skill-organization-store.ts';
+import { buildSkillTaskPrompt, findOrganizedSkill, rankTaskRecipes, recipeSteps, researchSkills } from '../src/data/skill-organization.ts';
 
 const work = resolve('work');
 mkdirSync(work, { recursive: true });
@@ -206,4 +208,84 @@ assert.equal(saveXunjiExecution('success', { provider: 'antigravity', threadId: 
 const combined = activityReport(7, now, 'all', '', 1, 'all');
 assert.equal(combined.byProvider.antigravity, 3);
 assert.ok(combined.byProvider.codex >= 5);
+
+// Organize capabilities across file copies, retain manual choices, and synchronize only a reviewed route preview.
+for (const name of Object.keys(researchSkills)) {
+  const folder = join(codexRoot, 'skills', name);
+  mkdirSync(folder, { recursive: true });
+  const body = name === 'dyim-research-ops' ? 'Use `academic-writing-hub` and `sc2ba-distributed-runner`.\n\n| **Experiments & Models** | `Z:\\current-project` | feature |\n| **IEEE TETCI Paper** | `Z:\\current-paper` | main |'
+    : name === 'academic-writing-hub' ? 'Use `academic-humanizer` for the requested prose task.' : 'Authored instructions.';
+  writeFileSync(join(folder, 'SKILL.md'), `---\nname: ${name}\ndescription: Fixture for ${name}.\n---\n\n# Author content\n\n${body}\n`);
+}
+createSkill(markdown.replaceAll('fixture-reading', 'academic-humanizer'), 'antigravity');
+createSkill(markdown, 'antigravity');
+let organization = readSkillOrganization();
+assert.equal(organization.nodes.filter((node) => node.annotation.research).length, 18);
+assert.deepEqual(organization.projectDirectories, { experiments: 'Z:/current-project', paper: 'Z:/current-paper' });
+const humanizer = findOrganizedSkill(organization.nodes, 'academic-humanizer');
+assert.equal(humanizer.variants.length, 2);
+assert.equal(humanizer.preferred.scope, 'Codex home');
+assert.equal(findOrganizedSkill(organization.nodes, 'fixture-reading').annotation.confirmed, false);
+assert.ok(organization.relations.some((edge) => edge.from === 'skill:dyim-research-ops' && edge.to === 'skill:academic-writing-hub' && edge.status === 'accepted' && edge.sourceLine > 0));
+const originalRevision = organization.revision;
+organization = updateSkillOrganization({ action: 'organization-annotate', revision: originalRevision, id: humanizer.id,
+  category: 'review', research: true, confirmed: true, preferred: humanizer.preferred.id });
+assert.equal(findOrganizedSkill(readSkillOrganization().nodes, 'academic-humanizer').annotation.category, 'review');
+assert.throws(() => updateSkillOrganization({ action: 'organization-annotate', revision: originalRevision }), /已更新/);
+const agCopy = humanizer.variants.find((copy) => copy.agents.includes('antigravity'));
+organization = updateSkillOrganization({ action: 'organization-split', revision: organization.revision, id: humanizer.id, fileId: agCopy.id });
+assert.equal(organization.nodes.find((node) => node.id === 'file:' + agCopy.id).variants.length, 1);
+assert.equal(findOrganizedSkill(organization.nodes, 'academic-humanizer').preferred.scope, 'Codex home');
+organization = updateSkillOrganization({ action: 'organization-merge', revision: organization.revision, id: 'file:' + agCopy.id });
+assert.equal(findOrganizedSkill(organization.nodes, 'academic-humanizer').variants.length, 2);
+assert.equal(findOrganizedSkill(organization.nodes, 'academic-humanizer').preferred.scope, 'Codex home');
+const recipe = organization.tasks.find((task) => task.id === 'polish-en');
+assert.equal(rankTaskRecipes(organization.tasks, '英文摘要')[0].id, 'polish-en');
+assert.equal(rankTaskRecipes(organization.tasks, '无匹配关键词').length, 0);
+assert.equal(recipeSteps(recipe, 'dyim')[0], 'dyim-research-ops');
+const prompt = buildSkillTaskPrompt(recipe, organization.nodes, { project: 'dyim', directory: 'X:/paper', request: 'Refine the abstract.', materials: 'paper.tex' });
+assert.ok(prompt.includes('X:/paper') && prompt.includes('$academic-humanizer') && prompt.includes('paper.tex'));
+assert.ok(prompt.includes(findOrganizedSkill(organization.nodes, 'academic-humanizer').preferred.path));
+assert.throws(() => updateSkillOrganization({ action: 'organization-task', revision: organization.revision, id: recipe.id,
+  title: recipe.title, inputs: ['paper.tex'], output: recipe.output, steps: ['missing-skill'], project: 'general' }), /未安装/);
+organization = updateSkillOrganization({ action: 'organization-task', revision: organization.revision, id: recipe.id,
+  title: recipe.title, inputs: ['paper.tex'], output: 'One reviewed version.', steps: ['academic-writing-hub', 'academic-humanizer'], project: 'general' });
+assert.deepEqual(readSkillOrganization().tasks.find((task) => task.id === recipe.id).steps, ['academic-writing-hub', 'academic-humanizer']);
+assert.ok(previewSkillRoutes(findOrganizedSkill(organization.nodes, 'dyim-research-ops').preferred.id).referenceAfter.includes('sc2ba-distributed-runner'));
+const router = findOrganizedSkill(organization.nodes, 'academic-writing-hub');
+const originalRouter = readSkill(router.preferred.id).markdown;
+const preview = previewSkillRoutes(router.preferred.id);
+assert.ok(preview.after.startsWith(originalRouter));
+assert.ok(preview.referenceAfter.includes('academic-humanizer'));
+organization = updateSkillOrganization({ action: 'organization-annotate', revision: organization.revision, id: router.id,
+  category: 'writing', research: true, confirmed: true, preferred: router.preferred.id });
+assert.throws(() => applySkillRoutes(preview), /重新预览/);
+assert.equal(readSkill(router.preferred.id).markdown, originalRouter);
+const freshPreview = previewSkillRoutes(router.preferred.id);
+const synced = applySkillRoutes(freshPreview);
+assert.equal(readSkill(router.preferred.id).markdown, freshPreview.after);
+assert.equal(readFileSync(join(synced.backup, 'SKILL.md'), 'utf8'), originalRouter);
+assert.equal(readFileSync(synced.referencePath, 'utf8'), freshPreview.referenceAfter);
+assert.equal(readSkillOrganization().relations.find((edge) => edge.from === router.id && edge.to === humanizer.id).status, 'accepted');
+const repeated = previewSkillRoutes(router.preferred.id);
+assert.equal(repeated.after, freshPreview.after, 'Generated route blocks remain idempotent.');
+writeFileSync(repeated.referencePath, repeated.referenceAfter + '\nConcurrent reference edit.');
+assert.throws(() => applySkillRoutes(repeated), /重新预览/);
+assert.ok(readFileSync(repeated.referencePath, 'utf8').endsWith('Concurrent reference edit.'));
+const otherRevision = previewSkillRoutes(router.preferred.id);
+saveSkill(router.preferred.id, otherRevision.skillRevision, otherRevision.before + '\nNew author instruction.');
+assert.throws(() => applySkillRoutes(otherRevision), /重新预览/);
+assert.ok(readSkill(router.preferred.id).markdown.endsWith('New author instruction.'));
+const changedRelation = readSkillOrganization().relations.find((edge) => edge.from === router.id && edge.to === humanizer.id);
+assert.equal(changedRelation.status, 'candidate', 'External source changes require reviewing relation evidence again.');
+assert.throws(() => updateSkillOrganization({ action: 'organization-relation', revision: readSkillOrganization().revision,
+  id: changedRelation.id, kind: 'routes', status: 'accepted', sourceRevision: otherRevision.skillRevision }), /来源文件已更新/);
+organization = readSkillOrganization();
+organization = updateSkillOrganization({ action: 'organization-add-relation', revision: organization.revision,
+  id: humanizer.id, to: router.id, kind: 'collaborates' });
+const manualRelation = organization.relations.find((edge) => edge.from === humanizer.id && edge.to === router.id);
+assert.equal(manualRelation.sourceRevision, 'manual');
+organization = updateSkillOrganization({ action: 'organization-relation', revision: organization.revision,
+  id: manualRelation.id, kind: manualRelation.kind, status: 'dismissed', sourceRevision: 'manual' });
+assert.ok(!organization.relations.some((edge) => edge.id === manualRelation.id));
 console.log('Skills tests passed: Codex & Antigravity CRUD, archive, restart-safe capture, historical enrichment, PowerShell corroboration, and linked execution receipts.');

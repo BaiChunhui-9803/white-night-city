@@ -6,6 +6,12 @@ import type { ExperimentSnapshot } from '../data/experiment-console.ts';
 import { refreshServices } from '../data/refresh.ts';
 import { experimentConsoleConfigs } from './experiment-console-config.ts';
 import { experimentRefreshControls, refreshControl } from './refresh-control.ts';
+export {
+  evaluateRollingDispatchGuard,
+  type RollingDispatchGuardVerdict,
+  type RollingGuardSampleLike,
+  type RollingGuardTier,
+} from './experiment-rolling-guard.ts';
 
 export type PerfSampleSource = 'hot' | 'cold' | 'manual';
 
@@ -81,8 +87,8 @@ export interface TelemetryLikeForPerf {
 
 const RETENTION_MS = 7 * 24 * 3600 * 1000;
 const MAX_SAMPLES_PER_SERVER = 5000;
-const DEFAULT_MIN_FREE_MIB = 5000;
-const DEFAULT_MAX_CPU_LOAD_RATIO = 1.75;
+const DEFAULT_MIN_FREE_MIB = 4096;
+const DEFAULT_MAX_CPU_LOAD_RATIO = 2.0;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));

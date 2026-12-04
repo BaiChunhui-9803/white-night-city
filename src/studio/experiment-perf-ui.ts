@@ -1,5 +1,6 @@
 import type { ServerLiveTelemetry, V15DispatchPolicy } from './experiment-distributed-store';
 import type { PerfGpuPoint, PerfSampleSource, ServerPerfHistoryPayload, ServerPerfSample } from './experiment-perf-store';
+import { evaluateRollingDispatchGuard } from './experiment-rolling-guard';
 import { agencyScene, sceneHash } from '../data/interiors';
 import { refreshLabel } from '../data/refresh';
 
@@ -473,6 +474,7 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
   }
 
   const verdict = crowdingVerdict(currentCrowding);
+  const rollingGuard = evaluateRollingDispatchGuard(samples, { windowMinutes: 30 });
   const uidPrefix = `perf-${serverId}-${channel.replace(':', '-')}`;
   const chart = buildMainChartSvg(samples, series, thresholds, includeDate, uidPrefix);
   const timeWindows: { h: number; label: string }[] = [
@@ -507,6 +509,7 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
         <div class="perf-summary-left">
           <strong>性能趋势监视器（利用率 &amp; 拥挤度）</strong>
           <span class="perf-verdict-pill" data-tone="${verdict.tone}">${verdict.label}${currentCrowding !== null ? ` · ${currentCrowding.toFixed(0)}%` : ''}</span>
+          <span class="perf-verdict-pill" data-tone="${rollingGuard.tone}" title="${esc(rollingGuard.reason)}">动态守卫：${esc(rollingGuard.label)}</span>
         </div>
         <span class="perf-cadence-note">
           ${autoOn ? `热频 ${esc(refreshLabel(hotSec))}（页面开启） · 冷频 ${esc(refreshLabel(coldSec))}（后台留档）` : '自动采样已关闭（仅手动采样）'} · 样本 ${samples.length} 点（热 ${hotCount} / 冷 ${coldCount}）
@@ -571,7 +574,7 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
           </div>
 
           <footer class="perf-foot-note">
-            <span>实心点 = 前台热采集 / 手动采样 · 空心环 = 后台冷采集留档 · 拥挤度综合算力、显存余量、同卡多用户竞争与 CPU 负载压力</span>
+            <span>动态守卫（近 ${rollingGuard.window_minutes} 分 · ${rollingGuard.sample_count} 点）：${esc(rollingGuard.reason)}（建议并发 CPU ${rollingGuard.recommended_cpu_workers} 路 / 单 GPU ${rollingGuard.recommended_gpu_workers_per_card} 路）</span>
             <a class="text-link" href="${agencyHref}">调整冷/热频率 ↗</a>
           </footer>
         </div>

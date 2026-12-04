@@ -96,8 +96,12 @@ try {
   const deadline = Date.now() + 4000;
   while (agencyControls().some(({ lastRun }) => !lastRun) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual([...net].sort(), ['calendar', 'catalogue', 'commits', 'training']);
-  assert.equal(agencyControls().length, 8);
+  assert.equal(agencyControls().length, 9);
   assert.ok(agencyControls().every(({ lastRun }) => lastRun?.outcome === 'success'));
+  assert.equal(refreshControl('experiment-recovery-probe').seconds, 900);
+  assert.equal(saveRefreshControl('experiment-recovery-probe', true, 1800), true);
+  assert.equal(refreshControl('experiment-recovery-probe').seconds, 1800);
+  assert.equal(saveRefreshControl('experiment-recovery-probe', true, 60), false);
   assert.ok(readRefreshSnapshot('github-calendar', 'BaiChunhui-9803').days[today]);
   assert.equal(readRefreshSnapshot('github-commits', slug.toLowerCase()).commits.length, 1);
   assert.deepEqual(readRefreshSnapshot('github-commits', slug.toLowerCase()).commitDates, [pushed]);

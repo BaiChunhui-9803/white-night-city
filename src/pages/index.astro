@@ -9,38 +9,53 @@ import WorldMark from '../components/WorldMark.astro';
 import CopyLink from '../components/CopyLink.astro';
 import { readCity } from '../db/content';
 import { constructionLabels } from '../data/interiors';
+import { districtLabels } from '../data/world';
 const { records: places, version } = readCity();
-const first = places.find((place) => place.id === 'about') ?? places[0];
+const first = places.find((place) => place.id === 'dispatch') ?? places[0];
 ---
 <BaseLayout title="白夜">
   <section class="night-city" id="night-city" data-record-version={version} data-journey="idle" data-view="city" aria-labelledby="world-title">
     <div id="city-exterior" class="city-exterior">
-    <div class="city-map"><CityScene places={places} /></div>
-    <header class="game-hud">
-      <h1 class="city-title-glyphs" id="world-title" lang="zh-CN">
-        <span class="city-lettering-han city-lettering-white">白</span><span class="city-lettering-han city-lettering-night">夜</span>
-      </h1>
-      <div class="city-wordmark"><a class="world-brand" href="/" aria-label="White Night City home"><WorldMark size={31} /></a><CopyLink href="/" /></div>
-      <div class="world-compass" aria-hidden="true"><span>W</span>{places.map((place) => <i data-compass={place.id} class:list={{ 'is-selected': place.id === 'about' }}>{place.number}</i>)}<span>E</span></div>
-      <button class="city-settings" type="button" data-open-directory aria-label="Open settings"><Icon name="settings" size={17} /><span>Settings</span></button>
-    </header>
-    <ModuleSidebar places={places} />
-    <div class="city-console">
-      <section class="city-readout" aria-label="Selected building">
-        <div>
-          <p class="eyebrow"><span id="selected-number">{first.number} / {places.length}</span><span id="selected-district">{first.district === 'research' ? 'RESEARCH' : 'AFTER HOURS'}</span><span id="selected-stage">{constructionLabels[first.stage]}</span></p>
-          <h2 id="selected-name">{first.name}</h2>
-          <p id="selected-summary">{first.summary}</p>
+      <header class="street-toolbar">
+        <div class="street-identity">
+          <a class="world-brand" href="/" aria-label="White Night City home"><WorldMark size={29} /></a>
+          <h1 class="street-title" id="world-title" lang="zh-CN">
+            <span class="city-lettering-han city-lettering-white">白</span><span class="city-lettering-han city-lettering-night">夜</span>
+          </h1>
+          <CopyLink href="/?home=game" />
         </div>
-        <button class="text-link visit-button" type="button" id="inspect-location"><span class="keycap">E</span> Enter building <Icon name="arrow" size={15} /></button>
-      </section>
-      <div class="journey-readout" role="status" aria-live="polite" aria-atomic="true">
-        <span class="journey-mark" aria-hidden="true"></span>
-        <div><p id="journey-status">Choose a building.</p><p id="journey-detail">The cat will lead you to its door.</p><button type="button" class="text-link" id="retry-visit" hidden>Try this door again <Icon name="reset" size={12} /></button><a class="text-link" id="journey-fallback" href="/reading/" hidden>Open the text index <Icon name="external" size={12} /></a></div>
-      </div>
-    </div>
-    <footer class="game-footer"><div class="city-key-hints"><span><kbd>←</kbd><kbd>→</kbd> Select</span><span><kbd>M</kbd> Index</span><span><kbd>Esc</kbd> Settings</span></div><span class="city-map-hint">Swipe the map ↔</span><a href="/reading/" class="text-index-link">Text index <Icon name="external" size={11} /></a></footer>
-    <noscript><div class="noscript-note">The city walk needs JavaScript. <a href="/reading/">Read all twelve records in the text index.</a></div></noscript>
+        <div class="street-tools">
+          <button type="button" id="street-map-mode" class="street-tool" aria-pressed="true" aria-label="Toggle city map" hidden><Icon name="compass" size={16} /><span>Map</span><kbd>O</kbd></button>
+          <button type="button" id="module-toggle" class="street-tool" aria-label="Open module index" aria-expanded="false" aria-controls="module-sidebar"><Icon name="grid" size={16} /><span>Index</span><kbd>M</kbd></button>
+          <button type="button" class="street-tool" data-open-directory aria-label="Open settings"><Icon name="settings" size={16} /><span>Settings</span></button>
+        </div>
+      </header>
+      <CityScene places={places} />
+      <ModuleSidebar places={places} />
+      <footer class="street-footer">
+        <div class="street-controls">
+          <div class="street-help">
+            <span class="street-keyboard"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
+            <span class="street-keyboard"><kbd>F</kbd> 进入建筑</span>
+            <span class="street-pointer">单击行走 · 双击闪现 · 点击建筑直接进入</span>
+            <span class="street-touch">轻点行走 · 双击闪现 · 点建筑进入</span>
+          </div>
+          <a href="/reading/" class="text-index-link">Text index <Icon name="external" size={12} /></a>
+        </div>
+        <section class="street-panel" aria-label="Current destination">
+          <div class="street-panel-copy">
+            <p class="street-location-meta"><span id="selected-district">{first.district === 'neutral' ? 'Planning' : districtLabels[first.district]}</span><span id="selected-stage">{constructionLabels[first.stage]}</span></p>
+            <h2 id="selected-name">{first.name}</h2>
+            <p id="selected-summary">{first.summary}</p>
+            <div class="street-message" role="status" aria-live="polite" aria-atomic="true">
+              <p id="journey-status"></p><p id="journey-detail"></p>
+              <button type="button" class="text-link" id="retry-visit" hidden>Retry <Icon name="reset" size={12} /></button>
+              <a class="text-link" id="journey-fallback" href="/reading/" hidden>Text index <Icon name="external" size={12} /></a>
+            </div>
+          </div>
+          <button type="button" class="street-enter" id="inspect-location"><span id="street-action">进入建筑</span><kbd>F</kbd><Icon name="arrow" size={14} /></button>
+        </section>
+      </footer>
     </div>
     <CityMenu places={places} />
     <CityInterior />

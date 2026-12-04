@@ -1,0 +1,83 @@
+.city-building {
+  outline: none; cursor: pointer; --facade: url(#city-dark-face); --face-active: #2a3b4a; --edge: #607587; --edge-active: #adbec5;
+  --side: #15232f; --roof: #283b49; --pane: #7792a0; --pane-lit: #c0b48d; --building-shadow: #06090e; --building-label: #c3cdd1;
+  --nameplate-surface: #111c26; --nameplate-text: #e5e9e9;
+}
+.lit-facade {
+  --facade: url(#city-light-face); --face-active: #aebeb7; --edge: #647d79; --edge-active: #2d484d;
+  --side: #88999a; --roof: #e6e7d5; --pane: #47656b; --pane-lit: #fff2ce; --building-shadow: #586968; --building-label: #1f373f;
+  --nameplate-surface: #e1e5db; --nameplate-text: #182d35;
+}
+.building-shadow { fill: var(--building-shadow); opacity: .46; }
+.building-face { fill: var(--facade); stroke: var(--edge); stroke-width: .95; transition: fill 1.3s, stroke .5s; }
+.building-side { fill: var(--side); stroke: var(--edge); stroke-width: .75; }
+.building-top, .roof-fill { fill: var(--roof); stroke: var(--edge); stroke-width: .9; }
+.architect-line, .roof-signal { fill: none; stroke: var(--edge); stroke-width: 1; }
+.building-ribs { opacity: .32; }
+.foundation, .roof-signal { opacity: .55; }
+.roof-beacon { fill: var(--edge-active); animation: beacon-breathe 8s ease-in-out infinite; }
+.city-window { fill: var(--pane); opacity: .28; }
+.city-window.window-lit { fill: var(--pane-lit); animation: window-breathe var(--window-period) ease-in-out var(--window-delay) infinite; }
+.lantern-window { fill: var(--pane-lit); stroke: var(--edge); stroke-width: .6; opacity: .64; }
+.door-frame { fill: var(--side); stroke: var(--edge); stroke-width: .85; }
+.door-light { fill: #c6bf9b; opacity: .2; transition: opacity .65s; }
+.door-seam { fill: none; stroke: #24373e; stroke-width: 1; }
+.door-spill { opacity: 0; transition: opacity .6s; }
+.building-plaque > path { fill: var(--side); stroke: var(--edge); stroke-width: .6; }
+.building-plaque > text { fill: var(--building-label); text-anchor: middle; font: 8px/1 var(--font-map-number); }
+.building-nameplate > rect { fill: var(--nameplate-surface); stroke: var(--edge); stroke-width: .7; }
+.building-nameplate > text { fill: var(--nameplate-text); text-anchor: middle; font: 500 var(--nameplate-type)/1 var(--font-building-name); }
+.city-building:is(:hover, :focus-visible, .is-selected) .building-nameplate > rect { stroke: var(--edge-active); }
+.plot-ground { fill: var(--side); opacity: .5; }
+.plot-marking { fill: none; stroke: var(--edge); stroke-width: 1; stroke-dasharray: 4 4; opacity: .72; }
+.plot-survey, .plot-entry { fill: none; stroke: var(--edge); stroke-width: 1; }
+.plot-status { fill: var(--building-label); text-anchor: middle; font: 8px/1 var(--font-map-number); letter-spacing: .13em; }
+.city-building:is(:hover, :focus-visible, .is-destination) :is(.plot-marking, .plot-entry) { stroke: var(--edge-active); opacity: 1; }
+.worksite-slab { fill: var(--side); stroke: var(--edge); stroke-width: .7; }
+.worksite-shell { fill: var(--facade); stroke: var(--edge); stroke-width: .8; }
+.worksite-rails, .worksite-braces { fill: none; stroke: var(--edge-active); stroke-width: 1; }
+.worksite-braces { stroke: var(--edge); opacity: .85; }
+.worksite-warning path:first-child { fill: #e8be62; stroke: #302b20; stroke-width: 1; }
+.worksite-warning path:last-child { fill: none; stroke: #2a281f; stroke-width: 1.7; stroke-linecap: round; }
+.worksite-beacon { fill: #ffcf6c; opacity: .72; animation: worksite-glow 4.8s ease-in-out infinite; }
+[data-building='creations'] .worksite-beacon { animation-delay: -2s; }
+.barrier-post { stroke: var(--edge-active); stroke-width: 1.2; }
+.barrier-board { fill: url(#workzone-stripes); stroke: #8b8073; stroke-width: .75; }
+@keyframes worksite-glow { 0%, 100% { opacity: .5; } 45% { opacity: 1; } }
+.city-building:is(:hover, :focus-visible, .is-selected) .building-face { stroke: var(--edge-active); fill: var(--face-active); }
+.city-building:focus-visible .building-plaque > path { stroke: var(--edge-active); }
+.city-building:is(.is-destination, .is-entered) :is(.door-light, .door-spill) { opacity: .9; }
+.district-lettering { font: 13px/1 var(--font-district); letter-spacing: .2em; }
+.city-star { opacity: .3; animation: star-breathe var(--star-period) ease-in-out var(--star-delay) infinite; }
+.sky-neon { display: none; pointer-events: none; }
+.neon-cell { opacity: 0; animation: neon-pulse var(--neon-duration) linear var(--neon-delay) infinite; }
+@keyframes neon-pulse {
+  0%, 10%, 100% { opacity: 0; }
+  1% { opacity: 1; }
+  2.5% { opacity: .57; }
+  5% { opacity: .19; }
+}
+.horizon-colour { animation: night-drift 38s ease-in-out infinite alternate; }
+.sky-wash { animation: sky-drift 44s ease-in-out infinite alternate; }
+
+#city-cat { --cat-coat: #d9dfd8; --cat-edge: #b2c4c8; --cat-leg: #a0b2b7; }
+#city-cat[data-side='light'] { --cat-coat: #243a45; --cat-edge: #536f79; --cat-leg: #415863; }
+.cat-shadow { fill: #15242f; opacity: .38; }
+.cat-body, .cat-leg { fill: var(--cat-coat); stroke: var(--cat-edge); stroke-width: .5; transition: fill .25s, stroke .25s; }
+.cat-leg-back { fill: var(--cat-leg); }
+.cat-tail { fill: none; stroke: var(--cat-coat); stroke-width: 4.5; stroke-linecap: round; transform-origin: -18px -13px; transition: stroke .25s; animation: cat-tail 5s ease-in-out infinite; }
+.cat-detail { fill: none; stroke: #6f8995; stroke-width: .8; }
+.cat-eye { fill: none; stroke: #c5b485; stroke-width: 1.5; }
+.cat-leg { transform-box: fill-box; transform-origin: center top; }
+[data-state='running'] .cat-leg-front { animation: cat-stride .22s ease-in-out infinite alternate; }
+[data-state='running'] .cat-leg-back { animation: cat-stride .22s ease-in-out -.22s infinite alternate-reverse; }
+[data-state='running'] .cat-anatomy { animation: cat-run .22s ease-in-out infinite alternate; }
+[data-state='waiting'] .cat-tail { animation-duration: 2.6s; }
+@keyframes night-drift { from { stop-color: #587b89; } to { stop-color: #777496; } }
+@keyframes sky-drift { from { opacity: .65; transform: translateX(-12px); } to { opacity: 1; transform: translateX(18px); } }
+@keyframes star-breathe { 0%, 100% { opacity: .19; } 50% { opacity: .65; } }
+@keyframes window-breathe { 0%, 100% { opacity: .36; } 50% { opacity: .8; } }
+@keyframes beacon-breathe { 0%, 100% { opacity: .3; } 50% { opacity: .7; } }
+@keyframes cat-tail { 50% { rotate: -12deg; } }
+@keyframes cat-stride { from { rotate: -21deg; } to { rotate: 21deg; } }
+@keyframes cat-run { from { translate: 0 -1.5px; } to { translate: 0 1px; } }

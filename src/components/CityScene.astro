@@ -1,44 +1,31 @@
 ---
 import { constructionLabels, type CityRecord } from '../data/interiors';
 import { readingBuildingHref } from '../data/building-addresses';
-import { BLOCK_ROWS, CITY_HEIGHT, CITY_WIDTH, seamAt, sites } from '../lib/city-layout';
-import { buildingArtwork, cityDefs, skyArtwork } from '../lib/night-city-art';
-import CityCat from './CityCat.astro';
 interface Props { places: CityRecord[]; }
 const { places } = Astro.props;
+const districts = [
+  ['research', 'Research'], ['neutral', 'Planning'], ['personal', 'After Hours'],
+] as const;
 ---
-<svg id="city-scene" class="city-scene" viewBox={`0 0 ${CITY_WIDTH} ${CITY_HEIGHT}`} preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="group" aria-labelledby="city-map-title city-map-description" tabindex="-1">
-  <title id="city-map-title" lang="zh-CN">白夜</title>
-  <desc id="city-map-description">Research buildings are on the left and personal buildings are on the right. Choose a building and follow the cat to its door.</desc>
-  <defs set:html={cityDefs} />
-  <defs>
-    <g id="city-lettering-english" class="city-lettering">
-      <text x={seamAt(141)} y="174">WHITE</text>
-      <text x={seamAt(258)} y="295">NIGHT</text>
-      <text x={seamAt(329)} y="332" class="city-lettering-small">CITY</text>
-    </g>
-  </defs>
-  <g set:html={skyArtwork} aria-hidden="true" pointer-events="none" />
-  {BLOCK_ROWS.map((base, row) => <>
-    <g class="building-row">
-      {sites.filter((site) => site.base === base).map((site) => {
-        const place = places.find((item) => item.id === site.id);
-        if (!place) return null;
-        return (
-          <a id={place.id} href={readingBuildingHref(place.id)}
-            class:list={['city-building', { 'is-selected': place.id === 'about' }]}
-            data-building={place.id} data-visit={place.id} data-name={place.name} data-number={place.number}
-            data-summary={place.summary} data-district={place.district} data-stage={place.stage}
-            aria-label={'Visit ' + place.name + ', ' + place.category}
-            aria-current={place.id === 'about' ? 'location' : undefined} tabindex="0">
-            <title>{place.name} · {constructionLabels[place.stage]}</title>
-            <defs><g id={'facade-' + place.id} set:html={buildingArtwork(site, place)} /></defs>
-            <use href={'#facade-' + place.id} />
-            <use href={'#facade-' + place.id} class="lit-facade" mask="url(#spotlight-reflection)" pointer-events="none" />
+<div id="city-scene" class="street-view" role="region" aria-label="White Night City map" tabindex="-1">
+  <div id="city-game" class="street-canvas" aria-hidden="true"></div>
+  <p class="street-loading" role="status">Opening the city map…</p>
+  <nav class="street-fallback" aria-label="Building entrances">
+    {districts.map(([district, title]) => (
+      <section data-district={district}>
+        <h2>{title}</h2>
+        {places.filter((place) => place.district === district).map((place) => (
+          <a href={readingBuildingHref(place.id)} data-building={place.id} data-visit={place.id} data-name={place.name}
+            data-summary={place.summary} data-district={place.district} data-stage={place.stage}>
+            <strong>{place.name}</strong><small>{constructionLabels[place.stage]}</small>
           </a>
-        );
-      })}
-    </g>
-    <g id={row === 0 ? 'cat-rear-layer' : 'cat-front-layer'}>{row === 1 && <CityCat />}</g>
-  </>)}
-</svg>
+        ))}
+      </section>
+    ))}
+  </nav>
+  <figure class="street-minimap">
+    <figcaption>City map</figcaption>
+    <canvas id="street-minimap" width="184" height="104" aria-label="Overview of the city and your position" role="img"></canvas>
+  </figure>
+  <div class="street-coordinates" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+</div>

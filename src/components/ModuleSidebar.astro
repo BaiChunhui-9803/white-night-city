@@ -7,7 +7,6 @@ import WorldMark from './WorldMark.astro';
 interface Props { places: CityPlace[]; }
 const { places } = Astro.props;
 ---
-<button type="button" class="module-handle" id="module-toggle" aria-label="Open module index" aria-expanded="false" aria-controls="module-sidebar"><span></span><span></span><span></span><small>INDEX</small></button>
 <button type="button" class="sidebar-scrim" id="sidebar-scrim" tabindex="-1" aria-label="Close module index" hidden></button>
 <aside class="module-sidebar" id="module-sidebar" aria-label="All modules" aria-hidden="true" inert>
   <header>

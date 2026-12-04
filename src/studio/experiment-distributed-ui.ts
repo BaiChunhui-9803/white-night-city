@@ -85,6 +85,7 @@ export interface DistributedBoardHandle {
   getHolds: () => GpuHoldRecord[];
   holdGpu: (serverId: string, gpuIndex: number, ttlMin?: number, note?: string) => Promise<void>;
   releaseGpu: (serverId: string, gpuIndex: number) => Promise<void>;
+  syncSkippedServers: (skippedIds: readonly string[]) => void;
   syncRefreshPolicy: (policy: {
     enabled: boolean;
     activeSeconds: number;
@@ -303,10 +304,12 @@ export function createDistributedBoard(
   let matrixView: MatrixViewMode = loadMatrixViewMode();
   let selectedArmKey = '';
   let configOpen = false;
-  let teleServer: 'gpu' | 'cpu' | 'local' = 'gpu';
+  let skippedServers = new Set<string>();
+  let initialTeleBootstrapped = false;
+  let teleServer: 'gpu' | 'cpu' | 'local' = 'cpu';
   let telemetry: ServerLiveTelemetry | null = null;
   let perfHistory: ServerPerfHistoryPayload | null = null;
-  let perfChannel: PerfChannelId = 'overview';
+  let perfChannel: PerfChannelId = 'cpu';
   let perfHours = 2;
   let perfOpen = false;
   let hotSecondsOverride: number | undefined;
@@ -323,6 +326,51 @@ export function createDistributedBoard(
   let busy = false;
   let statusMessage = '';
   let statusError = false;
+
+  function preferredActiveTeleServer(): 'gpu' | 'cpu' | 'local' {
+    if (!skippedServers.has('gpu')) return 'gpu';
+    if (!skippedServers.has('cpu')) return 'cpu';
+    return 'local';
+  }
+
+  function sanitizeTargetsForSkip() {
+    if (skippedServers.has('gpu')) {
+      for (const tok of [...selectedTargets]) {
+        if (tok.startsWith('gpu:') || tok === 'cpu') selectedTargets.delete(tok);
+      }
+      if (!selectedTargets.size) {
+        selectedTargets.add(!skippedServers.has('cpu') ? 'cpu-server' : 'local-gpu');
+      }
+    }
+    if (skippedServers.has('cpu') && selectedTargets.has('cpu-server')) {
+      selectedTargets.delete('cpu-server');
+      if (!selectedTargets.size) {
+        selectedTargets.add(!skippedServers.has('gpu') ? 'gpu:4' : 'local-cpu');
+      }
+    }
+  }
+
+  function syncSkippedServers(nextSkipped: readonly string[]) {
+    const normalized = [...new Set(nextSkipped.map((s) => s.trim().toLowerCase()).filter(Boolean))].sort();
+    const prevKey = [...skippedServers].sort().join(',');
+    const nextKey = normalized.join(',');
+    skippedServers = new Set(normalized);
+    sanitizeTargetsForSkip();
+    const changed = prevKey !== nextKey;
+    if (teleServer !== 'local' && skippedServers.has(teleServer)) {
+      const fallback = preferredActiveTeleServer();
+      if (fallback !== teleServer) {
+        teleServer = fallback;
+        perfChannel = fallback === 'cpu' ? 'cpu' : 'overview';
+        if (initialTeleBootstrapped && !signal.aborted) {
+          void loadTelemetry(fallback, 'hot');
+        }
+      }
+    }
+    if (changed && !signal.aborted && data) {
+      render();
+    }
+  }
 
   function isFormFocusedInsideSection(): boolean {
     const active = document.activeElement;
@@ -409,7 +457,11 @@ export function createDistributedBoard(
       if (busy) return;
       busy = true;
       statusError = false;
-      statusMessage = `正在并行同步 GPU/CPU 服务器的 ${targetBatch} 最新进度…`;
+      const activeNames = (['gpu', 'cpu'] as const).filter((s) => !skippedServers.has(s)).map((s) => s.toUpperCase());
+      const skippedNames = (['gpu', 'cpu'] as const).filter((s) => skippedServers.has(s)).map((s) => s.toUpperCase());
+      statusMessage = activeNames.length
+        ? `正在同步 ${activeNames.join(' / ')} 服务器的 ${targetBatch} 最新进度${skippedNames.length ? `（已避开屏蔽节点：${skippedNames.join(' / ')}）` : ''}…`
+        : `当前已屏蔽全部远端服务器，正在刷新本地 ${targetBatch} 看板…`;
       render();
     } else {
       backgroundSyncing = true;
@@ -419,6 +471,7 @@ export function createDistributedBoard(
       if (signal.aborted) return;
       if (res.distributed && targetBatch === batch) {
         data = res.distributed as DistributedBoardPayload;
+        if (Array.isArray(data.skipped_servers)) syncSkippedServers(data.skipped_servers);
         fetchedAtMs = Date.now();
         lastSyncAtMs = Date.now();
         holds = data.gpu_holds;
@@ -426,7 +479,11 @@ export function createDistributedBoard(
       }
       if (!quiet) {
         statusError = false;
-        statusMessage = `已并行同步双端服务器状态（更新 ${Number(res.synced_files ?? 0)} 项），看板已刷新。`;
+        const syncedSrvs = Array.isArray(res.synced_servers) ? (res.synced_servers as string[]).map((s) => s.toUpperCase()) : [];
+        const skippedSrvs = Array.isArray(res.skipped_servers) ? (res.skipped_servers as string[]).map((s) => s.toUpperCase()) : [];
+        statusMessage = syncedSrvs.length
+          ? `已同步 ${syncedSrvs.join(' / ')} 服务器状态（更新 ${Number(res.synced_files ?? 0)} 项${skippedSrvs.length ? ` · 已避开 ${skippedSrvs.join(' / ')}` : ''}），看板已刷新。`
+          : `远端服务器均已屏蔽（${skippedSrvs.join(' / ') || 'GPU/CPU'}），仅刷新本地看板。`;
       }
     } catch (err) {
       if (!quiet) {
@@ -454,10 +511,12 @@ export function createDistributedBoard(
     autoEnabledOverride = policy.enabled;
     const minGapMs = Math.max(12_000, policy.activeSeconds * 1000 - 2_000);
     if (policy.tickNow && policy.enabled && !busy && !isFormFocusedInsideSection()) {
-      if (!teleLoading && Date.now() - lastTeleLoadedAtMs >= minGapMs) {
-        void loadTelemetry(teleServer, 'hot', true);
+      const activeTele = teleServer !== 'local' && skippedServers.has(teleServer) ? preferredActiveTeleServer() : teleServer;
+      if (!teleLoading && !skippedServers.has(activeTele) && Date.now() - lastTeleLoadedAtMs >= minGapMs) {
+        void loadTelemetry(activeTele, 'hot', true);
       }
-      if (!backgroundSyncing && Date.now() - lastSyncAtMs >= minGapMs) {
+      const hasActiveRemote = !skippedServers.has('gpu') || !skippedServers.has('cpu');
+      if (hasActiveRemote && !backgroundSyncing && Date.now() - lastSyncAtMs >= minGapMs) {
         void syncRemoteAndRefresh(batch, true);
       }
     } else if (changed && !signal.aborted && data && !isFormFocusedInsideSection()) {
@@ -542,7 +601,8 @@ export function createDistributedBoard(
         lastSyncAtMs = Date.now();
       }
       statusError = false;
-      statusMessage = `已向 ${String(res.target ?? targets.join('+'))} 派发 ${Number(res.count ?? safeCount)} 个 ${targetBatchId} 待跑任务（并发 ${Number(res.concurrency ?? safeCount)} 路 · 会话 ${String(res.session ?? '')}${res.polite_guard ? ' · 已启用 SCHED_IDLE 礼让/负载护栏' : ''}）。`;
+      const tierSuffix = res.guard_label ? ` · 动态守卫：${String(res.guard_label)}` : '';
+      statusMessage = `已向 ${String(res.target ?? targets.join('+'))} 提交最多 ${Number(res.count ?? safeCount)} 个 ${targetBatchId} 待跑任务（并发上限 ${Number(res.concurrency ?? safeCount)} 路 · 会话 ${String(res.session ?? '')}${res.polite_guard ? ' · 已启用 SCHED_IDLE 滚动窗分级守卫' : ''}${tierSuffix}）${targetBatchId === 'v17_custom_formations' ? '，按优先级选取任务，手工派发允许直接补位 P2' : ''}。`;
       // Follow-up sync after 3s to capture freshly written status.json heartbeats
       window.setTimeout(() => {
         if (!signal.aborted) void syncRemoteAndRefresh(targetBatchId, true);
@@ -590,11 +650,28 @@ export function createDistributedBoard(
       const payload = await apiGet(batch);
       if (signal.aborted) return;
       data = payload;
+      if (Array.isArray(payload.skipped_servers)) {
+        skippedServers = new Set(payload.skipped_servers.map((s) => s.trim().toLowerCase()).filter(Boolean));
+        sanitizeTargetsForSkip();
+      }
       fetchedAtMs = Date.now();
       holds = payload.gpu_holds;
       onHoldsChange(holds);
+      const firstBoot = !initialTeleBootstrapped;
+      if (firstBoot) {
+        initialTeleBootstrapped = true;
+        teleServer = preferredActiveTeleServer();
+        perfChannel = teleServer === 'cpu' ? 'cpu' : 'overview';
+      }
       render();
-      if (nextBatch && isSyncableBatch(nextBatch)) {
+      if (firstBoot) {
+        void loadTelemetry(teleServer, 'hot');
+        if (isSyncableBatch(batch) && (!skippedServers.has('gpu') || !skippedServers.has('cpu'))) {
+          window.setTimeout(() => {
+            if (!signal.aborted) void syncRemoteAndRefresh(batch, true);
+          }, 600);
+        }
+      } else if (nextBatch && isSyncableBatch(nextBatch) && (!skippedServers.has('gpu') || !skippedServers.has('cpu'))) {
         void syncRemoteAndRefresh(nextBatch, true);
       }
     } catch (err) {
@@ -824,12 +901,14 @@ export function createDistributedBoard(
         }
       : srvQ;
 
+    const gpuSkipped = skippedServers.has('gpu');
+    const cpuSkipped = skippedServers.has('cpu');
     const gpuByIdx = new Map((t?.gpus ?? []).map((g) => [g.index, g]));
     const gpuChips = [0, 1, 2, 3, 4, 5, 6, 7].map((idx) => {
       const g = gpuByIdx.get(idx);
       const tok = `gpu:${idx}`;
-      const sub = g ? `${(g.free_mib / 1024).toFixed(1)}G·${g.util_pct}%` : 'GPU服';
-      return `<button type="button" class="tele-card-chip" data-pick-target="${tok}" aria-pressed="${String(selectedTargets.has(tok))}">GPU ${idx} <small>${sub}</small></button>`;
+      const sub = gpuSkipped ? '已屏蔽' : g ? `${(g.free_mib / 1024).toFixed(1)}G·${g.util_pct}%` : 'GPU服';
+      return `<button type="button" class="tele-card-chip" data-pick-target="${tok}" aria-pressed="${String(!gpuSkipped && selectedTargets.has(tok))}" ${gpuSkipped ? 'disabled title="GPU 服务器已在顶部勾选屏蔽"' : ''}>GPU ${idx} <small>${sub}</small></button>`;
     }).join('');
 
     const autoGpuChips = pol
@@ -853,18 +932,27 @@ export function createDistributedBoard(
         <div class="tele-body">
           <div class="tele-toolbar">
             <div class="dist-view-switch" role="group" aria-label="选择透视节点">
-              <button type="button" class="dist-view-btn" data-tele-srv="gpu" aria-pressed="${String(teleServer === 'gpu')}">GPU 服务器 (10.33.101.35)</button>
-              <button type="button" class="dist-view-btn" data-tele-srv="cpu" aria-pressed="${String(teleServer === 'cpu')}">CPU 服务器 (10.33.101.42)</button>
+              <button type="button" class="dist-view-btn" data-tele-srv="gpu" data-skipped="${String(gpuSkipped)}" aria-pressed="${String(teleServer === 'gpu')}">GPU 服务器 (10.33.101.35)${gpuSkipped ? ' · 已屏蔽' : ''}</button>
+              <button type="button" class="dist-view-btn" data-tele-srv="cpu" data-skipped="${String(cpuSkipped)}" aria-pressed="${String(teleServer === 'cpu')}">CPU 服务器 (10.33.101.42)${cpuSkipped ? ' · 已屏蔽' : ''}</button>
               <button type="button" class="dist-view-btn" data-tele-srv="local" aria-pressed="${String(teleServer === 'local')}">本机 Windows (RTX 4070)</button>
             </div>
             <div class="experiment-server-tools">
               ${liveQ ? `<span class="tele-queue-pill">${esc(shortBatch)} 待跑可派发 <strong>${liveQ.ready_idle}</strong> · 运行 <strong>${liveQ.running}</strong> · 完成 <strong>${liveQ.completed}/${liveQ.total}</strong></span>` : ''}
-              <button type="button" class="experiment-button experiment-primary" id="tele-refresh-btn" ${teleLoading ? 'disabled' : ''}>${teleLoading ? '采样中…' : '刷新实时透视'}</button>
+              <button type="button" class="experiment-button experiment-primary" id="tele-refresh-btn" ${teleLoading || (teleServer !== 'local' && skippedServers.has(teleServer)) ? 'disabled' : ''}>${teleLoading ? '采样中…' : (teleServer !== 'local' && skippedServers.has(teleServer)) ? '当前节点已屏蔽' : '刷新实时透视'}</button>
             </div>
           </div>
 
           ${teleError ? `<p class="experiment-message" data-error="true">${esc(teleError)}</p>` : ''}
           ${statusMessage ? `<p class="experiment-message" data-error="${String(statusError)}">${esc(statusMessage)}</p>` : ''}
+
+          ${t?.skipped ? `
+            <div class="tele-skipped-banner" role="status">
+              <div>
+                <strong>${t.server_id.toUpperCase()} 服务器已在顶部勾选屏蔽（未发起 SSH 探测）</strong>
+                <p>${esc(t.skip_reason || '刷新、自动巡检、同步与派发命令均已自动避开此节点。如需恢复请在顶部「监控与命令筛选」重新勾选。')}</p>
+              </div>
+              ${!cpuSkipped && t.server_id !== 'cpu' ? '<button type="button" class="experiment-button experiment-primary" data-tele-srv="cpu">切换到 CPU 服务器透视</button>' : ''}
+            </div>` : ''}
 
           ${renderPerfMonitorSection({
             serverId: teleServer,
@@ -879,7 +967,7 @@ export function createDistributedBoard(
             autoEnabledOverride,
           })}
 
-          ${!t ? `<p class="dist-hint">${teleLoading ? '正在实时采集 GPU 显存/算力与 CPU 内存占用明细…' : '点击上方「刷新实时透视」查看各节点算力、内存与进程明细。'}</p>` : `
+          ${!t || t.skipped ? (!t ? `<p class="dist-hint">${teleLoading ? '正在实时采集 GPU 显存/算力与 CPU 内存占用明细…' : '点击上方「刷新实时透视」查看各节点算力、内存与进程明细。'}</p>` : '') : `
             ${t.gpus.length ? `
               <div class="tele-gpu-grid">
                 ${t.gpus.map((g) => renderGpuCard(g)).join('')}
@@ -958,8 +1046,8 @@ export function createDistributedBoard(
                   <span class="tele-auto-exclude-note">点选目标卡 / 节点（可多选 GPU 联合派发）：</span>
                   <div class="tele-card-picker" style="margin-top:4px;">
                     ${gpuChips}
-                    <button type="button" class="tele-card-chip" data-pick-target="cpu" aria-pressed="${String(selectedTargets.has('cpu'))}">GPU服 CPU${t && t.server_id === 'gpu' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
-                    <button type="button" class="tele-card-chip" data-pick-target="cpu-server" aria-pressed="${String(selectedTargets.has('cpu-server'))}">256核独立 CPU服${t && t.server_id === 'cpu' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
+                    <button type="button" class="tele-card-chip" data-pick-target="cpu" aria-pressed="${String(!gpuSkipped && selectedTargets.has('cpu'))}" ${gpuSkipped ? 'disabled title="GPU 服务器已在顶部勾选屏蔽"' : ''}>GPU服 CPU${gpuSkipped ? ' <small>已屏蔽</small>' : t && t.server_id === 'gpu' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
+                    <button type="button" class="tele-card-chip" data-pick-target="cpu-server" aria-pressed="${String(!cpuSkipped && selectedTargets.has('cpu-server'))}" ${cpuSkipped ? 'disabled title="CPU 服务器已在顶部勾选屏蔽"' : ''}>256核独立 CPU服${cpuSkipped ? ' <small>已屏蔽</small>' : t && t.server_id === 'cpu' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
                     <button type="button" class="tele-card-chip" data-pick-target="local-gpu" aria-pressed="${String(selectedTargets.has('local-gpu'))}">本机 GPU (RTX 4070)</button>
                     <button type="button" class="tele-card-chip" data-pick-target="local-cpu" aria-pressed="${String(selectedTargets.has('local-cpu'))}">本机 CPU${t && t.server_id === 'local' ? ` <small>${t.cpu.load_ratio.toFixed(2)}×</small>` : ''}</button>
                   </div>
@@ -1160,7 +1248,15 @@ export function createDistributedBoard(
             <option value="v10_all13" ${batch === 'v10_all13' ? 'selected' : ''}>v10 初版验证（3 种子 × 8k 步 · 444 arms）</option>
           </select>
           ${blocked > 0 ? `<button type="button" class="experiment-button dist-repair-btn" id="dist-repair-blocked-btn" ${busy ? 'disabled' : ''}>一键按报错修复并入队 (${blocked})</button>` : ''}
-          ${isSyncableBatch(batch) ? `<button type="button" class="experiment-button experiment-primary" id="dist-sync-cpu-btn" ${busy ? 'disabled' : ''}>${batch === 'v21_locked_pk' || batch === 'v20_gentle_anneal' || batch === 'v19_fixed_capacity' || batch === 'v18_codebook_ops_ablation' || batch === 'v17_custom_formations' || batch === 'v16_pymarl_baselines' || batch === 'v15_anneal_eval' || batch === 'v14_dyim_v3' ? '同步 GPU/CPU 进度' : '同步 CPU 进度'}</button>` : ''}
+          ${isSyncableBatch(batch) ? `<button type="button" class="experiment-button experiment-primary" id="dist-sync-cpu-btn" ${busy || (skippedServers.has('gpu') && skippedServers.has('cpu')) ? 'disabled' : ''}>${
+            skippedServers.has('gpu') && !skippedServers.has('cpu')
+              ? '同步 CPU 进度（已避开 GPU）'
+              : !skippedServers.has('gpu') && skippedServers.has('cpu')
+                ? '同步 GPU 进度（已避开 CPU）'
+                : skippedServers.has('gpu') && skippedServers.has('cpu')
+                  ? '远端同步已屏蔽'
+                  : (batch === 'v21_locked_pk' || batch === 'v20_gentle_anneal' || batch === 'v19_fixed_capacity' || batch === 'v18_codebook_ops_ablation' || batch === 'v17_custom_formations' || batch === 'v16_pymarl_baselines' || batch === 'v15_anneal_eval' || batch === 'v14_dyim_v3' ? '同步 GPU/CPU 进度' : '同步 CPU 进度')
+          }</button>` : ''}
           <button type="button" class="experiment-button" id="dist-refresh-btn" ${busy ? 'disabled' : ''}>刷新进度</button>
           <a class="experiment-button" href="${isSyncableBatch(batch) ? '/experiment-panels/dyim-chrl-v2/' : '/experiment-panels/hrl-imcbs-state-encoding/?batch=sc2ba-migration-20261125&version=sc2ba-v10-all13-matrix-v1'}" target="_blank" rel="noopener">${isSyncableBatch(batch) ? '查看 DyIM-CHRL v2 面板 ↗' : '查看 v10/v11 曲线面板 ↗'}</a>
         </div>
@@ -1775,12 +1871,6 @@ export function createDistributedBoard(
   signal.addEventListener('abort', () => window.clearInterval(clockTimer), { once: true });
 
   void refresh();
-  void loadTelemetry('gpu');
-  if (isSyncableBatch(batch)) {
-    window.setTimeout(() => {
-      if (!signal.aborted) void syncRemoteAndRefresh(batch, true);
-    }, 600);
-  }
 
   return {
     view: section,
@@ -1788,6 +1878,7 @@ export function createDistributedBoard(
     getHolds: () => holds,
     holdGpu,
     releaseGpu,
+    syncSkippedServers,
     syncRefreshPolicy,
     destroy: () => {
       window.clearInterval(clockTimer);

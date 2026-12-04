@@ -10,11 +10,21 @@ import { experimentConsoleConfigs, experimentIdentityPath, type ExperimentSshCon
 import { resolveHubRoots } from './experiment-hub.ts';
 import { passwordSshBuffer } from './experiment-password-ssh.ts';
 import {
+  evaluateRollingDispatchGuard,
   readServerPerfHistory,
   recordPerfFromTelemetry,
   type PerfSampleSource,
+  type RollingGuardTier,
   type ServerPerfHistoryPayload,
 } from './experiment-perf-store.ts';
+import {
+  isCriticalFaultMessage,
+  isServerSkipped,
+  readSkippedServerIds,
+  recordServerFailure,
+  recordServerHealthy,
+  serverSkipReason,
+} from './experiment-server-filter.ts';
 
 export type DistributedArmState = 'running' | 'blocked' | 'completed' | 'queued';
 export type DistributedBatchId =
@@ -161,6 +171,7 @@ export interface DistributedBoardPayload {
   scenarios: DistributedScenarioSummary[];
   arms: DistributedArmItem[];
   gpu_holds: GpuHoldRecord[];
+  skipped_servers?: string[];
   config: DistributedDispatchConfig;
   commands: {
     init_manifest: string;
@@ -1802,7 +1813,7 @@ export function readDistributedBoard(batchInput?: string | null): DistributedBoa
     versionSummaryCache.set(id, { expiresAt: nowMs + 45_000, summary });
     return summary;
   });
-  return { ...current, all_versions: allVersions };
+  return { ...current, all_versions: allVersions, skipped_servers: readSkippedServerIds() };
 }
 
 type ResolvedSshTarget =
@@ -2232,13 +2243,15 @@ async function syncFromSingleServer(
 
 export async function syncCpuBatchFromServer(
   batchId: SyncableHrlBatchId = 'v13_dyim_scale',
-): Promise<{ ok: true; synced_files: number }> {
+): Promise<{ ok: true; synced_files: number; synced_servers?: string[]; skipped_servers?: string[] }> {
   const roots = resolveHubRoots();
   const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
   const localOut = join(sc2baRoot, 'hrl_v2', 'runs', batchId);
   mkdirSync(localOut, { recursive: true });
 
   let syncedFiles = 0;
+  const syncedServers: string[] = [];
+  const skippedServers: string[] = [];
   if (
     batchId === 'v14_dyim_v3'
     || batchId === 'v15_anneal_eval'
@@ -2249,32 +2262,43 @@ export async function syncCpuBatchFromServer(
     || batchId === 'v20_gentle_anneal'
     || batchId === 'v21_locked_pk'
   ) {
-    // Run GPU and CPU SSH syncs IN PARALLEL to cut sync latency in half!
-    const [gpuRes, cpuRes] = await Promise.allSettled([
-      syncFromSingleServer('gpu', batchId, localOut),
-      syncFromSingleServer('cpu', batchId, localOut),
-    ]);
-    const errors: string[] = [];
-    let anyOk = false;
-    if (gpuRes.status === 'fulfilled') {
-      syncedFiles += gpuRes.value;
-      anyOk = true;
-    } else {
-      errors.push(gpuRes.reason instanceof Error ? gpuRes.reason.message : String(gpuRes.reason));
-    }
-    if (cpuRes.status === 'fulfilled') {
-      syncedFiles += cpuRes.value;
-      anyOk = true;
-    } else {
-      errors.push(cpuRes.reason instanceof Error ? cpuRes.reason.message : String(cpuRes.reason));
-    }
-    if (!anyOk) {
-      throw new Error(errors.join(' | ') || `无法连接 GPU/CPU 服务器同步 ${batchId} 进度。`);
+    const candidateServers: ('gpu' | 'cpu')[] = ['gpu', 'cpu'];
+    const activeServers = candidateServers.filter((srv) => {
+      if (isServerSkipped(srv)) {
+        skippedServers.push(srv);
+        return false;
+      }
+      return true;
+    });
+    if (activeServers.length > 0) {
+      // Run active non-skipped server SSH syncs in parallel while completely bypassing skipped servers
+      const settled = await Promise.allSettled(
+        activeServers.map((srv) => syncFromSingleServer(srv, batchId, localOut).then((count) => ({ srv, count }))),
+      );
+      const errors: string[] = [];
+      let anyOk = false;
+      for (const item of settled) {
+        if (item.status === 'fulfilled') {
+          syncedFiles += item.value.count;
+          syncedServers.push(item.value.srv);
+          anyOk = true;
+        } else {
+          errors.push(item.reason instanceof Error ? item.reason.message : String(item.reason));
+        }
+      }
+      if (!anyOk) {
+        throw new Error(errors.join(' | ') || `无法连接已启用服务器（${activeServers.join('/').toUpperCase()}）同步 ${batchId} 进度。`);
+      }
     }
   } else {
-    const cpu = experimentConsoleConfigs().find((s) => s.id === 'cpu' && s.type === 'ssh');
-    if (!cpu || cpu.type !== 'ssh') throw new Error('未在控制台找到已注册的 CPU 服务器配置。');
-    syncedFiles += await syncFromSingleServer('cpu', batchId, localOut);
+    if (isServerSkipped('cpu')) {
+      skippedServers.push('cpu');
+    } else {
+      const cpu = experimentConsoleConfigs().find((s) => s.id === 'cpu' && s.type === 'ssh');
+      if (!cpu || cpu.type !== 'ssh') throw new Error('未在控制台找到已注册的 CPU 服务器配置。');
+      syncedFiles += await syncFromSingleServer('cpu', batchId, localOut);
+      syncedServers.push('cpu');
+    }
   }
   invalidateVersionSummaryCache(batchId);
 
@@ -2321,7 +2345,7 @@ export async function syncCpuBatchFromServer(
     }
   }
 
-  return { ok: true, synced_files: syncedFiles };
+  return { ok: true, synced_files: syncedFiles, synced_servers: syncedServers, skipped_servers: skippedServers };
 }
 
 export interface RepairBlockedResult {
@@ -2340,7 +2364,13 @@ export interface RepairBlockedResult {
 export async function repairBlockedBatch(batchInput?: unknown): Promise<RepairBlockedResult> {
   const batchId = normalizeDistributedBatchId(batchInput ?? 'v14_dyim_v3');
   if (batchId === 'v15_anneal_eval' || batchId === 'v16_pymarl_baselines' || batchId === 'v17_custom_formations') {
-    const serverKey: 'gpu' | 'cpu' = batchId === 'v16_pymarl_baselines' ? 'cpu' : 'gpu';
+    let serverKey: 'gpu' | 'cpu' = batchId === 'v16_pymarl_baselines' ? 'cpu' : 'gpu';
+    if (serverKey === 'gpu' && isServerSkipped('gpu') && !isServerSkipped('cpu')) {
+      serverKey = 'cpu';
+    }
+    if (isServerSkipped(serverKey)) {
+      throw new Error(`${serverKey.toUpperCase()} 服务器已在 Web 端勾选屏蔽，已避开远端修复命令。`);
+    }
     const resolved = resolveSshTarget(serverKey);
     if (!resolved) {
       throw new Error(`未找到已注册的 ${serverKey.toUpperCase()} 服务器配置，无法远端修复 ${batchId} 阻碍任务。`);
@@ -2416,6 +2446,9 @@ export async function repairBlockedBatch(batchInput?: unknown): Promise<RepairBl
     };
   }
 
+  if (isServerSkipped('gpu')) {
+    throw new Error('GPU 服务器已在 Web 端勾选屏蔽，已避开远端 v14 修复命令。');
+  }
   const resolved = resolveSshTarget('gpu');
   if (!resolved) throw new Error('未找到已注册的 GPU 服务器配置，无法远端修复 v14 阻碍任务。');
   const remoteBase = '/data/Share/Student/2020/BaiChunhui/SC2BA-Lab';
@@ -2539,6 +2572,8 @@ export interface ServerLiveTelemetry {
   server_id: 'gpu' | 'cpu' | 'local';
   self_user: string;
   checked_at: string;
+  skipped?: boolean;
+  skip_reason?: string;
   v15_queue?: {
     ready_idle: number;
     running: number;
@@ -2576,15 +2611,15 @@ const DEFAULT_V15_POLICY: V15DispatchPolicy = {
   shared_allow_gpus: [],
   allow_shared_other_user_gpus: true,
   prefer_own_cards: false,
-  min_gpu_free_mib: 5000,
-  max_gpu_util_pct: 75,
+  min_gpu_free_mib: 4096,
+  max_gpu_util_pct: 80,
   vram_per_worker_mib: 900,
   max_workers_per_gpu: 16,
-  max_total_gpu_workers: 16,
+  max_total_gpu_workers: 36,
   qmix_on_cpu: true,
   cpu_fallback_enabled: true,
-  max_cpu_load_ratio: 1.75,
-  max_cpu_workers: 8,
+  max_cpu_load_ratio: 2.0,
+  max_cpu_workers: 16,
 };
 
 function v15LocalPolicyPath(): string {
@@ -3075,6 +3110,32 @@ export async function probeServerLiveTelemetry(
   if (serverId === 'local') {
     return probeLocalHostTelemetry(policyInput, sampleSource, historyHours);
   }
+  if (isServerSkipped(serverId)) {
+    const policy = policyInput ?? readV15DispatchPolicy();
+    const reason = serverSkipReason(serverId) ?? `${serverId.toUpperCase()} 服务器已在 Web 端勾选屏蔽，已跳过 SSH 探测。`;
+    const telemetry: ServerLiveTelemetry = {
+      server_id: serverId,
+      self_user: 'skipped',
+      checked_at: new Date().toISOString(),
+      skipped: true,
+      skip_reason: reason,
+      cpu: {
+        cores: 0,
+        load1: 0,
+        load5: 0,
+        load15: 0,
+        load_ratio: 0,
+        mem_free_gib: 0,
+        mem_total_gib: 0,
+        by_user: [],
+        top_processes: [],
+        tmux_sessions: [],
+      },
+      gpus: [],
+    };
+    const perf_history = readServerPerfHistory(serverId, historyHours);
+    return { telemetry, policy, recent_decisions: readV15RecentDecisions(16), perf_history };
+  }
   const resolved = resolveSshTarget(serverId);
   if (!resolved) throw new Error(`未找到已注册的 ${serverId.toUpperCase()} 服务器 SSH 配置。`);
 
@@ -3300,9 +3361,16 @@ export async function probeServerLiveTelemetry(
     '',
   ].join('\n');
 
-  const rawBuf = resolved.kind === 'password'
-    ? await passwordSshBuffer(resolved.server, 'python3 -', script, { timeoutMs: 25_000, maxBytes: 4 * 1024 * 1024 })
-    : await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, serverId);
+  let rawBuf: Buffer;
+  try {
+    rawBuf = resolved.kind === 'password'
+      ? await passwordSshBuffer(resolved.server, 'python3 -', script, { timeoutMs: 25_000, maxBytes: 4 * 1024 * 1024 })
+      : await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, serverId);
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    recordServerFailure(serverId, errMsg, { critical: isCriticalFaultMessage(errMsg) });
+    throw err;
+  }
 
   const rawText = rawBuf.toString('utf8').trim();
   const lastJsonLine = rawText.split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{')) ?? '{}';
@@ -3350,6 +3418,11 @@ export async function probeServerLiveTelemetry(
   } catch {
     // non-blocking performance history recording
   }
+  if (serverId === 'gpu' && gpus.length === 0) {
+    recordServerFailure(serverId, 'GPU 透视未读取到任何显卡（nvidia-smi 异常或无可用卡）', { critical: true });
+  } else {
+    recordServerHealthy(serverId);
+  }
   const perf_history = readServerPerfHistory(serverId, historyHours);
   const recentDecisions = parsed.remote_decisions?.length ? parsed.remote_decisions : readV15RecentDecisions(16);
   return { telemetry, policy, recent_decisions: recentDecisions, perf_history };
@@ -3384,8 +3457,18 @@ export async function saveAndPushGlobalDispatchPolicy(
     // ignore local mirror error
   }
 
-  const targetSrv: 'gpu' | 'cpu' = input.server === 'cpu' ? 'cpu' : 'gpu';
-  const resolved = resolveSshTarget(targetSrv) ?? resolveSshTarget('gpu');
+  const requestedSrv: 'gpu' | 'cpu' = input.server === 'cpu' ? 'cpu' : 'gpu';
+  const targetSrv: 'gpu' | 'cpu' | null = !isServerSkipped(requestedSrv)
+    ? requestedSrv
+    : !isServerSkipped('cpu')
+      ? 'cpu'
+      : !isServerSkipped('gpu')
+        ? 'gpu'
+        : null;
+  if (!targetSrv) {
+    return { ok: true, policy: next, pushed_remote: false, remote_error: '远端服务器均已在 Web 端屏蔽，策略仅保存在本地。' };
+  }
+  const resolved = resolveSshTarget(targetSrv);
   if (!resolved) {
     return { ok: true, policy: next, pushed_remote: false, remote_error: '未找到服务器 SSH 配置，仅保存在本地。' };
   }
@@ -3427,6 +3510,9 @@ export async function launchGlobalAutoScheduler(
 ): Promise<{ ok: true; session: string; batch_id: DistributedBatchId; already_running: boolean }> {
   const batchId = normalizeDistributedBatchId(batchInput ?? 'v16_pymarl_baselines');
   const targetSrv: 'gpu' | 'cpu' = serverInput === 'cpu' ? 'cpu' : 'gpu';
+  if (isServerSkipped(targetSrv)) {
+    throw new Error(`${targetSrv.toUpperCase()} 服务器已在 Web 端勾选屏蔽，已阻止启动远端自动调度。`);
+  }
   const resolved = resolveSshTarget(targetSrv);
   if (!resolved) throw new Error(`未找到 ${targetSrv.toUpperCase()} 服务器 SSH 配置。`);
   const policy = readV15DispatchPolicy();
@@ -3527,9 +3613,9 @@ export function buildManualDispatchCommand(opts: ManualDispatchCommandOptions): 
   } else if (batchId === 'v17_custom_formations') {
     const remoteOut = `${remoteBase}/hrl_v2/runs/v17_custom_formations`;
     if (politeGuard) {
-      runnerCmd = `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} v17 --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} --max-arms ${count} --max-workers ${concurrency} --direction ${dirFlag} --host-id ${hostId} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+      runnerCmd = `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} v17 --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} --max-arms ${count} --max-workers ${concurrency} --direction ${dirFlag} --host-id ${hostId} --allow-p2 --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
     } else {
-      runnerCmd = `${makeDirectEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -m hrl_v2.v17_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --host-id ${hostId} --out-root ${remoteOut} --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+      runnerCmd = `${makeDirectEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -m hrl_v2.v17_distributed run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --host-id ${hostId} --out-root ${remoteOut} --ignore-p2-gate --wnc-url '' 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
     }
   } else if (batchId === 'v16_pymarl_baselines') {
     const remoteOut = `${remoteBase}/hrl_v2/runs/v16_pymarl_baselines`;
@@ -3624,7 +3710,7 @@ export async function dispatchLocalManualBatch(input: Record<string, unknown>): 
     pyMod = 'hrl_v2.v18_v20_runner';
   } else if (batchId === 'v17_custom_formations') {
     pyMod = 'hrl_v2.v17_distributed';
-    extraArgs = ['--wnc-url', ''];
+    extraArgs = ['--ignore-p2-gate', '--wnc-url', ''];
   } else if (batchId === 'v16_pymarl_baselines') {
     pyMod = 'hrl_v2.v16_distributed';
     extraArgs = ['--wnc-url', ''];
@@ -3722,6 +3808,8 @@ export async function dispatchGlobalManualBatch(input: Record<string, unknown>):
   count: number;
   concurrency: number;
   polite_guard: boolean;
+  guard_tier?: RollingGuardTier;
+  guard_label?: string;
 }> {
   const batchId = normalizeDistributedBatchId(input.batch_id ?? 'v15_anneal_eval');
   const rawTargetsPreview: string[] = Array.isArray(input.targets)
@@ -3768,13 +3856,33 @@ export async function dispatchGlobalManualBatch(input: Record<string, unknown>):
     throw new Error('请至少选择一张 GPU 卡（GPU 0~7）或 CPU 节点。');
   }
 
+  if (isServerSkipped(serverId)) {
+    throw new Error(`${serverId.toUpperCase()} 服务器已在 Web 端勾选屏蔽，无法向其派发任务（请在顶部取消屏蔽或改选已启用的 CPU 服务器）。`);
+  }
   const resolved = resolveSshTarget(serverId);
   if (!resolved) throw new Error(`未找到 ${serverId.toUpperCase()} 服务器 SSH 配置，无法派发。`);
 
+  let rollingGuard = evaluateRollingDispatchGuard([]);
+  try {
+    const recentHist = readServerPerfHistory(serverId, 0.5, 60);
+    rollingGuard = evaluateRollingDispatchGuard(recentHist.samples, { windowMinutes: 30 });
+  } catch {
+    // Non-blocking fallback to balanced default
+  }
+
   const countRaw = Math.round(Number(input.count ?? 8));
   const count = Number.isFinite(countRaw) ? Math.max(1, Math.min(400, countRaw)) : 8;
-  const maxConcCap = serverId === 'cpu' ? 128 : device === 'cpu' ? 24 : Math.min(32, Math.max(12, gpuIndices.length * 10));
-  const defaultConc = Math.min(count, serverId === 'cpu' ? 64 : device === 'cpu' ? 12 : Math.min(maxConcCap, Math.max(8, gpuIndices.length * 8)));
+  const maxConcCap = serverId === 'cpu'
+    ? 160
+    : device === 'cpu'
+      ? 32
+      : Math.min(48, Math.max(12, gpuIndices.length * 10));
+  const tierDefaultConc = serverId === 'cpu'
+    ? rollingGuard.recommended_cpu_workers
+    : device === 'cpu'
+      ? Math.max(4, Math.round(16 * Math.max(0.25, rollingGuard.scale_multiplier)))
+      : Math.min(maxConcCap, Math.max(4, gpuIndices.length * rollingGuard.recommended_gpu_workers_per_card));
+  const defaultConc = Math.min(count, tierDefaultConc);
   const concRaw = input.concurrency !== undefined && input.concurrency !== '' ? Math.round(Number(input.concurrency)) : defaultConc;
   const concurrency = Number.isFinite(concRaw) ? Math.max(1, Math.min(count, maxConcCap, concRaw)) : defaultConc;
 
@@ -3853,6 +3961,8 @@ export async function dispatchGlobalManualBatch(input: Record<string, unknown>):
     count,
     concurrency,
     polite_guard: politeGuard,
+    guard_tier: rollingGuard.tier,
+    guard_label: rollingGuard.label,
   };
 }
 

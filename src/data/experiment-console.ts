@@ -164,6 +164,26 @@ export interface ExperimentSnapshot {
   profiles: Record<string, { epochs: number | null; miniBatches: number | null; rolloutThreads: number | null; episodeLength: number | null }>;
 }
 
+export type ServerExcludeSource = 'manual' | 'auto-fault';
+
+export interface ServerProbeLayerResult {
+  ok: boolean;
+  summary: string;
+  detail?: string;
+  durationMs: number;
+}
+
+export interface ServerRecoveryProbeReport {
+  serverId: string;
+  checkedAt: string;
+  trigger: 'manual' | 'scheduled';
+  layer1: ServerProbeLayerResult;
+  layer2: ServerProbeLayerResult | null;
+  outcome: 'restored' | 'excluded_layer1' | 'excluded_layer2';
+  restored: boolean;
+  message: string;
+}
+
 export interface ExperimentServer {
   id: string;
   label: string;
@@ -172,6 +192,11 @@ export interface ExperimentServer {
   addressLine?: string;
   refresh?: ExperimentRefreshStatus;
   monitorOnly?: boolean;
+  skipped?: boolean;
+  skipReason?: string | null;
+  excludeSource?: ServerExcludeSource | null;
+  consecutiveFailures?: number;
+  lastProbe?: ServerRecoveryProbeReport | null;
   setup?: ExperimentServerSetup;
   snapshot: ExperimentSnapshot | null;
 }
@@ -206,8 +231,14 @@ export interface ExperimentRequest {
 export interface ExperimentBoard {
   configured: boolean;
   refresh: ExperimentRefreshStatus;
+  recoveryProbe?: {
+    enabled: boolean;
+    seconds: number;
+    lastRun: { at: number; outcome: 'success' | 'partial' | 'failed' } | null;
+  };
   snapshot: ExperimentSnapshot | null;
   servers: ExperimentServer[];
+  skippedServers?: string[];
   requests: ExperimentRequest[];
   projects: ExperimentProjectOption[];
   taskTypes: ExperimentTaskType[];

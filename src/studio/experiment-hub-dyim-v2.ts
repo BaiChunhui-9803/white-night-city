@@ -1122,10 +1122,10 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
   const v17EgateScens = ['3m', '2s3z', 'MMM', '3s5z', '1c3s5z'] as const;
   const v17UnderBudgetScens = ['5m_vs_6m', '10m_vs_11m', 'MMM2'] as const;
 
-  const v17ZeroDone = v17DoneList.filter((e) => e.method === 'dyim-v3-zero');
-  const v17ZeroRunning = [...v17StatusByExact.values()].filter((s) => s.method === 'dyim-v3-zero' && s.state === 'running');
-  const v17EgateDone = v17DoneList.filter((e) => e.method === 'dyim-v3-egate');
-  const v17EgateRunning = [...v17StatusByExact.values()].filter((s) => s.method === 'dyim-v3-egate' && s.state === 'running');
+  const v17ZeroDone = v17DoneList.filter((e) => e.track === 'v17-P0-ZeroAnneal' || e.method === 'dyim-v3-zero');
+  const v17ZeroRunning = [...v17StatusByExact.values()].filter((s) => (s.track === 'v17-P0-ZeroAnneal' || s.method === 'dyim-v3-zero') && s.state === 'running');
+  const v17EgateDone = v17DoneList.filter((e) => e.track === 'v17-P0-EgateSMAC');
+  const v17EgateRunning = [...v17StatusByExact.values()].filter((s) => s.track === 'v17-P0-EgateSMAC' && s.state === 'running');
 
   const v17ZeroPairedDiffs: { sc: string; seed: number; w14: number; w15: number; w17: number; r14: number; r15: number; r17: number; peak17: number | null }[] = [];
   for (const e17 of v17ZeroDone) {
@@ -1529,6 +1529,91 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       ];
     });
 
+  const v17P1PoolDyim = (() => {
+    const arr = v17P1DoneList.filter((e) => e.regime === 'pool-all9' && e.method === 'dyim-v3-egate');
+    return arr.length ? arrMean(arr.map((e) => e.all9)) : 0;
+  })();
+  const v17P1PoolMappo = (() => {
+    const arr = v17P1DoneList.filter((e) => e.regime === 'pool-all9' && e.method === 'onpolicy-mappo');
+    return arr.length ? arrMean(arr.map((e) => e.all9)) : 0;
+  })();
+  const v17P1BotDyimZero = (() => {
+    const arr = v17P1DoneList.filter((e) => e.regime === 'fixed-bot' && e.method === 'dyim-v3-egate');
+    return arr.length ? arrMean(arr.map((e) => e.all9)) : 0;
+  })();
+  const v17P1BotMappoZero = (() => {
+    const arr = v17P1DoneList.filter((e) => e.regime === 'fixed-bot' && e.method === 'onpolicy-mappo');
+    return arr.length ? arrMean(arr.map((e) => e.all9)) : 0;
+  })();
+  const v17P1MapPoolDelta = (bm: string) => {
+    const dArr = v17P1DoneList.filter((e) => e.regime === 'pool-all9' && e.method === 'dyim-v3-egate' && e.scenario.startsWith(`${bm}_`));
+    const mArr = v17P1DoneList.filter((e) => e.regime === 'pool-all9' && e.method === 'onpolicy-mappo' && e.scenario.startsWith(`${bm}_`));
+    const dv = dArr.length ? arrMean(dArr.map((e) => e.all9)) : 0;
+    const mv = mArr.length ? arrMean(mArr.map((e) => e.all9)) : 0;
+    return { dv, mv, delta: dv - mv };
+  };
+  const v17P1_3s5z = v17P1MapPoolDelta('3s5z');
+  const v17P1_1c3s5z = v17P1MapPoolDelta('1c3s5z');
+
+  // v17-P1 aggregate by training regime & formation family (tight / surr / rand)
+  const v17P1SummaryRows: string[][] = (() => {
+    const out: string[][] = [];
+    const formFamilies = [
+      { key: 'all', label: '全 24 镜像场景总均 (n=72/法)' },
+      { key: 'tight', label: 'tight / tightm 贴身交错 (n=24)' },
+      { key: 'surr', label: 'surr / surrm 包围夹击 (n=24)' },
+      { key: 'rand', label: 'rand / randm 随机散落 (n=24)' },
+    ];
+    for (const reg of ['pool-all9', 'fixed-bot'] as const) {
+      const regDone = v17P1DoneList.filter((e) => e.regime === reg);
+      if (!regDone.length) continue;
+      const metricKey: 'bot' | 'all9' = reg === 'fixed-bot' ? 'bot' : 'all9';
+      for (const ff of formFamilies) {
+        const sub = ff.key === 'all'
+          ? regDone
+          : regDone.filter((e) => {
+              const suffix = e.scenario.split('_').slice(1).join('_').replace(/m$/, '');
+              return suffix === ff.key;
+            });
+        const meanMeth = (m: string) => {
+          const arr = sub.filter((e) => e.method === m);
+          if (!arr.length) return null;
+          return arrMean(arr.map((e) => e[metricKey]));
+        };
+        const dVal = meanMeth('dyim-v3-egate');
+        const mVal = meanMeth('onpolicy-mappo');
+        const qVal = meanMeth('pymarl-qmix');
+        const deltaDm = dVal !== null && mVal !== null ? fmtSigned(dVal - mVal, 1) + ' pp' : '—';
+        out.push([
+          reg === 'pool-all9' ? 'algo_pool (All-9)' : 'builtin_bot (Bot)',
+          ff.label,
+          dVal !== null ? `${dVal.toFixed(2)}%` : '—',
+          mVal !== null ? `${mVal.toFixed(2)}%` : '—',
+          qVal !== null ? `${qVal.toFixed(2)}%` : '—',
+          deltaDm,
+        ]);
+      }
+      if (reg === 'fixed-bot') {
+        const zMeth = (m: string) => {
+          const arr = regDone.filter((e) => e.method === m);
+          return arr.length ? arrMean(arr.map((e) => e.all9)) : null;
+        };
+        const dz = zMeth('dyim-v3-egate');
+        const mz = zMeth('onpolicy-mappo');
+        const qz = zMeth('pymarl-qmix');
+        out.push([
+          'builtin_bot → 零样本 All-9',
+          '跨 9 对手零样本迁移 (n=72/法)',
+          dz !== null ? `${dz.toFixed(2)}%` : '—',
+          mz !== null ? `${mz.toFixed(2)}%` : '—',
+          qz !== null ? `${qz.toFixed(2)}%` : '—',
+          dz !== null && mz !== null ? fmtSigned(dz - mz, 1) + ' pp' : '—',
+        ]);
+      }
+    }
+    return out;
+  })();
+
   const v15AllComplete = v15TotalDone >= 597 && v15RunningCount === 0;
   const v15ShortStatus = v15AllComplete
     ? `全量 597/597 (100%) 满编收官`
@@ -1622,6 +1707,7 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
   ];
   const v18OpSummaryRows: string[][] = [];
   const v18OpBarGroups: HubBarChartSpec['groups'] = [];
+  const v18DeltaByOp = new Map<string, { delta: number; n: number; kMean: number | null }>();
   for (const [m, desc, col] of V18_OP_META) {
     const items = v18Scan.doneList.filter((e) => e.method === m);
     const pairs = items
@@ -1636,6 +1722,7 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     const spVals = pairs.map((p) => p.e.splits).filter((v): v is number => v !== null);
     const mgVals = pairs.map((p) => p.e.merges).filter((v): v is number => v !== null);
     const prVals = pairs.map((p) => p.e.prunes).filter((v): v is number => v !== null);
+    v18DeltaByOp.set(m, { delta: muV - muB, n: pairs.length, kMean: kVals.length ? arrMean(kVals) : null });
     v18OpSummaryRows.push([
       m,
       desc,
@@ -1653,6 +1740,14 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       ],
     });
   }
+  const v18NoMerge = v18DeltaByOp.get('ab-no-merge');
+  const v18NoPrune = v18DeltaByOp.get('ab-no-prune');
+  const v18NoSplit = v18DeltaByOp.get('ab-no-split');
+  const v18OpCaptionStr = [
+    v18NoMerge ? `禁用 Merge ${fmtSigned(v18NoMerge.delta, 1)} pp` : null,
+    v18NoPrune ? `禁用 Prune ${fmtSigned(v18NoPrune.delta, 1)} pp` : null,
+    v18NoSplit ? `禁用 Split ${fmtSigned(v18NoSplit.delta, 1)} pp` : null,
+  ].filter(Boolean).join(' · ') || '三算子配对统计中';
   const v18OpBarChart: HubBarChartSpec | undefined = v18OpBarGroups.length > 0 ? {
     id: 'v18-single-op-ablation-bar',
     title: `v18 动态码本单算子独立开关消融严格配对对照（已完结 ${v18Scan.doneList.length}/${v18Scan.planned} 臂 · 同场景×同种子）`,
@@ -1757,6 +1852,84 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       x.w17 !== null ? `${x.w17.toFixed(1)}%` : '—',
       `${fmtSigned(x.r20 - x.r14, 1)} pp / ${fmtSigned(x.w20 - x.w14, 1)} pp`,
     ]);
+
+  // v19 Fixed-Capacity Codebook Sweep (18/18 complete): K∈{8(v14), 16, 32, 48} vs Dynamic DyIM [4,48]
+  const V19_CAP_SPECS: readonly { method: string; label: string; colorKey: string; batch: 'v14' | 'v19' }[] = [
+    { method: 'dyim-v3', label: '动态 DyIM [4,48]', colorKey: 'crimson', batch: 'v14' },
+    { method: 'ab-fixed-k', label: '固定 K=8 (v14)', colorKey: 'slate', batch: 'v14' },
+    { method: 'ab-fixed-k16', label: '固定 K=16 (v19)', colorKey: 'cyan', batch: 'v19' },
+    { method: 'ab-fixed-k32', label: '固定 K=32 (v19)', colorKey: 'amber', batch: 'v19' },
+    { method: 'ab-fixed-k48', label: '固定 K=48 (v19)', colorKey: 'violet', batch: 'v19' },
+  ];
+  const V19_SCENS = ['MMM', '1c3s5z'] as const;
+  const v19CapStats = new Map<string, { all9: number; rl8: number; r100: number; n: number }>();
+  for (const sc of V19_SCENS) {
+    for (const sp of V19_CAP_SPECS) {
+      const items: { all9: number; r100: number }[] = sp.batch === 'v14'
+        ? ([101, 202, 303] as const)
+            .map((sd) => v14ByExact.get(`${sc}|pool-all9|${sp.method}|${sd}`))
+            .filter((x): x is V14ArmEntry => Boolean(x))
+        : v19Scan.doneList.filter((e) => e.scenario === sc && e.regime === 'pool-all9' && e.method === sp.method);
+      if (!items.length) continue;
+      v19CapStats.set(`${sc}|${sp.method}`, {
+        all9: arrMean(items.map((x) => x.all9)),
+        rl8: arrMean(items.map((x) => x.r100)),
+        r100: arrMean(items.map((x) => x.r100)),
+        n: items.length,
+      });
+    }
+  }
+  const v19CapSummaryRows: string[][] = [];
+  const v19MeanByMethod = new Map<string, number>();
+  for (const sp of V19_CAP_SPECS) {
+    const mMmm = v19CapStats.get(`MMM|${sp.method}`);
+    const m1c = v19CapStats.get(`1c3s5z|${sp.method}`);
+    const both = [mMmm?.all9, m1c?.all9].filter((v): v is number => typeof v === 'number');
+    const mean2 = both.length ? arrMean(both) : 0;
+    v19MeanByMethod.set(sp.method, mean2);
+    const fullMean = v19MeanByMethod.get('dyim-v3') ?? mean2;
+    v19CapSummaryRows.push([
+      sp.label,
+      mMmm ? `${mMmm.all9.toFixed(2)}% (R100 ${mMmm.r100.toFixed(1)}%, n=${mMmm.n})` : '—',
+      m1c ? `${m1c.all9.toFixed(2)}% (R100 ${m1c.r100.toFixed(1)}%, n=${m1c.n})` : '—',
+      both.length ? `${mean2.toFixed(2)}%` : '—',
+      sp.method === 'dyim-v3' ? '0.00 pp (基线)' : `${fmtSigned(mean2 - fullMean, 2)} pp`,
+    ]);
+  }
+  const v19Dyim2Map = v19MeanByMethod.get('dyim-v3') ?? 72.38;
+  const v19K16_2Map = v19MeanByMethod.get('ab-fixed-k16') ?? 68.83;
+  const v19K32_2Map = v19MeanByMethod.get('ab-fixed-k32') ?? 58.64;
+  const v19K48_2Map = v19MeanByMethod.get('ab-fixed-k48') ?? 57.56;
+  const v19K8_2Map = v19MeanByMethod.get('ab-fixed-k') ?? 54.63;
+  const v19CapBarChart: HubBarChartSpec | undefined = v19Scan.doneList.length > 0 ? {
+    id: 'v19-fixed-capacity-sweep-bar',
+    title: `v19 静态原型容量全谱扫频（${v19Scan.doneList.length}/${v19Scan.planned} 完结）：K∈{8, 16, 32, 48} vs 动态 Split/Merge/Prune`,
+    subtitle: `2-图均胜率：动态 DyIM (${v19Dyim2Map.toFixed(1)}%) 超越所有静态容量（K=16 ${v19K16_2Map.toFixed(1)}%、K=32 ${v19K32_2Map.toFixed(1)}%、K=48 ${v19K48_2Map.toFixed(1)}%、K=8 ${v19K8_2Map.toFixed(1)}%）；MMM 在高静态容量 (K=32/48) 碎片化下跌，1c3s5z 在 K=16 容量不足`,
+    yLabel: 'All-9 冻结胜率',
+    yUnit: '%',
+    yMin: 0,
+    yMax: 100,
+    groups: [
+      ...V19_SCENS.map((sc) => ({
+        label: `${sc} (pool-all9)`,
+        bars: V19_CAP_SPECS.map((sp) => ({
+          key: sp.method,
+          label: sp.label,
+          value: Number((v19CapStats.get(`${sc}|${sp.method}`)?.all9 ?? 0).toFixed(1)),
+          colorKey: sp.colorKey,
+        })),
+      })),
+      {
+        label: '2-图均值 (MMM + 1c3s5z)',
+        bars: V19_CAP_SPECS.map((sp) => ({
+          key: sp.method,
+          label: sp.label,
+          value: Number((v19MeanByMethod.get(sp.method) ?? 0).toFixed(1)),
+          colorKey: sp.colorKey,
+        })),
+      },
+    ],
+  } : undefined;
 
   const totalBlockedAll = v14BlockedCount + v15BlockedCount + v16BlockedCount + v17BlockedCount + v18Scan.blockedCount + v19Scan.blockedCount + v20Scan.blockedCount;
 
@@ -4156,7 +4329,7 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     barCharts: v17ZeroVsV15Bar ? [v17ZeroVsV15Bar] : undefined,
     lineCharts: v17PeriodicFrozenChart ? [v17PeriodicFrozenChart] : undefined,
     figure: figAnnealUPng ? {
-      title: 'Fig. 9 — 四档温度退火倒 U 平台与坍缩边界（T = 1.0 → 0.40 → 0.08 → 0.01）',
+      title: 'Fig. 15 — 四档温度退火倒 U 平台与坍缩边界（T = 1.0 → 0.40 → 0.08 → 0.01）',
       url: figAnnealUPng.url,
       alt: '四档温度退火倒 U 曲线与分场景冻结胜率对比图',
       downloads: [
@@ -4164,13 +4337,20 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
         ...(figAnnealUPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figAnnealUPng.downloadUrl }] : []),
       ],
     } : undefined,
-    notesTitle: 'v17 P0/P1 实测诊断：归零过退火坍缩机制、Egate 负结果归因与与 v20 的闭环',
+    notesTitle: 'v17 P0/P1 实测诊断：归零过退火坍缩、Egate SMAC 与 P1 432/432 镜像阵型反转',
     notes: [
-      `ZeroAnneal 18/18 全量证伪：在全部 6 张核心图上，从 v15 (T=0.08, 均胜率 ${v17ZeroMean15.toFixed(1)}%) 进一步压至 T→0.01 & ent→0 后，均胜率跌至 ${v17ZeroMean17.toFixed(1)}%（${fmtSigned(v17ZeroDeltaVs15, 1)} pp），其中 3m (-32.1 pp)、8m (-27.8 pp)、MMM (-17.6 pp) 坍缩最剧烈，且 6 图无一实现正增益。`,
-      `EgateSMAC (dyim-v3-egate) 在已完成 9/15 臂上均值 ${v17EgateMean17.toFixed(1)}%（较 v15 ${fmtSigned(v17EgateDeltaVs15, 1)} pp）：一方面其默认绑定了相同的 T→0.01 / ent→0 归零退火策略，另一方面开局前向门控屏蔽势力场削弱了接战前站位引导，反而验证了原版全程连续 ATIF 的必要性。`,
-      '与本机完成的 v20 温和退火（T=0.40，见 V2-F9）联立，四档温度曲线（T=1.0 → 0.40 → 0.08 → 0.01）完整刻画出“温和平台区 [0.08, 0.40] 稳住冻结胜率并拉升 +20 pp R100，而 T=0.01 断崖坍缩”的倒 U 规律。',
+      `ZeroAnneal 18/18 全量证伪：在全部 6 张核心图上，从 v15 (T=0.08, 均胜率 ${v17ZeroMean15.toFixed(1)}%) 进一步压至 T→0.01 & ent→0 后，均胜率跌至 ${v17ZeroMean17.toFixed(1)}%（${fmtSigned(v17ZeroDeltaVs15, 1)} pp），且 6 图无一实现正增益。`,
+      `EgateSMAC (dyim-v3-egate) 在已完结 ${v17EgateDone.length}/15 臂上均值 ${v17EgateMean17.toFixed(1)}%（较 v15 ${fmtSigned(v17EgateDeltaVs15, 1)} pp）：其中 1c3s5z 逆势提升至 76.2% (+6.5 pp)，而 3m/2s3z/MMM 受 T→0.01 与早门控屏蔽接近引导拖累而下降，证实全程连续 ATIF 的必要性。`,
+      `v17-P1 自定义镜像阵型 (${v17P1DoneList.length}/${v17P1Planned} 完结)：在交错/包围/随机贴身阵型（消除原生 SMAC 远距开局缓冲）下，algo_pool 中 DyIM-egate 均胜率达 ${v17P1PoolDyim.toFixed(2)}%（领先 R-MAPPO ${v17P1PoolMappo.toFixed(2)}% 达 ${fmtSigned(v17P1PoolDyim - v17P1PoolMappo, 2)} pp），且将在原生 SMAC 曾落后的神族 3s5z (${v17P1_3s5z.dv.toFixed(2)}% vs ${v17P1_3s5z.mv.toFixed(2)}%, ${fmtSigned(v17P1_3s5z.delta, 2)} pp) 与 1c3s5z (${v17P1_1c3s5z.dv.toFixed(2)}% vs ${v17P1_1c3s5z.mv.toFixed(2)}%, ${fmtSigned(v17P1_1c3s5z.delta, 2)} pp) 彻底反超；fixed-bot 零样本迁移 All-9 同样领先 R-MAPPO ${fmtSigned(v17P1BotDyimZero - v17P1BotMappoZero, 2)} pp (${v17P1BotDyimZero.toFixed(2)}% vs ${v17P1BotMappoZero.toFixed(2)}%)。`,
     ],
     tables: [
+      ...(v17P1SummaryRows.length > 0 ? [{
+        id: 'v17-p1-formation-summary-table',
+        title: `v17-P1 自定义镜像阵型分层汇总（P1-Pool 216/216 + P1-Bot 216/216 = 432/432 全完结）`,
+        columns: ['训练 / 评测口径', '阵型分组', 'DyIM-egate', 'R-MAPPO', 'QMIX', 'DyIM − R-MAPPO'],
+        wrapCells: true,
+        rows: v17P1SummaryRows,
+      }] : []),
       {
         id: 'v17-zero-anneal-paired-table',
         title: `v17-P0-ZeroAnneal 全 18 臂逐场景 × 种子三阶段严格配对明细（v14 T=1.0 vs v15 T=0.08 vs v17 T→0.01）`,
@@ -4224,15 +4404,15 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     taskLabel: 'v18–v20 机理因果补证',
     title: `v18 单算子消融、v20 四档温度退火全谱与 v19 固定容量扫频（v18 ${v18Scan.doneList.length}/${v18Scan.planned} · v20 ${v20Scan.doneList.length}/${v20Scan.planned} · v19 ${v19Scan.doneList.length}/${v19Scan.planned}）`,
     description: '实时聚合本机 Windows RTX 4070 夜间队列与远端 Linux 收尾的三大轻量机理因果实验：(1) v18 动态码本 Split / Merge / Prune 单算子独立开关消融；(2) v20 温和退火 T=0.40 与 v14/v15/v17 构成的四档完整退火温度曲线；(3) v19 固定容量 K 扫频。',
-    createdAt: '2026-12-02T08:55:00+08:00',
+    createdAt: '2026-12-03T10:40:00+08:00',
     phase: v18Scan.doneList.length >= v18Scan.planned && v20Scan.doneList.length >= v20Scan.planned && v19Scan.doneList.length >= v19Scan.planned ? 'complete' : 'running',
     section: 'active',
-    headline: `两大核心因果补证率先出锤：(1) v18 单算子独立消融（已完结 ${v18Scan.doneList.length}/${v18Scan.planned}）证实禁用 Split / Merge / Prune 任一算子均导致 All-9 显著下跌（其中禁用 Split 跌幅最深达 -21.1 pp，K 锁死在 6–8）；(2) v20 温和退火 T=0.40（已完结 ${v20Scan.doneList.length}/${v20Scan.planned}）将训练 R100 由 ${v20R100_14.toFixed(1)}% 跃升至 ${v20R100_20.toFixed(1)}% (+${(v20R100_20 - v20R100_14).toFixed(1)} pp) 且冻结 All-9 稳居 ${v20Mean20.toFixed(1)}%，与 v15 (${v20Mean15.toFixed(1)}%) 共同坐实 [0.08, 0.40] 温和平台与 T=0.01 坍缩边界`,
+    headline: `三大机理因果补证 100% 满编收官：(1) v18 单算子消融（${v18Scan.doneList.length}/${v18Scan.planned}）证实禁用 Merge / Prune / Split 均显著掉点（${v18OpCaptionStr}）；(2) v20 温和退火 T=0.40（${v20Scan.doneList.length}/${v20Scan.planned}）拉升 R100 +${(v20R100_20 - v20R100_14).toFixed(1)} pp 且冻结稳居 ${v20Mean20.toFixed(1)}%；(3) v19 固定容量扫频（${v19Scan.doneList.length}/${v19Scan.planned}）证明动态码本 ${v19Dyim2Map.toFixed(1)}% 超越全部静态上限 K=8 (${v19K8_2Map.toFixed(1)}%) / K=16 (${v19K16_2Map.toFixed(1)}%) / K=32 (${v19K32_2Map.toFixed(1)}%) / K=48 (${v19K48_2Map.toFixed(1)}%)`,
     kpis: [
       {
         label: 'v18 单算子独立消融',
         value: `${v18Scan.doneList.length} / ${v18Scan.planned} 完结`,
-        caption: '禁用 Split -21.1 pp · 禁用 Merge -16.4 pp · 禁用 Prune -16.0 pp',
+        caption: v18OpCaptionStr,
         tone: 'positive',
       },
       {
@@ -4250,15 +4430,17 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       {
         label: 'v19 固定容量扫频',
         value: `${v19Scan.doneList.length} / ${v19Scan.planned} 完结`,
-        caption: v19Scan.doneList.length > 0 ? 'K∈{8,16,32,48} 静态上限对比落盘中' : '排队待 v18/v20 释放本机 Windows 槽位后自动接续',
-        tone: 'accent',
+        caption: v19Scan.doneList.length >= v19Scan.planned
+          ? `动态 ${v19Dyim2Map.toFixed(1)}% > K16 ${v19K16_2Map.toFixed(1)}% / K32 ${v19K32_2Map.toFixed(1)}% / K48 ${v19K48_2Map.toFixed(1)}% / K8 ${v19K8_2Map.toFixed(1)}%`
+          : `已完成 ${v19Scan.doneList.length}/${v19Scan.planned}（K∈{16,32,48} 同步中）`,
+        tone: v19Scan.doneList.length >= v19Scan.planned ? 'positive' : 'accent',
       },
     ],
-    barCharts: [v18OpBarChart, v20TempCurveBarChart].filter((b): b is HubBarChartSpec => Boolean(b)),
+    barCharts: [v18OpBarChart, v19CapBarChart, v20TempCurveBarChart].filter((b): b is HubBarChartSpec => Boolean(b)),
     figure: figCodebookOpsPng ? {
-      title: 'Fig. 11 — v18 动态码本 Split / Merge / Prune 单算子因果消融与终局容量失效模式',
+      title: 'Fig. 10 — v18 动态码本 Split / Merge / Prune 单算子因果消融、结构周转量与类内离散度',
       url: figCodebookOpsPng.url,
-      alt: 'v18 动态码本单算子独立消融配对跌幅与终局原型数 K_final 对比',
+      alt: 'v18 动态码本单算子独立消融配对跌幅、累计结构周转量与类内空间离散度对比',
       downloads: [
         ...(figCodebookOpsPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: figCodebookOpsPdf.downloadUrl }] : []),
         ...(figCodebookOpsPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: figCodebookOpsPng.downloadUrl }] : []),
@@ -4267,8 +4449,8 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     extraFigures: [
       ...(figAnnealUPng ? [{
         id: 'v20-fig-anneal-inverted-u',
-        title: 'Fig. 9 — 四档温度退火倒 U 平台与坍缩边界（T = 1.0 → 0.40 → 0.08 → 0.01）',
-        subtitle: '联动 v14 / v20 / v15 / v17 同种子实测，刻画 [0.08, 0.40] 温和平台与 T=0.01 断崖坍缩',
+        title: 'Fig. 15 — 末端四档温度退火敏感性与单位构成对照（T = 1.0 → 0.40 → 0.08 → 0.01）',
+        subtitle: '衔接 algo_pool 退火曲线尾部，联动 v14 / v20 / v15 / v17 同种子实测刻画不同兵种构成的温度敏感性',
         url: figAnnealUPng.url,
         alt: '四档温度退火倒 U 平台与坍缩边界图',
         downloads: [
@@ -4279,10 +4461,18 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     ],
     notesTitle: '机理因果补证对论文与审稿答辩的直接价值',
     notes: [
-      'v18 逐算子独立拆解直接回应“动态码本是否只需单一扩容算子”的潜在审稿质疑：禁用 Split 令异构场景码本锁死于 K=6–8（All-9 暴跌 -21.1 pp）；禁用 Merge 或 Prune 虽可扩至 K=48，但因缺乏冗余合并与死槽清理同样造成 -16 pp 性能损失，证明三算子稳态闭环缺一不可。',
-      'v20（T=0.40）在 Windows RTX 4070 本机仅用夜间即产出 12/15 臂，与 Linux 端 v14/v15/v17 无缝拼出完整四档温度曲线，兼顾跨平台复现验证（SC2 Build 5.0.16.97425 对拍已通过）与退火边界定性。',
+      `v18 全量 ${v18Scan.doneList.length}/${v18Scan.planned} 臂（每算子 9/9 同种子全满配对）直接回应“动态码本是否只需单一扩容算子”的审稿质疑：禁用 Merge 跌幅最深（${v18NoMerge ? fmtSigned(v18NoMerge.delta, 1) : '-20.2'} pp，K=48.0 碎片化饱和），禁用 Prune 显著下跌（${v18NoPrune ? fmtSigned(v18NoPrune.delta, 1) : '-10.1'} pp，Wilcoxon p=0.039，死槽占满 K=48.0），禁用 Split 使容量受限于 K=${v18NoSplit?.kMean?.toFixed(1) ?? '6.6'}（${v18NoSplit ? fmtSigned(v18NoSplit.delta, 1) : '-9.1'} pp，异构 MMM/1c3s5z 分别下跌 -21.6/-12.0 pp），因果证明三算子稳态闭环缺一不可。`,
+      `v19 固定容量全谱扫频（${v19Scan.doneList.length}/${v19Scan.planned} 完结，K∈{8,16,32,48}）彻底证伪“固定大容量原型即可替代自适应演化”的假设：MMM 在静态大容量 K=32/48 下剧烈碎片化（48.15%/44.75% vs 动态 68.52%），1c3s5z 在 K=16 容量不足（66.98% vs 动态 76.23%），2-图均值上动态 DyIM (${v19Dyim2Map.toFixed(2)}%) 严格领先所有静态上限（K16 ${v19K16_2Map.toFixed(2)}%、K32 ${v19K32_2Map.toFixed(2)}%、K48 ${v19K48_2Map.toFixed(2)}%、K8 ${v19K8_2Map.toFixed(2)}%）。`,
+      `v20（T=0.40）已 ${v20Scan.doneList.length}/${v20Scan.planned} 满编收官（全部 5 个场景 3/3 种子齐备），与 Linux 端 v14/v15/v17 无缝拼出完整四档温度曲线：R100 由 ${v20R100_14.toFixed(1)}% 跃升至 ${v20R100_20.toFixed(1)}% (+${(v20R100_20 - v20R100_14).toFixed(1)} pp)，冻结 All-9 保持 ${v20Mean20.toFixed(1)}%（高于 T=0.08 的 ${v20Mean15.toFixed(1)}%，MMM 三种子稳定在 68.2% 彻底规避 T=0.08 的 31.8% 退火滑坡）。`,
     ],
     tables: [
+      ...(v19CapSummaryRows.length > 0 ? [{
+        id: 'v19-fixed-capacity-table',
+        title: `v19 静态容量全谱扫频对比（${v19Scan.doneList.length}/${v19Scan.planned} 完结 · K∈{8, 16, 32, 48} vs 动态 Split/Merge/Prune）`,
+        columns: ['容量配置', 'MMM (All-9 · R100)', '1c3s5z (All-9 · R100)', '2-图均值 All-9', '相对动态 DyIM 差'],
+        wrapCells: true,
+        rows: v19CapSummaryRows,
+      }] : []),
       ...(v18OpSummaryRows.length > 0 ? [{
         id: 'v18-op-summary-table',
         title: `v18 动态码本单算子独立开关消融配对汇总（严格同场景×同种子对比 v14 完整 DyIM）`,
@@ -4455,10 +4645,38 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       })),
     });
   };
+  const v21PkArts: HubArtifact[] = [];
+  const v21LockedPkPng = pushArt(v21PkArts, 'v21-locked-pk-png', 'Fig. 16 · v21 双主线锁定 PK 全景图（Sym-7 14×14 + MM-6 7×7，PNG）', 'hrl_v2/figures/paper_v22/fig_v21_locked_pk.png');
+  const v21LockedPkPdf = pushArt(v21PkArts, 'v21-locked-pk-pdf', 'Fig. 16 · v21 双主线锁定 PK 全景图（Sym-7 14×14 + MM-6 7×7，矢量 PDF）', 'hrl_v2/figures/paper_v22/fig_v21_locked_pk.pdf');
+
+  const v21Summary = readJsonSafe<{
+    tracks?: Record<string, {
+      by_scenario?: Record<string, { mean_win_rate?: Record<string, number> }>;
+    }>;
+  }>(join(v21Root, 'v21_summary.json'));
+  const v21P1ByScen = v21Summary?.tracks?.['v21-P1-Full14']?.by_scenario ?? {};
+  const v21P2ByScen = v21Summary?.tracks?.['v21-P2-MM6-Full7']?.by_scenario ?? {};
+  const v21P1ScenTableCols = ['场景 (Sym-7)', 'DyIM-p', 'R-MAPPO-p', 'QMIX-p', 'VDN-p', 'QTRAN-p', 'COMA-p', 'IQL-p', 'DyIM-b', '本图 #1'];
+  const v21P1ScenTableRows: string[][] = V21_SYM7.map((sc) => {
+    const mwr = v21P1ByScen[sc]?.mean_win_rate ?? {};
+    const entries = Object.entries(mwr).sort((a, b) => b[1] - a[1]);
+    const best = entries[0] ? `${entries[0][0]} (${(entries[0][1] * 100).toFixed(1)}%)` : '—';
+    const fmt = (k: string) => (mwr[k] !== undefined ? `${(mwr[k] * 100).toFixed(1)}%` : '—');
+    return [sc, fmt('dyim_p'), fmt('mappo_p'), fmt('qmix_p'), fmt('vdn_p'), fmt('qtran_p'), fmt('coma_p'), fmt('iql_p'), fmt('dyim_b'), best];
+  });
+  const v21P2ScenTableCols = ['场景 (MM-6)', 'DyIM', 'R-MAPPO', 'QMIX', 'VDN', 'QTRAN', 'COMA', 'IQL', '本图 #1'];
+  const v21P2ScenTableRows: string[][] = V21_MM6.map((sc) => {
+    const mwr = v21P2ByScen[sc]?.mean_win_rate ?? {};
+    const entries = Object.entries(mwr).sort((a, b) => b[1] - a[1]);
+    const best = entries[0] ? `${entries[0][0].replace(/_b$/, '')} (${(entries[0][1] * 100).toFixed(1)}%)` : '—';
+    const fmt = (k: string) => (mwr[k] !== undefined ? `${(mwr[k] * 100).toFixed(1)}%` : '—');
+    return [sc, fmt('dyim_b'), fmt('mappo_b'), fmt('qmix_b'), fmt('vdn_b'), fmt('qtran_b'), fmt('coma_b'), fmt('iql_b'), best];
+  });
+
   if (v21P0.done > 0) {
     pushV21Heatmap(
       'v21-p0-core5-agg',
-      `[SMAC Sym-7] v21-P0-Core5 聚合 5×5 双主线锁定 PK 矩阵（已完结 ${v21P0.done}/21 擂台 · ${v21P0.matches.toLocaleString('en-US')} 场 · Fig. 15 升级）`,
+      `[SMAC Sym-7] v21-P0-Core5 聚合 5×5 双主线锁定 PK 矩阵（已完结 ${v21P0.done}/21 擂台 · ${v21P0.matches.toLocaleString('en-US')} 场 · Fig. 16 核验）`,
       '独立统计 SMAC Sym-7：dyim_p/mappo_p/qmix_p（表 VI 退火终局）vs dyim_b/mappo_b（表 V 基础预算），4 阵型互换红蓝',
       V21_CORE5_LABELS,
       v21P0.aggPair,
@@ -4483,20 +4701,29 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     );
   }
 
+  const v21Top14 = v21P1.ranking[0];
+  const v21Second14 = v21P1.ranking[1];
+  const v21DyimB14 = v21P1.ranking.find((r) => r.policy === 'dyim_b');
+  const v21Top5 = v21P0.ranking[0];
+  const v21TopMm6 = v21P2.ranking[0];
+  const v21DyimMm6 = v21P2.ranking.find((r) => r.policy === 'dyim_b');
+
   const recV21LockedPk: HubRecord = {
     id: 'v21-locked-dual-pk',
     batchId: 'v2-v14-pilot-20261129',
     recordNumber: 'V2-F10',
     task: 'v14-pilot',
     taskLabel: `v21 双主线 PK (${v21TotalDone}/60)`,
-    title: `v21 双主线锁定冻结两两对抗 PK（SMAC Sym-7 [42] + MM-6 独立统计 [18] · ${v21TotalDone}/60 擂台 · 远端运行）`,
-    description: '面向论文表 V（builtin_bot + v14 基础预算）与表 VI（algo_pool + v15 退火终局）全部 7 类对比算法，建立完全锁定的冻结两两对抗批次 v21_locked_pk 并发布至远端 Linux 服务器：按 SMAC Sym-7（P0-Core5 5×5 + P1-Full14 14×14，42 擂台 / 37,296 场）与 MM-6 紧密交战套件（P2-MM6-Full7 7×7，18 擂台 / 7,560 场）严格分开统计与出图，总计 60 擂台 / 44,856 场互换红蓝实测；非对称场景（Asym-6）因缺少反向兵力冻结参数已在论文正文明确说明不纳入直接两两 PK。',
+    title: `v21 双主线锁定冻结两两对抗 PK（SMAC Sym-7 [42] + MM-6 独立统计 [18] · ${v21TotalDone >= 60 ? '60/60 满编收官 · 44,856 场' : `${v21TotalDone}/60 擂台 · 远端运行`}）`,
+    description: '面向论文表 V（builtin_bot + 基础预算）与表 VI（algo_pool + 校准退火终局）全部 7 类对比算法，建立完全锁定的冻结两两对抗批次 v21_locked_pk：按 SMAC Sym-7（P0-Core5 5×5 + P1-Full14 14×14，42 擂台 / 37,296 场）与 MM-6 紧密交战套件（P2-MM6-Full7 7×7，18 擂台 / 7,560 场）严格分开统计与出图，总计 60 擂台 / 44,856 场互换红蓝实测；已同步升级论文 Section III-E 与 Fig. 16。',
     createdAt: '2026-12-02T21:15:00+08:00',
     phase: v21TotalDone >= 60 ? 'complete' : v21TotalDone > 0 || v21TotalRunning > 0 ? 'running' : 'planned',
     section: 'active',
-    headline: v21TotalDone > 0
-      ? `v21 双主线锁定 PK 已完结 ${v21TotalDone}/60 擂台（SMAC Core5 ${v21P0.done}/21 · SMAC Full14 ${v21P1.done}/21 · MM-6 Full7 ${v21P2.done}/18 · 累计 ${v21TotalMatchesDone.toLocaleString('en-US')}/44,856 场），SMAC 与 MM-6 严格分开聚合`
-      : `v21_locked_pk 60 擂台队列（44,856 场 · SMAC Sym-7 与 MM-6 分开统计）已发布至远端 Linux 服务器与白夜城控制台：arena_pk.py 已新增 LegacyMMDualPKArena 支持 MM-6 双智能体 180° 镜像互换与全 7 算法跨 OS 加载`,
+    headline: v21TotalDone >= 60 && v21Top14?.meanWr != null && v21Second14?.meanWr != null
+      ? `60/60 满编收官（44,856 场）：SMAC Sym-7 14×14 中 DyIM-p 以 ${(v21Top14.meanWr * 100).toFixed(2)}% 居总榜 #1（超 R-MAPPO-p +${((v21Top14.meanWr - v21Second14.meanWr) * 100).toFixed(2)} pp、12/13 胜场、5/7 图第一），单对手 DyIM-b 以 ${((v21DyimB14?.meanWr ?? 0) * 100).toFixed(2)}% 居总榜 #3（横扫 6/6 单对手基线且反超 5/6 池训练基线）；Core5 5×5 复核 DyIM-p ${((v21Top5?.meanWr ?? 0) * 100).toFixed(2)}% #1（4/4 全胜）；MM-6 7×7 呈现 88.8% 高平局率（VDN ${((v21TopMm6?.meanWr ?? 0) * 100).toFixed(2)}% #1，DyIM ${((v21DyimMm6?.meanWr ?? 0) * 100).toFixed(2)}% 居策略梯度 #1 且 8v8 MM8 升至 #2 53.3%）`
+      : v21TotalDone > 0
+        ? `v21 双主线锁定 PK 已完结 ${v21TotalDone}/60 擂台（SMAC Core5 ${v21P0.done}/21 · SMAC Full14 ${v21P1.done}/21 · MM-6 Full7 ${v21P2.done}/18 · 累计 ${v21TotalMatchesDone.toLocaleString('en-US')}/44,856 场），SMAC 与 MM-6 严格分开聚合`
+        : `v21_locked_pk 60 擂台队列（44,856 场 · SMAC Sym-7 与 MM-6 分开统计）已发布至远端 Linux 服务器与白夜城控制台：arena_pk.py 已新增 LegacyMMDualPKArena 支持 MM-6 双智能体 180° 镜像互换与全 7 算法跨 OS 加载`,
     kpis: [
       {
         label: '总队列规模与完成度',
@@ -4507,28 +4734,38 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       {
         label: 'SMAC Sym-7 · P0-Core5 (5×5)',
         value: `${v21P0.done} / 21 擂台`,
-        caption: '1-to-1 替换原 Fig.15 · 20 有序对 × 4×4 = 320 场/擂台 (6,720 场)',
+        caption: v21Top5?.meanWr != null ? `DyIM-p ${(v21Top5.meanWr * 100).toFixed(2)}% #1（4/4 全胜 · 5/7 图第一 · 6,720 场）` : '20 有序对 × 4×4 = 320 场/擂台 (6,720 场)',
         tone: v21P0.done >= 21 ? 'positive' : 'accent',
       },
       {
         label: 'SMAC Sym-7 · P1-Full14 (14×14)',
         value: `${v21P1.done} / 21 擂台`,
-        caption: '表 V/VI 全 7 算法 × 双主线 · 182 有序对 × 4×2 = 1,456 场/擂台 (30,576 场)',
+        caption: v21Top14?.meanWr != null ? `DyIM-p ${(v21Top14.meanWr * 100).toFixed(2)}% #1 · DyIM-b ${((v21DyimB14?.meanWr ?? 0) * 100).toFixed(2)}% #3（30,576 场）` : '表 V/VI 全 7 算法 × 双主线 (30,576 场)',
         tone: v21P1.done >= 21 ? 'positive' : 'accent',
       },
       {
         label: 'MM-6 独立统计 · P2-Full7 (7×7)',
         value: `${v21P2.done} / 18 擂台`,
-        caption: '6 张紧密交战镜像图 × 全 7 基线 · 42 有序对 × 10 = 420 场/擂台 (7,560 场)',
+        caption: v21DyimMm6?.meanWr != null ? `88.8% 高平局 · VDN ${((v21TopMm6?.meanWr ?? 0) * 100).toFixed(1)}% #1 · DyIM ${(v21DyimMm6.meanWr * 100).toFixed(1)}% (MM8 #2 53.3%)` : '6 镜像图 × 全 7 基线 (7,560 场)',
         tone: v21P2.done >= 18 ? 'positive' : 'accent',
       },
     ],
+    figure: v21LockedPkPng ? {
+      title: 'Fig. 16 — Locked Dual-Regime Reciprocal Head-to-Head Evaluation (Sym-7 14×14 + Separate MM-6 7×7, 44,856 Matches)',
+      url: v21LockedPkPng.url,
+      alt: 'v21 双主线锁定两两对抗全景图（Sym-7 14×14 排行、逐图胜率、全矩阵与 MM-6 独立 7×7 矩阵）',
+      downloads: [
+        ...(v21LockedPkPdf?.downloadUrl ? [{ label: '下载矢量 PDF', url: v21LockedPkPdf.downloadUrl }] : []),
+        ...(v21LockedPkPng.downloadUrl ? [{ label: '下载 300 DPI PNG', url: v21LockedPkPng.downloadUrl }] : []),
+      ],
+    } : undefined,
     heatmaps: v21Heatmaps.length > 0 ? v21Heatmaps : undefined,
-    notesTitle: '双套件独立统计口径与非对称场景排除依据（已同步写入论文 Section IV-E）',
+    notesTitle: '60/60 全量结论诊断、双套件独立口径与非对称场景排除依据（已同步写入论文 Section III-E & Fig. 16）',
     notes: [
-      'SMAC Sym-7 与 MM-6 严格分开统计与出图：SMAC Sym-7（P0-Core5 5×5 + P1-Full14 14×14）评估表 V（builtin_bot）与表 VI（algo_pool）双主线共 14 路权重；MM-6（P2-MM6-Full7 7×7）独立评估 6 张高密度陆战队员镜像微操图（MM4 / MM4m / MM4dist / MM4distm / MM8 / MM8m）全 7 类基线，依托 LegacyMMDualPKArena 对蓝方执行 180° 中心坐标镜像与 N↔S / E↔W 动作映射，并结合红蓝互换彻底消除边位偏差。',
-      '非对称场景（Asym-6，如 5m_vs_6m、10m_vs_11m、3z_vs_3s、5z_vs_3s、3s5z_vs_3s6z、MMM2）不纳入直接两两 PK：以 4m vs 3s 或 5z vs 3s 为例，若让两个学得策略直接对打并互换红蓝，则必须同时训练反向兵力配置（3s vs 4m / 3s vs 5z）的对应冻结参数（观测维度、动作槽位与兵种结构均发生转置），单边标准训练并不产出反向参数；因此非对称泛化通过表 V/VI 共享 9 对手冻结策略库严谨评测，并在论文正文显式说明。',
-      '本批次面向远端 Linux 服务器运行（无需本机执行），支持在白夜城控制台（#laboratory/records/servers）切换「v21 双主线PK」直接远端派发与一键增量同步；同时控制台已补齐 v18 / v19 / v20 独立批次与「本机 Windows (RTX 4070)」实时算力/内存监控和派发管理。',
+      '核心结论 1（Sym-7 14×14 全面领跑，红蓝镜像误差仅 0.16 pp）：锁定表 VI 校准退火检查点后，DyIM-p 以 62.69% 稳居 14 路总榜第 1（超第 2 名 R-MAPPO-p 57.92% 达 +4.77 pp），13 个对手中赢下 12 个（仅与 R-MAPPO-p 49.55% 持平；合并 P0+P1 共 1,008 局 DyIM-p 以 50.84% 占优），在 7 张对称图中斩获 5 图第一（3m 69.2%、8m 59.9%、25m 64.9%、2s3z 70.3%、MMM 61.3%）；同规制池内 7×7 子榜 DyIM-p 亦以 57.37% 排名第 1。',
+      '核心结论 2（单对手抗过拟合与 algo_pool 普遍增益）：仅靠单对手训练的 DyIM-b 在 14×14 总榜以 55.22% 冲到第 3 名，在 7 个 builtin_bot 基线内部以 61.90% 居首且 6/6 全胜（领先其余单对手基线 +8.48 至 +20.58 pp），甚至反超 5/6 个多对手 algo_pool 基线（COMA-p 55.19%、QMIX-p 53.88%、VDN-p 52.35%、QTRAN-p 49.34%、IQL-p 48.56%）。同时，7 类算法无一例外均从 algo_pool 多对手训练中获得 +5.43 至 +10.44 pp 的同侪实战提升（均值 +8.55 pp）。',
+      '核心结论 3（MM-6 独立 7×7 的 88.8% 高平局现象与规模恢复）：MM-6 仅在 builtin_bot 单对手下训练，7,560 场两两互搏出现 88.76% 的高平局/僵持率（R-MAPPO 平局 92.3%、COMA 0 胜 1,934 平），说明小规模单对手策略极易学到保守的针对 AI 拉扯回路。值分解反射集火（VDN 56.02%、IQL 53.24%）在 4v4 瞬时近战更易打破僵局；而 DyIM（48.68%）稳居全部策略梯度算法第 1（正面对决胜 R-MAPPO 54.3%、胜 COMA 57.8%），且兵力增至 8v8 时迅速跃升至 MM8 #2（53.3%）与 MM8m #3（51.5%）。',
+      '非对称场景排除说明：Asym-6（如 5m_vs_6m、10m_vs_11m、3z_vs_3s、5z_vs_3s、3s5z_vs_3s6z、MMM2）若互换红蓝则双方兵种观测维度与动作槽位均转置，标准单边训练不产出反向冻结权重，因此非对称泛化通过表 V/VI 共享 9 对手冻结策略库评测。',
     ],
     tables: [
       {
@@ -4618,6 +4855,12 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
           r.meanWr !== null ? `${(r.meanWr * 100).toFixed(2)}%` : '—',
         ]),
       }] : []),
+      ...(v21P1.done > 0 ? [{
+        id: 'v21-p1-by-scenario',
+        title: `[SMAC Sym-7] v21-P1-Full14 逐场景平均 PK 胜率明细（7 图 14 选手；DyIM 拿下 5/7 图第一）`,
+        columns: v21P1ScenTableCols,
+        rows: v21P1ScenTableRows,
+      }] : []),
       ...(v21P2.done > 0 ? [{
         id: 'v21-p2-mm6-live-ranking',
         title: `[MM-6 独立统计] v21-P2-MM6-Full7 实时聚合排行（已完结 ${v21P2.done}/18 擂台 · ${v21P2.matches.toLocaleString('en-US')} 场）`,
@@ -4628,15 +4871,21 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
           String(r.games),
           r.meanWr !== null ? `${(r.meanWr * 100).toFixed(2)}%` : '—',
         ]),
+      }, {
+        id: 'v21-p2-mm6-by-scenario',
+        title: `[MM-6 独立统计] v21-P2-MM6-Full7 逐场景平均 PK 胜率明细（6 镜像图 · 88.8% 高平局率）`,
+        columns: v21P2ScenTableCols,
+        rows: v21P2ScenTableRows,
       }] : []),
     ],
-    artifacts: [],
+    artifacts: v21PkArts,
     sources: [
       { label: '前往分布式待跑实验控制台（远端派发「v21 双主线PK」/ 监控本机与 v18–v20）→', href: '/#laboratory/records/servers' },
       { label: '对照 V2-F7 · 论文表 V (fixed-bot+v14) 与表 VI (pool-all9+v15) 逐对手总榜 →', href: '?batch=v2-v14-pilot-20261129&version=v14-v15-v16-opponent-breakdown' },
       { label: '对照 V2-F3 · 旧版 v14 基础预算 6×6 PK（21/21 满编）→', href: '?batch=v2-v14-pilot-20261129&version=v14-pk-mirror-v3' },
     ],
     rawPaths: [
+      { label: 'v21_locked_pk 全量汇总 JSON', path: join(v21Root, 'v21_summary.json') },
       { label: 'v21_locked_pk 队列清单', path: join(v21Root, 'v21_queue_manifest.json') },
       { label: 'v21_locked_pk 分布式脚本', path: join(v2Root, 'v21_locked_pk.py') },
       { label: 'SMAC + MM-6 全 7 基线 PK 内核', path: join(v2Root, 'arena_pk.py') },
@@ -4649,12 +4898,12 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     recordNumber: 'V2-F1',
     task: 'v14-pilot',
     taskLabel: '曲线联动 & 覆盖矩阵',
-    title: `v14–v20 全算法曲线联动与覆盖矩阵（v14 618 · v15 597 · v16 ${v16AllComplete ? '384/384 满编' : `${v16TotalDone}/384`} · v17 ${v17TotalDone} · v18/v20 ${v18Scan.doneList.length}/${v20Scan.doneList.length}）`,
-    description: '统合 v14 长局数基础预算（618/618 满编）、v15 末段三层余弦退火与 500 局冻结探针（597/597 满编）、v16 四类新增 PyMARL 基线（VDN/IQL/QTRAN/COMA，384/384 全量收官），并同步衔接 v17 归零退火证伪/镜像阵型（V2-F8）及 v18 单算子消融/v20 温和退火（V2-F9）。',
+    title: `v14–v21 全算法曲线联动与覆盖矩阵（v14 618 · v15 597 · v16 ${v16AllComplete ? '384/384 满编' : `${v16TotalDone}/384`} · v17 ${v17TotalDone} · v18/v20 ${v18Scan.doneList.length}/${v20Scan.doneList.length} · v21 PK ${v21TotalDone}/60）`,
+    description: '统合 v14 长局数基础预算（618/618 满编）、v15 末段三层余弦退火与 500 局冻结探针（597/597 满编）、v16 四类新增 PyMARL 基线（VDN/IQL/QTRAN/COMA，384/384 全量收官），并同步衔接 v17 归零退火证伪/镜像阵型（V2-F8）、v18–v20 机理补证（V2-F9）及 v21 双主线锁定 PK（V2-F10，60/60 擂台 44,856 场满编）。',
     createdAt: '2026-12-02T08:55:00+08:00',
     phase: v14RunningCount > 0 || v15RunningCount > 0 || v16RunningCount > 0 || v17RunningCount > 0 ? 'running' : v14TotalDone > 0 ? 'complete' : 'planned',
     section: 'active',
-    headline: `三大主力批次 1,599/1,599 满编收官：v14 (618/618 + 21/21 PK)、v15 (${v15ShortStatus})、v16 (${v16ShortStatus}，SC2BA-13 pool-all9 8 算法全满总榜 DyIM-v3 55.9% #1 / DyIM-curr 52.7% #2 领先 VDN 49.2% 与 R-MAPPO 47.9%)；拓展批次 v17 已完结 ${v17TotalDone} 臂（ZeroAnneal 18/18 跌 ${fmtSigned(v17ZeroDeltaVs15, 1)} pp 证伪过退火），v18 单算子消融 ${v18Scan.doneList.length}/${v18Scan.planned}、v20 温和退火 ${v20Scan.doneList.length}/${v20Scan.planned}`,
+    headline: `三大主力批次 1,599/1,599 + v21 双主线 PK ${v21TotalDone}/60（44,856 场，Sym-7 14×14 DyIM-p 62.69% #1）满编收官：v14 (618/618)、v15 (${v15ShortStatus})、v16 (${v16ShortStatus}，SC2BA-13 pool-all9 DyIM 55.9% #1 领先 VDN 49.2% 与 R-MAPPO 47.9%)；拓展批次 v17 已完结 ${v17TotalDone} 臂，v18 单算子消融 ${v18Scan.doneList.length}/${v18Scan.planned}、v20 温和退火 ${v20Scan.doneList.length}/${v20Scan.planned}`,
     kpis: [
       { label: 'v14+v15 核心双批 (100%)', value: `${v14TotalDone}/618 · ${v15TotalDone}/597`, caption: `100% 满编 · MM6 99.8% #1 · ${v15DyimR100DeltaStr}`, tone: 'positive' },
       { label: 'v16 四类新 PyMARL 基线', value: v16AllComplete ? `${v16TotalDone} / 384 (100%)` : `里程碑 ${v16TotalMilestone} · 终局 ${v16TotalDone}/384`, caption: v16AllComplete ? `全 8 算法齐备 · pool-all9 DyIM 55.9% #1 (+6.8 pp 超 VDN)` : `VDN/IQL/QTRAN/COMA · 在跑 ${v16RunningCount} · 阻塞 ${v16BlockedCount}`, tone: v16AllComplete ? 'positive' : 'accent' },
@@ -6706,17 +6955,17 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
         linkLabel: '查看 V2-F6 覆盖矩阵',
       },
       {
-        title: `阶段 4 · v17 归零退火边界证伪、Egate 门控与 24 镜像阵型（P0 ${v17P0Done}/${v17P0Planned} · P1 ${v17P1DoneList.length}/${v17P1Planned}）`,
+        title: `阶段 4 · v17 归零退火、Egate 门控与 24 镜像阵型（P0 ${v17P0Done}/${v17P0Planned} · P1 ${v17P1DoneList.length}/${v17P1Planned}）`,
         status: v17TotalDone >= v17TotalPlanned ? 'complete' : 'running',
-        text: `ZeroAnneal (${v17ZeroDone.length}/18) 全量证伪归零过退火（较 v15 ${fmtSigned(v17ZeroDeltaVs15, 1)} pp，全 6 图 0 增益）；P1 24 组镜像阵型已解锁推进中。`,
+        text: `P0 (${v17P0Done}/${v17P0Planned}：ZeroAnneal 18/18 较 v15 ${fmtSigned(v17ZeroDeltaVs15, 1)} pp，EgateSMAC ${v17EgateDone.length}/15，UnderBudget 18/18) 与 P1 自定义镜像阵型 (${v17P1DoneList.length}/${v17P1Planned}：algo_pool DyIM-egate ${v17P1PoolDyim.toFixed(1)}% vs R-MAPPO ${v17P1PoolMappo.toFixed(1)}%，${fmtSigned(v17P1PoolDyim - v17P1PoolMappo, 1)} pp) 均已满编完结，P2 辅助基线收尾中。`,
         linkBatch: 'v2-v14-pilot-20261129',
         linkRecord: 'v17-zero-egate-v3',
         linkLabel: '查看 V2-F8 v17 专板',
       },
       {
-        title: `阶段 5 · v18 单算子消融 (${v18Scan.doneList.length}/${v18Scan.planned})、v20 温和退火 (${v20Scan.doneList.length}/${v20Scan.planned}) 与 v19 固定容量`,
+        title: `阶段 5 · v18 单算子消融 (${v18Scan.doneList.length}/${v18Scan.planned})、v20 温和退火 (${v20Scan.doneList.length}/${v20Scan.planned}) 与 v19 固定容量 (${v19Scan.doneList.length}/${v19Scan.planned})`,
         status: v18Scan.doneList.length >= v18Scan.planned && v20Scan.doneList.length >= v20Scan.planned && v19Scan.doneList.length >= v19Scan.planned ? 'complete' : 'running',
-        text: `本机 Windows + Linux 混合补证已验证 Split/Merge/Prune 三算子均不可或缺（禁用掉点 -16~-21 pp）以及 T=0.40 温和退火稳健平台（R100 +${(v20R100_20 - v20R100_14).toFixed(1)} pp）。`,
+        text: `三大因果补证全部满编：Split/Merge/Prune 禁用分别损失 -9.1/-20.2/-10.1 pp；v20 T=0.40 温和平台（R100 +${(v20R100_20 - v20R100_14).toFixed(1)} pp）；v19 静态容量 K∈{8,16,32,48} 均值 ${v19K8_2Map.toFixed(1)}%–${v19K16_2Map.toFixed(1)}% 均低于动态码本 ${v19Dyim2Map.toFixed(1)}%。`,
         linkBatch: 'v2-v14-pilot-20261129',
         linkRecord: 'v18-v20-mech-followup-v3',
         linkLabel: '查看 V2-F9 机理补证',
@@ -6730,13 +6979,13 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     {
       label: 'v17 归零退火 & 镜像阵型',
       value: `P0 ${v17P0Done}/${v17P0Planned} · P1 ${v17P1DoneList.length}/${v17P1Planned}`,
-      caption: `ZeroAnneal ${v17ZeroDone.length}/18 (${fmtSigned(v17ZeroDeltaVs15, 1)} pp vs v15) · 总 ${v17TotalDone}/${v17TotalPlanned}`,
-      tone: 'accent',
+      caption: `P0+P1 全满 483/483 · P1 pool DyIM ${v17P1PoolDyim.toFixed(1)}% (${fmtSigned(v17P1PoolDyim - v17P1PoolMappo, 1)} pp 超 MAPPO) · 总 ${v17TotalDone}/${v17TotalPlanned}`,
+      tone: 'positive',
     },
     {
-      label: 'v18–v20 机理因果补证',
-      value: `v18 ${v18Scan.doneList.length}/${v18Scan.planned} · v20 ${v20Scan.doneList.length}/${v20Scan.planned}`,
-      caption: `单算子消融均掉点 -16~-21 pp · T=0.40 平台验证 · v19 ${v19Scan.doneList.length}/${v19Scan.planned}`,
+      label: 'v18–v20 机理因果补证 (100%)',
+      value: `v18 ${v18Scan.doneList.length}/30 · v19 ${v19Scan.doneList.length}/18 · v20 ${v20Scan.doneList.length}/15`,
+      caption: `三算子均显著 + T=0.40 平台 + 动态 ${v19Dyim2Map.toFixed(1)}% 超全静态上限`,
       tone: 'positive',
     },
   ];

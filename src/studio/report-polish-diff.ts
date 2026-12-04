@@ -87,9 +87,37 @@ export const REF_MAP: Record<string, string> = {
   'eq:cls5d': '4',
   'eq:film': '5',
   'fig:mm8_im': '3',
-  'fig:pk_5x5': '7',
+  'fig:pk_5x5': '17',
   'sec:experiments': 'III',
   'eq:cross_attn': '2',
+  // 20261204 DyIM-CHRL Paper v3/final cross-reference labels
+  'sec:method_overview': 'II-A',
+  'sec:method_upper': 'II-B',
+  'sec:method_mid_low': 'II-C',
+  'sec:exp_setup': 'III-A',
+  'sec:exp_mech': 'III-B',
+  'sec:exp_ablation': 'III-C',
+  'sec:exp_main': 'III-D',
+  'sec:exp_gen': 'III-E',
+  'sec:exp_pk': 'III-F',
+  'tab:exp_setup': 'I',
+  'tab:ablations': 'II',
+  'tab:master_mm6_pool': 'III',
+  'tab:opp_v14_fixed_bot': 'IV',
+  'tab:opp_v15_pool_all9': 'V',
+  'tab:anneal_spectrum': 'VI',
+  'tab:v17_formations': 'VII',
+  'fig:mech1': '5',
+  'fig:mech2': '6',
+  'fig:mech3': '7',
+  'fig:mech_skills_2x2': '8',
+  'fig:mech4': '9',
+  'fig:v18_codebook_ops': '10',
+  'fig:v15_7algo_panorama': '11',
+  'fig:sc2ba_bot_curves_box': '13',
+  'fig:sc2ba_pool_curves_box': '14',
+  'fig:anneal_inverted_u': '15',
+  'fig:spatial_gen': '16',
 };
 
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'];
@@ -254,6 +282,15 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
             continue;
           }
         }
+        if (cmd === 'partialexp') {
+          const grp = readBalancedGroup(src, afterCmd);
+          if (grp) {
+            flush();
+            parseLatexIntoTokens(grp.content, out, { ...style, color: 'var(--pw-warn, #ef4444)' });
+            i = grp.end;
+            continue;
+          }
+        }
         if (cmd === 'textcolor') {
           const cGrp = readBalancedGroup(src, afterCmd);
           if (cGrp) {
@@ -291,7 +328,7 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
           if (grp) {
             flush();
             const clean = grp.content.trim();
-            const disp = cmd === 'cite' ? `[${clean}]` : `(${clean})`;
+            const disp = cmd === 'cite' ? `[${clean}]` : `(${REF_MAP[clean] ?? clean})`;
             out.push({
               key: `${cmd}:${clean}`,
               text: disp,
@@ -375,10 +412,29 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
             isGlue: true,
           });
         } else {
+          const formattedMath = inner
+            .replace(/\\%/g, '%')
+            .replace(/\\text\{([^{}]*)\}/g, '$1')
+            .replace(/\\mathrm\{([^{}]*)\}/g, '$1')
+            .replace(/\\mathbf\{([^{}]*)\}/g, '$1')
+            .replace(/\\tilde\{([^{}]*)\}/g, '$1̃')
+            .replace(/\\to\b/g, '→')
+            .replace(/\\mapsto\b/g, '↦')
+            .replace(/\\cup\b/g, '∪')
+            .replace(/\\in\b/g, '∈')
+            .replace(/\\le\b/g, '≤')
+            .replace(/\\ge\b/g, '≥')
+            .replace(/\\equiv\b/g, '≡')
+            .replace(/\\approx\b/g, '≈')
+            .replace(/\\times\b/g, '×')
+            .replace(/\\cdot\b/g, '·')
+            .replace(/\^\\circ/g, '°')
+            .replace(/\\,/g, ' ')
+            .replace(/\\!/g, '');
           out.push({
-            key: `math:${inner}`,
-            text: inner,
-            html: wrapStyle(`<code>${escapeHtml(inner)}</code>`, style),
+            key: `math:${formattedMath}`,
+            text: formattedMath,
+            html: wrapStyle(`<code>${escapeHtml(formattedMath)}</code>`, style),
             isSpace: false,
             isPunct: false,
             isGlue: false,

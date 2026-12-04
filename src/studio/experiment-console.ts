@@ -29,6 +29,16 @@ import {
 } from './experiment-dispatch-store.ts';
 import { experimentRefreshControls, noteRefresh, readRefreshSnapshot, refreshControl, storeRefreshSnapshot } from './refresh-control.ts';
 import { recordPerfFromSnapshot, type PerfSampleSource } from './experiment-perf-store.ts';
+import {
+  isCriticalFaultMessage,
+  isServerSkipped,
+  readSkippedServerIds,
+  recordServerFailure,
+  recordServerHealthy,
+  serverHealthRecord,
+  serverSkipReason,
+} from './experiment-server-filter.ts';
+import { runTwoLayerRecoveryProbe } from './experiment-recovery-probe.ts';
 
 const service = 'experiment-servers';
 const { activeSeconds } = refreshServices[service];
@@ -134,6 +144,16 @@ function readCached(config: ExperimentServerConfig) {
 
 function serverView(config: ExperimentServerConfig, snapshot: ExperimentSnapshot | null): ExperimentServer {
   const { id, label, type, device } = config;
+  const skipped = isServerSkipped(id);
+  const skipReason = skipped ? serverSkipReason(id) : null;
+  const health = serverHealthRecord(id);
+  const healthFields = {
+    skipped,
+    skipReason,
+    excludeSource: skipped ? (health?.excludeSource ?? 'manual') : null,
+    consecutiveFailures: health?.consecutiveFailures ?? 0,
+    lastProbe: health?.lastProbe ?? null,
+  };
   if (config.type !== 'ssh') {
     let addressLine: string | undefined;
     try {
@@ -142,7 +162,7 @@ function serverView(config: ExperimentServerConfig, snapshot: ExperimentSnapshot
       const port = /^SSH\s*=.*?['"]-p['"]\s*,\s*['"](\d+)['"]/m.exec(source)?.[1];
       if (target) addressLine = target + ':' + (port ?? '22');
     } catch { /* The connection label is optional when the older console is unavailable. */ }
-    return { id, label, type, device, snapshot, addressLine };
+    return { id, label, type, device, snapshot, addressLine, ...healthFields };
   }
   const { host, username, port, auth, worker, config: settings } = config;
   const setup = config.registered ? { host, username: username ?? '', port, auth, worker, config: settings,
@@ -150,11 +170,25 @@ function serverView(config: ExperimentServerConfig, snapshot: ExperimentSnapshot
     fingerprint: config.auth === 'password' ? config.fingerprint : undefined,
     hasPassword: config.auth === 'password' && hasExperimentPassword(config.credential) } : undefined;
   const addressLine = (username ? username + '@' : '') + host + (port ? ':' + port : '');
-  return { id, label, type, device, snapshot, setup, addressLine, monitorOnly: !worker };
+  return { id, label, type, device, snapshot, setup, addressLine, monitorOnly: !worker, ...healthFields };
 }
 
 async function loadServer(config: ExperimentServerConfig, refresh: boolean, source: PerfSampleSource = 'cold'): Promise<ExperimentServer> {
   const saved = readCached(config);
+  if (isServerSkipped(config.id)) {
+    const reason = serverSkipReason(config.id) ?? '已在 Web 端勾选屏蔽（维护/故障避让）。';
+    const snapshot: ExperimentSnapshot = saved
+      ? stale(saved, 'cached', reason)
+      : {
+          connection: 'offline', observedAt: null, issue: reason,
+          scheduler: { status: 'PAUSED', next: null, verified: null, paused: true, managed: false, workers: null },
+          resources: { cpu: { value: null, threads: null, iowait: null, checkedAt: null, tone: 'unknown' },
+            memory: { free: null, total: null, tone: 'unknown' }, disk: { free: null, total: null, tone: 'unknown' },
+            gpuTone: 'unknown', availableGpus: null, checkedAt: null, gpus: [] },
+          jobs: [], archives: [], events: [], profiles: {},
+        };
+    return serverView(config, snapshot);
+  }
   if (!refresh && (saved || config.type === 'ssh')) return serverView(config, saved);
   try {
     const snapshot = config.type === 'legacy'
@@ -167,10 +201,22 @@ async function loadServer(config: ExperimentServerConfig, refresh: boolean, sour
     if (refresh) {
       storeRefreshSnapshot(service, cacheKey(config), snapshot);
       try { recordPerfFromSnapshot(config.id, snapshot, source); } catch { /* Performance history logging is non-blocking. */ }
+      const gpuMissingCards = config.device === 'gpu' && snapshot.resources.gpus.length === 0;
+      const criticalIssue = isCriticalFaultMessage(snapshot.issue);
+      if (snapshot.connection === 'online' && !gpuMissingCards && !criticalIssue) {
+        recordServerHealthy(config.id);
+      } else {
+        const faultMsg = snapshot.issue
+          || (gpuMissingCards ? 'GPU 节点未读取到可用显卡（第二层读卡异常）' : '服务器状态采样离线');
+        recordServerFailure(config.id, faultMsg, { critical: criticalIssue || gpuMissingCards });
+      }
     }
     return serverView(config, snapshot);
   } catch (error) {
     const issue = error instanceof ExperimentConsoleError ? error.message : 'The server check failed.';
+    if (refresh) {
+      recordServerFailure(config.id, issue, { critical: isCriticalFaultMessage(issue) });
+    }
     if (saved) {
       const snapshot = stale(saved, 'offline', issue);
       if (refresh) storeRefreshSnapshot(service, cacheKey(config), snapshot);
@@ -274,6 +320,7 @@ const samplingStartedAt = new Map<string, number>();
 let dispatching: Promise<void> | undefined;
 
 function sampleServer(config: ExperimentServerConfig, source: PerfSampleSource = 'cold') {
+  if (isServerSkipped(config.id)) return loadServer(config, false, source);
   const current = samplesInFlight.get(config.id);
   if (current) return current;
   samplingStartedAt.set(config.id, Date.now());
@@ -291,7 +338,8 @@ function dispatchPending() {
   const requests = listExperimentRequests().filter(({ state }) => state === 'waiting' || state === 'submitting' || state === 'review');
   if (!requests.length) return Promise.resolve();
   const preferred = new Set(requests.flatMap(({ target, preference }) => target ? [target] : preference));
-  const configs = experimentConsoleConfigs().filter((config) => preferred.has(config.id) && (config.type === 'legacy' || config.worker));
+  const configs = experimentConsoleConfigs().filter((config) => !isServerSkipped(config.id) && preferred.has(config.id) && (config.type === 'legacy' || config.worker));
+  if (!configs.length) return Promise.resolve();
   dispatching = (async () => {
     const servers = await Promise.all(configs.map((config) => {
       const saved = readCached(config);
@@ -303,7 +351,7 @@ function dispatchPending() {
 }
 
 export async function refreshExperimentConsole(ids?: string[], source: PerfSampleSource = 'cold') {
-  const configs = experimentConsoleConfigs().filter(({ id }) => !ids || ids.includes(id));
+  const configs = experimentConsoleConfigs().filter(({ id }) => !isServerSkipped(id) && (!ids || ids.includes(id)));
   const servers = await Promise.all(configs.map((config) => sampleServer(config, source)));
   if (configs.length) void dispatchPending().catch(() => undefined);
   return servers;
@@ -313,7 +361,7 @@ export function startExperimentBackground(onError?: () => void) {
   function check() {
     try {
       for (const policy of experimentRefreshControls(experimentConsoleConfigs())) {
-        if (!policy.enabled || !policy.server || samplesInFlight.has(policy.server)) continue;
+        if (!policy.enabled || !policy.server || isServerSkipped(policy.server) || samplesInFlight.has(policy.server)) continue;
         const last = Math.max(policy.lastRun?.at ?? 0, samplingStartedAt.get(policy.server) ?? 0);
         if (Date.now() - last >= policy.seconds * 1000) void refreshExperimentConsole([policy.server], 'cold').catch(() => onError?.());
       }
@@ -369,10 +417,16 @@ function decorate(server: ExperimentServer, requests: ExperimentRequest[]) {
 
 export async function readExperimentBoard(mode: RefreshMode = 'saved', serverId?: string): Promise<ExperimentBoard> {
   const configs = experimentConsoleConfigs();
-  const selected = serverId ?? configs[0]?.id;
+  const skippedServers = readSkippedServerIds();
+  const skippedSet = new Set(skippedServers);
+  const firstActive = configs.find(({ id }) => !skippedSet.has(id))?.id;
+  const selected = serverId ?? firstActive ?? configs[0]?.id;
   if (serverId && !configs.some(({ id }) => id === serverId)) throw new ExperimentConsoleError('Choose a registered server.');
-  if (mode === 'manual') await refreshExperimentConsole(serverId ? [serverId] : undefined, 'manual');
-  if (mode === 'active' && selected) {
+  if (mode === 'manual') {
+    const targets = serverId ? [serverId].filter((id) => !skippedSet.has(id)) : configs.map(({ id }) => id).filter((id) => !skippedSet.has(id));
+    if (targets.length) await refreshExperimentConsole(targets, 'manual');
+  }
+  if (mode === 'active' && selected && !skippedSet.has(selected)) {
     const policy = experimentRefreshControls(configs.filter(({ id }) => id === selected))[0];
     const last = samplingStartedAt.get(selected) || policy.lastRun?.at || 0;
     if (policy.enabled && (samplesInFlight.has(selected) || Date.now() - last >= (policy.activeSeconds ?? activeSeconds) * 1000)) {
@@ -386,13 +440,15 @@ export async function readExperimentBoard(mode: RefreshMode = 'saved', serverId?
   }]));
   const servers = current.map((server) => ({ ...decorate(server, requests), refresh: settings.get(server.id) }));
   const global = refreshControl(service);
+  const recoveryPolicy = refreshControl('experiment-recovery-probe');
   const { groups, groupMembership } = readExperimentGroups();
   const ids = groups.flatMap(({ conversationId }) => conversationId ? [conversationId] : []);
   const savedConversations = new Map(codexExperimentConversations(ids).map((item) => [item.id, item]));
   const missingTitles = ids.some((id) => !savedConversations.has(id));
   const localTitles = missingTitles ? readTaskIndex().titles : null;
   const antigravityTitles = missingTitles ? readAntigravityIndex().titles : null;
-  const board: ExperimentBoard = { configured: servers.length > 0, servers, requests, projects: experimentProjects(),
+  const board: ExperimentBoard = { configured: servers.length > 0, servers, skippedServers, requests, projects: experimentProjects(),
+    recoveryProbe: { enabled: recoveryPolicy.enabled, seconds: recoveryPolicy.seconds, lastRun: recoveryPolicy.lastRun },
     taskTypes: experimentTaskTypes(servers), snapshot: servers[0]?.snapshot ?? null, serverOrder: configuredDispatchOrder(),
     passwordStorage: experimentPasswordSupported, openSshIdentities: localExperimentIdentities(),
     groups: groups.map((group) => {
@@ -509,6 +565,7 @@ export function changeDispatchRequest(id: string, action: 'cancel-request' | 're
 
 export function controlExperiment(action: 'pause_dispatch' | 'resume_dispatch' | 'cancel_queued', id?: string, serverId?: string) {
   const config = configured(serverId);
+  if (isServerSkipped(config.id)) throw new ExperimentConsoleError(`服务器 ${config.label} 已在 Web 端勾选屏蔽，请先恢复监控后再操作。`);
   if (config.type !== 'legacy') throw new ExperimentConsoleError('This server accepts jobs through the ranked dispatch queue.');
   return legacy<{ ok: true }>(config, 'control', { action, id });
 }
@@ -541,6 +598,15 @@ export async function restoreExperiment(id: string, serverId?: string) {
   if (!record) throw new ExperimentConsoleError('The archive record could not be found.');
   restoreWorkerExperiment(config.id, record);
   return { id: record.id };
+}
+
+export async function probeServerRecovery(serverId: string) {
+  const config = configured(serverId);
+  const report = await runTwoLayerRecoveryProbe(config.id, { trigger: 'manual', config });
+  if (report.restored) {
+    await refreshExperimentConsole([config.id], 'manual').catch(() => undefined);
+  }
+  return report;
 }
 
 export async function linkExperiment(serverId: string, provider: string, id: string, project: ExperimentProject | null) {

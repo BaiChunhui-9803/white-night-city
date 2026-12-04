@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { places } from '../src/data/world.ts';
 import { buildingSlug } from '../src/data/building-addresses.ts';
 import { agencyScene, authorizationScene, cameraScene, draftWorkbenchScene, networkScene, panelScene, parseSceneHash, polishWorkbenchScene, roadmapScene, sceneHash } from '../src/data/interiors.ts';
-import { sites, doorAt, CAT_START, DOOR_STEP, STREET_LINKS, seamAt, routeToDoor, routeLength, pointOnRoute } from '../src/lib/city-layout.ts';
+import { canWalk, nearestWalkable, streetEntrance, streetSites, streetSpawn, walkRoute } from '../src/lib/street-map.ts';
 import { RecordStore } from '../src/scripts/record-store.ts';
 
 assert.equal(places.length, 14);
-assert.equal(new Set(sites.map((site) => site.id)).size, 14);
-assert.deepEqual(new Set(sites.map((site) => site.id)), new Set(places.map((place) => place.id)));
+assert.equal(new Set(streetSites.map((site) => site.id)).size, 14);
+assert.deepEqual(new Set(streetSites.map((site) => site.id)), new Set(places.map((place) => place.id)));
 assert.equal(new Set(places.map((place) => buildingSlug(place.id))).size, places.length);
 for (const place of places) {
   assert.equal(buildingSlug(place.id), place.name.toLowerCase());
@@ -39,31 +39,26 @@ assert.deepEqual(parseSceneHash('#manuscript/polishing/workbench'), polishWorkbe
 assert.equal(sceneHash(polishWorkbenchScene), '#manuscript/polishing/workbench');
 assert.equal(parseSceneHash('#updates').building, 'journal');
 assert.equal(parseSceneHash('#laboratory/records/archive/extra'), null);
-for (const site of sites) {
-  const place = places.find((item) => item.id === site.id);
-  if (place.district === 'neutral') {
-    assert.ok(site.x < seamAt(site.base) && site.x + site.width > seamAt(site.base));
-    continue;
-  }
-  assert.equal(site.x > seamAt(site.base - site.height - 75), place.district === 'personal');
-  if (place.district === 'research') assert.ok(site.x + site.width + 17 < seamAt(site.base));
-}
-for (const origin of [CAT_START, ...sites.map(doorAt)]) {
-  for (const site of sites) {
-    const door = doorAt(site), route = routeToDoor(origin, door);
-    assert.deepEqual(route[0], origin);
-    assert.deepEqual(route.at(-1), { x: door.x, y: door.y + DOOR_STEP });
-    for (let i = 1; i < route.length; i++) {
-      const a = route[i - 1], b = route[i];
-      assert.ok(a.x === b.x || a.y === b.y, 'The cat follows the streets, never a diagonal through a building.');
-      if (Math.abs(a.y - b.y) > DOOR_STEP) assert.ok(STREET_LINKS.includes(a.x), 'Only mapped passages connect the two streets.');
-    }
-    const length = routeLength(route);
-    assert.deepEqual(pointOnRoute(route, length + 1), route.at(-1));
-    let previous = origin;
-    for (let distance = 0; distance < length; distance += 8) {
-      const point = pointOnRoute(route, distance);
-      assert.ok(Math.hypot(point.x - previous.x, point.y - previous.y) <= 8.00001, 'Movement remains continuous at a street corner.');
+assert.ok(canWalk(streetSpawn));
+for (const site of streetSites) {
+  const entrance = streetEntrance(site);
+  assert.ok(canWalk(entrance), site.id + ' has a reachable entrance.');
+  const footprint = { x: site.x + site.width / 2, y: site.y + site.height / 2 };
+  assert.equal(canWalk(footprint), false, site.id + ' blocks movement through its roof.');
+  assert.ok(canWalk(nearestWalkable(footprint)), site.id + ' blink snaps off roof to walkable street.');
+  assert.ok(canWalk(walkRoute(streetSpawn, footprint).at(-1)), 'A ground click snaps to a walkable position.');
+  for (const start of [streetSpawn, ...streetSites.map(streetEntrance)]) {
+    const route = walkRoute(start, entrance);
+    assert.deepEqual(route.at(-1), entrance);
+    let previous = start;
+    for (const point of route) {
+      const steps = Math.ceil(Math.hypot(point.x - previous.x, point.y - previous.y) / 3);
+      for (let index = 1; index <= steps; index++) {
+        assert.ok(canWalk({
+          x: previous.x + (point.x - previous.x) * index / steps,
+          y: previous.y + (point.y - previous.y) * index / steps,
+        }), 'A route can pass a building corner without crossing the footprint.');
+      }
       previous = point;
     }
   }

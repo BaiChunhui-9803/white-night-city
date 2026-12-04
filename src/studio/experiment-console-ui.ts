@@ -2,7 +2,7 @@ import '../styles/experiment-console.css';
 import { agentConversationHref, agentLabel } from '../data/agents';
 import {
   experimentModes, smacTaskType, type ExperimentArchive, type ExperimentBoard, type ExperimentCodexReference, type ExperimentConversation, type ExperimentGpu, type ExperimentIdentity, type ExperimentJob,
-  type ExperimentProject, type ExperimentRequest, type ExperimentServer, type ExperimentTimes, type TaskParameter,
+  type ExperimentProject, type ExperimentRequest, type ExperimentServer, type ExperimentTimes, type ServerRecoveryProbeReport, type TaskParameter,
 } from '../data/experiment-console';
 import { experimentProjectHref } from '../data/experiment-project-links';
 import { experimentRecordProject, experimentRecordRange, experimentRecords, groupExperimentRecords,
@@ -36,8 +36,10 @@ const statusName = (value: string) => statuses[value] ?? value.toLowerCase().rep
 const attention = (value: string) => /^(FAILED|NEEDS_REVIEW|INTERRUPTED|ERROR|BLOCKED_)/.test(value);
 const providerName = (value: string) => value === 'server_ssh' ? 'Shared queue' : value === 'original_project' ? 'Original project' : value.replaceAll('_', ' ');
 const number = (value: number) => formatNumber.format(value);
-const connectionName = (server: ExperimentServer) => server.snapshot?.connection === 'online' ? 'Live'
-  : server.snapshot?.connection === 'offline' ? 'Unavailable' : server.snapshot ? 'Cached' : 'Awaiting sample';
+const connectionName = (server: ExperimentServer) => server.skipped
+  ? (server.excludeSource === 'auto-fault' ? '故障自动排除' : '已屏蔽')
+  : server.snapshot?.connection === 'online' ? 'Live'
+    : server.snapshot?.connection === 'offline' ? 'Unavailable' : server.snapshot ? 'Cached' : 'Awaiting sample';
 
 function projectLink(project: ExperimentProject, label: string, panel = false) {
   const link = element('a', 'text-link', label);
@@ -188,6 +190,31 @@ function cpuTile(
   return tile;
 }
 
+function probeLayerStrip(server: ExperimentServer) {
+  const probe = server.lastProbe;
+  const wrap = element('div', 'experiment-probe-strip');
+  const l2Label = server.device === 'gpu' ? 'L2 读卡检测' : 'L2 资源读取';
+  if (!probe) {
+    wrap.append(
+      element('span', 'experiment-probe-pill', 'L1 连通/系统：待探测'),
+      element('span', 'experiment-probe-pill', `${l2Label}：待探测`),
+      element('small', 'experiment-probe-meta', '点击「两层恢复检测」或等待后台故障轻探针按全局频率自动检测'),
+    );
+    return wrap;
+  }
+  const l1Pill = element('span', 'experiment-probe-pill', `L1 连通/系统：${probe.layer1.ok ? '通过' : '失败'} (${probe.layer1.durationMs}ms)`);
+  l1Pill.dataset.ok = String(probe.layer1.ok);
+  l1Pill.title = probe.layer1.detail || probe.layer1.summary;
+  const l2State = probe.layer2 === null ? '未触发' : probe.layer2.ok ? `通过 (${probe.layer2.durationMs}ms)` : `失败 (${probe.layer2.durationMs}ms)`;
+  const l2Pill = element('span', 'experiment-probe-pill', `${l2Label}：${l2State}`);
+  l2Pill.dataset.ok = probe.layer2 === null ? 'skipped' : String(probe.layer2.ok);
+  if (probe.layer2) l2Pill.title = probe.layer2.detail || probe.layer2.summary;
+  const triggerText = probe.trigger === 'scheduled' ? '定时轻探针' : '手动两层检测';
+  const meta = element('small', 'experiment-probe-meta', `${triggerText} · ${date(probe.checkedAt)} · ${probe.restored ? '已恢复监测' : '继续排除'}`);
+  wrap.append(l1Pill, l2Pill, meta);
+  return wrap;
+}
+
 function compactServerCard(
   server: ExperimentServer,
   allServers: readonly ExperimentServer[],
@@ -197,12 +224,15 @@ function compactServerCard(
   onRelease: (serverId: string, gpuIndex: number) => void,
   onEdit: (server: ExperimentServer) => void,
   onPassword: (server: ExperimentServer) => void,
+  onToggleSkip: (server: ExperimentServer, enabled: boolean) => void,
 ) {
   const wrap = element('article', 'experiment-srv-compact');
   wrap.dataset.server = server.id;
   wrap.dataset.device = server.device;
+  const skipped = Boolean(server.skipped);
+  if (skipped) wrap.dataset.skipped = 'true';
   const snapshot = server.snapshot;
-  wrap.dataset.connection = snapshot?.connection ?? 'waiting';
+  wrap.dataset.connection = skipped ? 'skipped' : (snapshot?.connection ?? 'waiting');
 
   const name = allServers.filter(({ device }) => device === server.device).length === 1
     ? server.device.toUpperCase()
@@ -216,7 +246,7 @@ function compactServerCard(
   const titleTop = element('div', 'experiment-srv-title-row');
   titleTop.append(element('strong', '', name));
   const connBadge = element('span', 'experiment-badge', connectionName(server));
-  connBadge.dataset.tone = snapshot?.connection === 'online' ? 'green' : snapshot?.connection === 'offline' ? 'red' : 'unknown';
+  connBadge.dataset.tone = skipped ? 'yellow' : snapshot?.connection === 'online' ? 'green' : snapshot?.connection === 'offline' ? 'red' : 'unknown';
   titleTop.append(connBadge);
   titleWrap.append(titleTop);
   if (server.addressLine) titleWrap.append(element('small', '', server.addressLine));
@@ -225,8 +255,11 @@ function compactServerCard(
 
   if (!snapshot) {
     wrap.dataset.load = 'unknown';
-    head.append(element('span', 'experiment-note', 'Awaiting first sample…'));
+    head.append(element('span', 'experiment-note', skipped ? (server.skipReason || '已屏蔽检测与命令') : 'Awaiting first sample…'));
     const tools = element('div', 'experiment-srv-actions');
+    const toggleBtn = button(skipped ? '两层恢复检测' : '屏蔽节点', () => onToggleSkip(server, skipped), skipped ? 'experiment-btn-xs experiment-primary' : 'experiment-btn-xs');
+    toggleBtn.disabled = busyFlag;
+    tools.append(toggleBtn);
     if (server.setup) {
       const ed = button('Edit', () => onEdit(server), 'experiment-btn-xs');
       ed.disabled = busyFlag;
@@ -234,12 +267,13 @@ function compactServerCard(
     }
     if (tools.childElementCount) head.append(tools);
     wrap.append(head);
+    if (skipped) wrap.append(probeLayerStrip(server));
     return wrap;
   }
 
   const { cpu, memory, disk, gpus, availableGpus, lastAvailableGpus, checkedAt } = snapshot.resources;
-  const hasSample = snapshot.connection !== 'offline';
-  const live = snapshot.connection === 'online';
+  const hasSample = !skipped && snapshot.connection !== 'offline';
+  const live = !skipped && snapshot.connection === 'online';
   const idle = availableGpus ?? lastAvailableGpus ?? null;
 
   const cpuPct = cpu.value;
@@ -260,13 +294,15 @@ function compactServerCard(
   wrap.dataset.load = serverLoad;
   mark.dataset.load = serverLoad;
 
-  const loadSummaryText = serverLoad === 'unknown'
-    ? '未采样'
-    : gpus.length > 0 && idle !== null
-      ? `${CONGESTION_LABEL[serverLoad]} · ${gpus.length - idle}/${gpus.length} 占卡`
-      : cpuPct !== null
-        ? `${CONGESTION_LABEL[serverLoad]} · ${cpuPct.toFixed(1)}%`
-        : CONGESTION_LABEL[serverLoad];
+  const loadSummaryText = skipped
+    ? '已跳过 · 避开刷新/同步/派发'
+    : serverLoad === 'unknown'
+      ? '未采样'
+      : gpus.length > 0 && idle !== null
+        ? `${CONGESTION_LABEL[serverLoad]} · ${gpus.length - idle}/${gpus.length} 占卡`
+        : cpuPct !== null
+          ? `${CONGESTION_LABEL[serverLoad]} · ${cpuPct.toFixed(1)}%`
+          : CONGESTION_LABEL[serverLoad];
   const loadPill = element('span', 'experiment-load-pill', loadSummaryText);
   loadPill.dataset.load = serverLoad;
   titleTop.append(loadPill);
@@ -308,7 +344,10 @@ function compactServerCard(
 
   const right = element('div', 'experiment-srv-actions');
   const stampStr = date(checkedAt ?? cpu.checkedAt);
-  if (stampStr !== '—') right.append(element('small', 'experiment-srv-stamp', stampStr));
+  if (stampStr !== '—') right.append(element('small', 'experiment-srv-stamp', skipped ? `缓存 ${stampStr}` : stampStr));
+  const skipToggle = button(skipped ? '两层恢复检测' : '屏蔽节点', () => onToggleSkip(server, skipped), skipped ? 'experiment-btn-xs experiment-primary' : 'experiment-btn-xs');
+  skipToggle.disabled = busyFlag;
+  right.append(skipToggle);
   if (server.setup) {
     const ed = button('Edit', () => onEdit(server), 'experiment-btn-xs');
     ed.disabled = busyFlag;
@@ -321,6 +360,14 @@ function compactServerCard(
   }
   head.append(right);
   wrap.append(head);
+
+  if (skipped) {
+    wrap.append(
+      element('p', 'experiment-skip-note', server.skipReason || '已在 Web 端勾选屏蔽：所有刷新、自动巡检、同步与派发命令均自动避开此服务器。'),
+      probeLayerStrip(server),
+    );
+    return wrap;
+  }
 
   if (gpus.length > 0) {
     const strip = element('div', 'experiment-gpus-mini');
@@ -439,6 +486,7 @@ export function mountExperimentConsole(room: HTMLElement) {
         </div>
       </header>
       <p class="experiment-message" role="status"></p>
+      <div class="experiment-server-filter-bar" data-server-filter aria-label="服务器检测与命令筛选"></div>
       <div class="experiment-servers-compact" data-resources></div>
     </section>
     <section class="experiment-section">
@@ -484,6 +532,7 @@ export function mountExperimentConsole(room: HTMLElement) {
     </dialog>`;
   room.append(panel);
   const message = panel.querySelector<HTMLElement>('.experiment-message')!;
+  const serverFilterBar = panel.querySelector<HTMLElement>('[data-server-filter]')!;
   const resources = panel.querySelector<HTMLElement>('[data-resources]')!;
   const scheduler = panel.querySelector<HTMLElement>('[data-scheduler]')!;
   const check = panel.querySelector<HTMLButtonElement>('[data-check]')!;
@@ -523,7 +572,113 @@ export function mountExperimentConsole(room: HTMLElement) {
   });
   panel.append(...serverControls.views);
   let activeHolds: GpuHoldRecord[] = [];
+  async function toggleServerMonitoring(srv: ExperimentServer, enabled: boolean) {
+    if (busy || lifetime.signal.aborted) return;
+    busy = true;
+    controls();
+    const label = srv.device.toUpperCase();
+    try {
+      if (enabled) {
+        // Two-layer gated recovery probe: Layer 1 (connectivity/OS) → Layer 2 (card/resource read) → restore only if BOTH pass
+        say(`正在对 ${label} 服务器执行两层恢复检测（第1层：连通与系统盘 → 第2层：${srv.device === 'gpu' ? '读卡' : '资源读取'}）…`);
+        const res = await request<{
+          ok: boolean;
+          report?: ServerRecoveryProbeReport;
+          skippedServers?: string[];
+          board?: ExperimentBoard;
+        }>({
+          action: 'probe-recovery',
+          server: srv.id,
+        });
+        if (lifetime.signal.aborted) return;
+        const skippedIds = res.skippedServers ?? [];
+        distributedBoard.syncSkippedServers(skippedIds);
+        if (res.board) paint(res.board);
+        const rep = res.report;
+        if (rep?.restored) {
+          say(rep.message || `${label} 两层恢复检测通过，已恢复持续监测。`, false);
+        } else {
+          say(rep?.message || `${label} 两层恢复检测未通过，继续保持排除。`, true);
+        }
+      } else {
+        say(`正在屏蔽 ${label} 服务器（后续刷新/透视/同步/派发将避开此节点，故障轻探针按全局频率小规模监测）…`);
+        const res = await request<{ ok: boolean; skippedServers?: string[]; board?: ExperimentBoard }>({
+          action: 'server-filter',
+          server: srv.id,
+          enabled: false,
+        });
+        if (lifetime.signal.aborted) return;
+        const skippedIds = res.skippedServers ?? [];
+        distributedBoard.syncSkippedServers(skippedIds);
+        if (res.board) paint(res.board);
+        const activeNames = (res.board?.servers ?? board?.servers ?? [])
+          .filter((s) => !skippedIds.includes(s.id))
+          .map((s) => s.device.toUpperCase());
+        say(`已屏蔽 ${label} 服务器：刷新、透视、同步与派发将自动避开它，当前仅服务 ${activeNames.length ? activeNames.join(' / ') : '本机'}。`);
+      }
+    } catch (error) {
+      if (!lifetime.signal.aborted) say((error as Error).message, true);
+    } finally {
+      busy = false;
+      controls();
+      if (board) renderCompactServers();
+    }
+  }
+  function renderServerFilterBar() {
+    if (!board || !board.servers.length) {
+      serverFilterBar.replaceChildren();
+      serverFilterBar.hidden = true;
+      return;
+    }
+    serverFilterBar.hidden = false;
+    const label = element('span', 'experiment-filter-title', '监控与命令筛选：');
+    const checks = board.servers.map((srv) => {
+      const skipped = Boolean(srv.skipped);
+      const tag = board!.servers.filter(({ device }) => device === srv.device).length === 1
+        ? `${srv.device.toUpperCase()} 服务器`
+        : srv.label;
+      const wrap = element('label', 'experiment-filter-check');
+      wrap.dataset.skipped = String(skipped);
+      wrap.dataset.server = srv.id;
+      wrap.title = skipped
+        ? '勾选将触发两层恢复检测（L1 连通/系统 → L2 读卡），全部通过才恢复持续监测'
+        : '取消勾选可立即屏蔽此节点，避开刷新/同步/派发';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = !skipped;
+      input.disabled = busy;
+      input.dataset.serverToggle = srv.id;
+      input.setAttribute('aria-label', `${tag} 参与刷新、同步与派发`);
+      input.addEventListener('change', () => void toggleServerMonitoring(srv, input.checked));
+      const text = element('span', '', tag);
+      const state = element('small', '', skipped ? (srv.excludeSource === 'auto-fault' ? '自动排除' : '已屏蔽') : '服务中');
+      wrap.append(input, text, state);
+      return wrap;
+    });
+    const skippedList = board.servers.filter((s) => s.skipped).map((s) => s.device.toUpperCase());
+    const activeList = board.servers.filter((s) => !s.skipped).map((s) => s.device.toUpperCase());
+    const rp = board.recoveryProbe;
+    const probeBadge = element(
+      'span',
+      'experiment-recovery-pill',
+      rp
+        ? (rp.enabled ? `故障轻探针：每 ${refreshLabel(rp.seconds)} 自动两层检测` : '故障轻探针：已关闭')
+        : '故障轻探针：已注册',
+    );
+    probeBadge.dataset.enabled = String(rp?.enabled !== false);
+    const agencyLink = element('a', 'text-link experiment-recovery-link', '全局时长管理 ↗');
+    agencyLink.href = '/' + sceneHash(agencyScene);
+    const hint = element(
+      'span',
+      'experiment-filter-hint',
+      skippedList.length
+        ? `已避开 ${skippedList.join(' / ')} · 仅服务 ${activeList.length ? activeList.join(' / ') : '本机'}`
+        : '全部节点正常持续监测（异常将自动排除）',
+    );
+    serverFilterBar.replaceChildren(label, ...checks, probeBadge, agencyLink, hint);
+  }
   function renderCompactServers() {
+    renderServerFilterBar();
     if (!board || !board.servers.length) {
       resources.replaceChildren(element('p', 'experiment-note', 'Add a server to monitor resources and configure dispatch.'));
       return;
@@ -537,6 +692,7 @@ export function mountExperimentConsole(room: HTMLElement) {
       (sid, idx) => void distributedBoard.releaseGpu(sid, idx),
       (s) => serverControls.edit(s, !!board?.passwordStorage, board?.openSshIdentities ?? []),
       (s) => { if (s.setup?.hasPassword) void serverControls.reveal(s); },
+      (s, enabled) => void toggleServerMonitoring(s, enabled),
     )));
   }
   const distributedBoard = createDistributedBoard(lifetime.signal, (nextHolds) => {
@@ -589,6 +745,9 @@ export function mountExperimentConsole(room: HTMLElement) {
     }
     for (const action of resources.querySelectorAll<HTMLButtonElement>('button')) {
       action.disabled = busy;
+    }
+    for (const toggle of serverFilterBar.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+      toggle.disabled = busy;
     }
   }
 
@@ -938,7 +1097,11 @@ export function mountExperimentConsole(room: HTMLElement) {
 
   function paint(next: ExperimentBoard, quiet = false) {
     board = next;
-    if (!next.servers.some(({ id }) => id === selected)) selected = next.servers[0]?.id ?? '';
+    distributedBoard.syncSkippedServers(next.skippedServers ?? next.servers.filter((s) => s.skipped).map((s) => s.id));
+    const currentSelected = next.servers.find(({ id }) => id === selected);
+    if (!currentSelected || currentSelected.skipped) {
+      selected = next.servers.find((s) => !s.skipped)?.id ?? next.servers[0]?.id ?? '';
+    }
     const options = JSON.stringify(next.servers.map(({ id, label }) => [id, label]));
     if (serverChoices !== options) {
       serverChoices = options;
@@ -999,8 +1162,9 @@ export function mountExperimentConsole(room: HTMLElement) {
       const tag = next.servers.filter(({ device }) => device === s.device).length === 1 ? s.device.toUpperCase() : s.label;
       return `${tag}: ${connectionName(s)}`;
     });
-    const anyOffline = next.servers.some((s) => s.snapshot?.connection === 'offline');
-    say([statusParts.join(' · '), observedAt ? 'Last check ' + date(observedAt) : '', issue ?? '',
+    const anyOffline = next.servers.some((s) => !s.skipped && s.snapshot?.connection === 'offline');
+    const activeIssue = next.servers.find((s) => !s.skipped && s.snapshot?.issue)?.snapshot?.issue ?? '';
+    say([statusParts.join(' · '), observedAt ? 'Last check ' + date(observedAt) : '', activeIssue,
       policy.enabled ? 'Visible ' + refreshLabel(policy.activeSeconds) + ' · Background ' + refreshLabel(policy.seconds)
         : 'Automatic checks off'].filter(Boolean).join(' · '), anyOffline);
     message.append(' ', agency);
@@ -1012,7 +1176,12 @@ export function mountExperimentConsole(room: HTMLElement) {
     const force = mode === 'manual';
     const quiet = mode === 'active';
     const ticket = ++sequence;
-    if (force) { busy = true; controls(); say('Checking all registered servers…'); }
+    if (force) {
+      busy = true;
+      controls();
+      const activeNames = (board?.servers ?? []).filter((s) => !s.skipped).map((s) => s.device.toUpperCase());
+      say(activeNames.length ? `正在刷新已启用服务器（${activeNames.join(' / ')}）…` : '当前已屏蔽全部远端服务器，仅加载本地状态…');
+    }
     try {
       const next = await request<ExperimentBoard>(force ? { action: 'refresh' } : quiet ? { action: 'refresh-active' } : undefined);
       if (ticket === sequence && !lifetime.signal.aborted) paint(next, quiet);

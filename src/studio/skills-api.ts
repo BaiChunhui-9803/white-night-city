@@ -7,6 +7,7 @@ import { activityReport } from './skills-db.ts';
 import { syncActivity } from './codex-activity.ts';
 import { readTaskIndex, safeThreadTitle } from './codex-index.ts';
 import { skillEvidenceSignals, type SkillActivitySource } from './skill-types.ts';
+import { applySkillRoutes, previewSkillRoutes, readSkillOrganization, updateSkillOrganization } from './skill-organization-store.ts';
 
 export const prerender = false;
 const localHost = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -34,6 +35,7 @@ export const GET: APIRoute = (context) => {
   if (!local(context)) return json({ error: 'This workshop is available on the local development server.' }, 403);
   const params = context.url.searchParams;
   try {
+    if (params.get('view') === 'organization') return json(readSkillOrganization());
     if (params.has('id')) return json({ skill: readSkill(params.get('id')) });
     const agent = parseAgentFilter(params.get('agent'));
     const candidate = params.get('source') ?? '';
@@ -70,6 +72,9 @@ export const POST: APIRoute = async (context) => {
   if (!length || length > 1024 * 1024) return json({ error: 'The skill document is too large.' }, 413);
   try {
     const data = await request.json() as Record<string, unknown> | null;
+    if (data?.action === 'organization-preview') return json(previewSkillRoutes(data.targetId));
+    if (data?.action === 'organization-apply') return json(applySkillRoutes(data));
+    if (typeof data?.action === 'string' && data.action.startsWith('organization-')) return json(updateSkillOrganization(data));
     switch (data?.action) {
       case 'create': {
         const target = isAgentProvider(data.target) ? data.target : 'codex';

@@ -1,50 +1,5 @@
 @media (max-width: 720px), (max-height: 550px) and (pointer: coarse) {
   body[data-page='city'] { height: 100dvh; }
-  .game-hud {
-    inset: calc(8px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto max(12px, env(safe-area-inset-left));
-  }
-  .game-hud .world-compass, .city-key-hints, .city-readout .keycap { display: none; }
-  .game-hud :is(.world-brand, .copy-link.icon-button, .city-settings) { min-height: 44px; }
-  .game-hud .copy-link.icon-button { width: 40px; }
-  .city-settings { padding-inline: 10px; border: 1px solid #526971; background: #111c25; }
-  .city-title-glyphs { gap: 5px; inset-block-start: calc(100% + 9px); }
-  .city-lettering-white { font-size: calc(var(--size-han-white, 76px) * .67); }
-  .city-lettering-night { font-size: calc(var(--size-han-night, 76px) * .67); }
-  .city-map {
-    inset: 0 0 calc(104px + env(safe-area-inset-bottom));
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-inline: contain;
-    touch-action: pan-x;
-  }
-  .city-scene { width: max(100%, 760px); translate: 0 clamp(0px, calc((100dvh - 525px) * .27), 100px); }
-  .city-console {
-    inset: auto max(12px, env(safe-area-inset-right)) calc(42px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-    grid-template-columns: minmax(0, 1fr);
-    gap: 7px;
-  }
-  .city-readout {
-    display: flex; align-items: center; gap: 8px; padding: 10px;
-    border: 1px solid #45606a; background: #101b24ee;
-  }
-  .city-readout > div { min-width: 0; }
-  .city-readout h2 { font-size: clamp(21px, 6vw, 31px); overflow-wrap: anywhere; }
-  #selected-summary { display: none; }
-  .city-readout .visit-button { margin: 0; min-height: 44px; padding: 0 7px; border: 1px solid #577078; background: #1a2b35; }
-  .journey-readout { min-height: 22px; padding: 2px 8px 3px; background: #101b24bd; }
-  .journey-readout :is(p:first-child, p:nth-child(2)) { font-size: 10px; }
-  .journey-readout p:nth-child(2) { display: none; }
-  .night-city[data-journey='error'] .journey-readout p:nth-child(2) { display: block; }
-  .game-footer {
-    inset: auto max(12px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(12px, env(safe-area-inset-left));
-    min-height: 40px;
-  }
-  .city-map-hint { display: block; color: var(--muted); font: 10px/1.4 var(--font-shortcut); }
-  .game-footer .text-index-link { min-height: 40px; }
-  #module-toggle, [data-sidebar='open'] #module-toggle {
-    inset: calc(63px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto auto;
-    width: 46px; height: 52px; translate: none; border: 1px solid #526971;
-  }
   .module-sidebar {
     width: min(360px, calc(100% - 68px));
     padding: calc(13px + env(safe-area-inset-top)) 14px env(safe-area-inset-bottom) max(14px, env(safe-area-inset-left));
@@ -108,7 +63,6 @@
   :is(.city-interior, .pause-dialog) :is(input[type='text'], input[type='search'], textarea) { font-size: 16px; }
 }
 
-@media (min-width: 760px) { .city-map-hint { display: none; } }
 
 @media (max-width: 370px) {
   .interior-header .copy-link { width: 32px; }

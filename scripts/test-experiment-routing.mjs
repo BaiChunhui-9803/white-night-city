@@ -16,7 +16,10 @@ import { experimentConsoleConfigs } from '../src/studio/experiment-console-confi
 import { configuredDispatchOrder, saveRegisteredServer, setDispatchOrder } from '../src/studio/experiment-server-management.ts';
 import {
   buildManualDispatchCommand,
+  dispatchGlobalManualBatch,
+  launchGlobalAutoScheduler,
   listGpuHolds,
+  probeServerLiveTelemetry,
   readDistributedBoard,
   releaseGpuHold,
   reportDistributedArm,
@@ -26,8 +29,21 @@ import {
   syncGpuHold,
 } from '../src/studio/experiment-distributed-store.ts';
 import {
+  isServerSkipped,
+  readServerFilter,
+  recordServerFailure,
+  recordServerHealthy,
+  serverHealthRecord,
+  setServerSkipped,
+} from '../src/studio/experiment-server-filter.ts';
+import {
+  probeExcludedServersScheduled,
+  runTwoLayerRecoveryProbe,
+} from '../src/studio/experiment-recovery-probe.ts';
+import {
   computeClusterCrowdingPct,
   computeGpuCrowdingPct,
+  evaluateRollingDispatchGuard,
   readServerPerfHistory,
   recordPerfFromSnapshot,
   recordPerfFromTelemetry,
@@ -398,6 +414,7 @@ const cpuV17 = buildManualDispatchCommand({
 assert.equal(cpuV17.politeGuard, true);
 assert.ok(cpuV17.runnerCmd.includes('deployment/cpu_polite_dispatch.py v17'));
 assert.ok(cpuV17.runnerCmd.includes('--max-arms 96 --max-workers 64 --direction backward'));
+assert.ok(cpuV17.runnerCmd.includes('--allow-p2'), 'Manual CPU v17 dispatch must be able to fill P2 tasks while P1 is running');
 assert.ok(cpuV17.runnerCmd.includes('_runtime/v17_m_cpusrv_203000/home'));
 assert.ok(cpuV17.runnerCmd.includes('TMPDIR=/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/_runtime/v17_m_cpusrv_203000/tmp'));
 
@@ -414,6 +431,8 @@ const cpuV16 = buildManualDispatchCommand({
 assert.equal(cpuV16.politeGuard, true);
 assert.ok(cpuV16.runnerCmd.includes('deployment/cpu_polite_dispatch.py exec'));
 assert.ok(cpuV16.runnerCmd.includes('-- /data/Share/Student/2020/BaiChunhui/SC2BA-Lab/.venv/bin/python -m hrl_v2.v16_distributed run'));
+assert.ok(!cpuV16.runnerCmd.includes('--allow-p2'));
+assert.ok(!cpuV16.runnerCmd.includes('--ignore-p2-gate'));
 
 const gpuV17 = buildManualDispatchCommand({
   batchId: 'v17_custom_formations',
@@ -428,6 +447,7 @@ const gpuV17 = buildManualDispatchCommand({
 assert.equal(gpuV17.politeGuard, false);
 assert.ok(!gpuV17.runnerCmd.includes('cpu_polite_dispatch.py'));
 assert.ok(gpuV17.runnerCmd.includes('--device cuda --gpus 4'));
+assert.ok(gpuV17.runnerCmd.includes('--ignore-p2-gate'), 'Manual GPU v17 dispatch must be able to fill P2 tasks while P1 is running');
 
 const cpuOptOut = buildManualDispatchCommand({
   batchId: 'v17_custom_formations',
@@ -443,5 +463,175 @@ const cpuOptOut = buildManualDispatchCommand({
 assert.equal(cpuOptOut.politeGuard, false);
 assert.ok(!cpuOptOut.runnerCmd.includes('cpu_polite_dispatch.py'));
 assert.ok(cpuOptOut.runnerCmd.includes('-m hrl_v2.v17_distributed run'));
+assert.ok(cpuOptOut.runnerCmd.includes('--ignore-p2-gate'));
 
-console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, persisted priorities, GPU holds, four-color distributed queue, cold/hot performance history, and CPU polite dispatch guard.');
+// Rolling-window tiered dynamic dispatch guard tests (relaxed / balanced / cautious / throttled + spike tolerance)
+const makeSample = (offsetMin, crowd, cpuP, memFree, memTotal = 500) => ({
+  id: offsetMin + 1,
+  server_id: 'cpu',
+  ts_ms: Date.now() - (20 - offsetMin) * 60_000,
+  source: 'hot',
+  cpu_util_pct: cpuP,
+  cpu_load1: cpuP,
+  cpu_cores: 256,
+  cpu_load_ratio: cpuP / 100,
+  cpu_pressure_pct: cpuP,
+  mem_used_pct: ((memTotal - memFree) / memTotal) * 100,
+  mem_free_gib: memFree,
+  mem_total_gib: memTotal,
+  gpu_avg_util_pct: null,
+  gpu_avg_vram_pct: null,
+  gpu_available_count: 0,
+  gpu_total_count: 0,
+  self_procs: 0,
+  other_procs: 0,
+  crowding_pct: crowd,
+  gpus: [],
+});
+const relaxedWin = [
+  makeSample(1, 14, 10, 460),
+  makeSample(4, 18, 12, 455),
+  makeSample(8, 20, 15, 450),
+  makeSample(12, 68, 55, 430), // single isolated transient spike should NOT derail relaxed tier
+  makeSample(16, 16, 11, 455),
+  makeSample(19, 15, 10, 460),
+];
+const relaxedVerdict = evaluateRollingDispatchGuard(relaxedWin, { windowMinutes: 30 });
+assert.equal(relaxedVerdict.tier, 'relaxed');
+assert.equal(relaxedVerdict.scale_multiplier, 1.0);
+assert.equal(relaxedVerdict.recommended_cpu_workers, 96);
+
+const balancedWin = [makeSample(2, 55, 52, 260), makeSample(8, 60, 56, 250), makeSample(15, 62, 58, 240)];
+const balancedVerdict = evaluateRollingDispatchGuard(balancedWin, { windowMinutes: 30 });
+assert.equal(balancedVerdict.tier, 'balanced');
+assert.equal(balancedVerdict.recommended_cpu_workers, 64);
+
+const cautiousWin = [makeSample(2, 76, 74, 130), makeSample(8, 79, 77, 125), makeSample(15, 81, 80, 120)];
+const cautiousVerdict = evaluateRollingDispatchGuard(cautiousWin, { windowMinutes: 30 });
+assert.equal(cautiousVerdict.tier, 'cautious');
+assert.equal(cautiousVerdict.recommended_cpu_workers, 28);
+
+const throttledWin = [makeSample(2, 91, 90, 80), makeSample(8, 94, 92, 75), makeSample(15, 95, 94, 70)];
+const throttledVerdict = evaluateRollingDispatchGuard(throttledWin, { windowMinutes: 30 });
+assert.equal(throttledVerdict.tier, 'throttled');
+assert.equal(throttledVerdict.scale_multiplier, 0);
+
+// Per-server skip filter tests: skipping GPU blocks telemetry SSH, manual dispatch, and auto-scheduler without SSH attempts
+assert.deepEqual(readServerFilter().skippedServers, []);
+const skippedState = setServerSkipped('gpu', true, 'GPU disk EIO outage');
+assert.deepEqual(skippedState.skippedServers, ['gpu']);
+assert.equal(isServerSkipped('gpu'), true);
+assert.equal(isServerSkipped('cpu'), false);
+const boardWithSkip = readDistributedBoard('v17_custom_formations');
+assert.deepEqual(boardWithSkip.skipped_servers, ['gpu']);
+const skippedTele = await probeServerLiveTelemetry('gpu', undefined, 'manual', 2);
+assert.equal(skippedTele.telemetry.skipped, true);
+assert.equal(skippedTele.telemetry.server_id, 'gpu');
+assert.match(skippedTele.telemetry.skip_reason ?? '', /EIO/);
+await assert.rejects(
+  () => dispatchGlobalManualBatch({ batch_id: 'v17_custom_formations', server: 'gpu', targets: ['gpu:0'], count: 4 }),
+  /屏蔽/,
+);
+await assert.rejects(
+  () => launchGlobalAutoScheduler('v17_custom_formations', 8, 'gpu'),
+  /屏蔽/,
+);
+const restoredState = setServerSkipped('gpu', false);
+assert.deepEqual(restoredState.skippedServers, []);
+assert.equal(isServerSkipped('gpu'), false);
+
+// Dynamic Normal → Fault auto-exclusion & Two-Layer Recovery Probe tests
+const firstFail = recordServerFailure('gpu', 'transient timeout');
+assert.equal(firstFail.autoExcluded, false);
+assert.equal(firstFail.consecutiveFailures, 1);
+assert.equal(isServerSkipped('gpu'), false);
+const secondFail = recordServerFailure('gpu', 'transient timeout');
+assert.equal(secondFail.autoExcluded, true);
+assert.equal(isServerSkipped('gpu'), true);
+assert.equal(serverHealthRecord('gpu')?.excludeSource, 'auto-fault');
+
+// Reset & verify critical fault triggers immediate 1-shot auto-exclusion
+setServerSkipped('gpu', false);
+recordServerHealthy('gpu');
+const criticalFail = recordServerFailure('gpu', 'OSError: [Errno 5] Input/output error: /usr/lib/python3.8');
+assert.equal(criticalFail.autoExcluded, true);
+assert.equal(isServerSkipped('gpu'), true);
+
+const gpuProbeCfg = { id: 'gpu', label: 'GPU server', device: 'gpu', type: 'ssh', host: '10.33.101.35', auth: 'key', worker: null, config: null, registered: true };
+
+// Case 1: Layer 1 fails -> MUST NOT invoke Layer 2, stays excluded
+let calls = 0;
+const repL1Fail = await runTwoLayerRecoveryProbe('gpu', {
+  config: gpuProbeCfg,
+  trigger: 'manual',
+  runner: async () => {
+    calls += 1;
+    return { ok: false, stdout: '', stderr: 'OSError: [Errno 5] Input/output error', error: 'Errno 5' };
+  },
+});
+assert.equal(calls, 1, 'Layer 2 must NOT run when Layer 1 fails');
+assert.equal(repL1Fail.outcome, 'excluded_layer1');
+assert.equal(repL1Fail.layer1.ok, false);
+assert.equal(repL1Fail.layer2, null);
+assert.equal(repL1Fail.restored, false);
+assert.equal(isServerSkipped('gpu'), true);
+
+// Case 2: Layer 1 passes, Layer 2 GPU card read fails -> stays excluded
+calls = 0;
+const repL2Fail = await runTwoLayerRecoveryProbe('gpu', {
+  config: gpuProbeCfg,
+  trigger: 'manual',
+  runner: async (_cfg, cmd) => {
+    calls += 1;
+    if (cmd.includes('WNC_L1_SHELL_OK')) return { ok: true, stdout: 'WNC_L1_SHELL_OK\nWNC_L1_PY_OK\n', stderr: '' };
+    return { ok: true, stdout: 'NVIDIA-SMI has failed because it couldn\'t communicate with the NVIDIA driver.', stderr: '' };
+  },
+});
+assert.equal(calls, 2);
+assert.equal(repL2Fail.outcome, 'excluded_layer2');
+assert.equal(repL2Fail.layer1.ok, true);
+assert.equal(repL2Fail.layer2?.ok, false);
+assert.equal(repL2Fail.restored, false);
+assert.equal(isServerSkipped('gpu'), true);
+
+// Case 3: Layer 1 passes AND Layer 2 GPU card read succeeds -> restores continuous monitoring!
+calls = 0;
+const repRestored = await runTwoLayerRecoveryProbe('gpu', {
+  config: gpuProbeCfg,
+  trigger: 'manual',
+  runner: async (_cfg, cmd) => {
+    calls += 1;
+    if (cmd.includes('WNC_L1_SHELL_OK')) return { ok: true, stdout: 'WNC_L1_SHELL_OK\nWNC_L1_PY_OK\n', stderr: '' };
+    return {
+      ok: true,
+      stdout: '0, NVIDIA RTX A6000, 49140, 1200, 12\n1, NVIDIA RTX A6000, 49140, 0, 0\n',
+      stderr: '',
+    };
+  },
+});
+assert.equal(calls, 2);
+assert.equal(repRestored.outcome, 'restored');
+assert.equal(repRestored.layer1.ok, true);
+assert.equal(repRestored.layer2?.ok, true);
+assert.equal(repRestored.restored, true);
+assert.equal(isServerSkipped('gpu'), false);
+assert.equal(serverHealthRecord('gpu')?.consecutiveFailures, 0);
+
+// Case 4: Scheduled small-scale recovery probe automatically restores an excluded registered server
+await saveRegisteredServer({ id: 'gpu-rec', label: 'GPU Recovery Fixture', device: 'gpu', auth: 'key', host: '127.0.0.1' });
+setServerSkipped('gpu-rec', true, 'simulated fault', 'auto-fault');
+const restoredIds = [];
+const schedRes = await probeExcludedServersScheduled({
+  runner: async (_cfg, cmd) => (
+    cmd.includes('WNC_L1_SHELL_OK')
+      ? { ok: true, stdout: 'WNC_L1_SHELL_OK\nWNC_L1_PY_OK\n', stderr: '' }
+      : { ok: true, stdout: '0, RTX 4090, 24564, 512, 4\n', stderr: '' }
+  ),
+  onRestored: (ids) => { restoredIds.push(...ids); },
+});
+assert.equal(schedRes.probed, 1);
+assert.deepEqual(schedRes.restored, ['gpu-rec']);
+assert.deepEqual(restoredIds, ['gpu-rec']);
+assert.equal(isServerSkipped('gpu-rec'), false);
+
+console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, persisted priorities, GPU holds, four-color distributed queue, cold/hot performance history, rolling-window dynamic guard tiers, CPU polite dispatch guard, per-server skip filter, and two-layer dynamic recovery probe.');
