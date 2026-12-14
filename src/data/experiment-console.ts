@@ -235,6 +235,8 @@ export interface ExperimentBoard {
     enabled: boolean;
     seconds: number;
     lastRun: { at: number; outcome: 'success' | 'partial' | 'failed' } | null;
+    watcherActive?: boolean;
+    nextCheckAt?: number | null;
   };
   snapshot: ExperimentSnapshot | null;
   servers: ExperimentServer[];

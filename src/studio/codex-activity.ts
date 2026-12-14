@@ -195,7 +195,8 @@ export function logsSince(since: Date) {
 }
 
 // Bound both I/O and line size. Persist byte offsets only at complete newline boundaries.
-export async function scanFile(file: LogFile, previous: LogOffset | undefined, limit: number, line: (input: string, turn: string | null) => string | null) {
+export async function scanFile(file: LogFile, previous: LogOffset | undefined, limit: number,
+  line: (input: string, turn: string | null, offset: number) => string | null) {
   const start = previous && previous.offset <= file.size ? previous.offset : 0;
   let turn = start > 0 ? previous?.turn ?? null : null;
   const end = Math.min(file.size, start + limit);
@@ -225,7 +226,7 @@ export async function scanFile(file: LogFile, previous: LogOffset | undefined, l
           oversized = true;
         }
         if (newline < 0) break;
-        if (!oversized && partial) turn = line(partial.toString('utf8'), turn);
+        if (!oversized && partial) turn = line(partial.toString('utf8'), turn, offset);
         skippedLine ||= oversized && relevantOversize;
         offset = chunkStart + newline + 1;
         oversized = false;

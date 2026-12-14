@@ -786,10 +786,35 @@
   overflow: visible;
 }
 
+.cam-pb-day-backdrops {
+  position: absolute;
+  inset: 0 0 16px 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.cam-pb-day-col {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-right: 1px dashed rgba(114, 160, 170, 0.32);
+  background: transparent;
+}
+
+.cam-pb-day-col:last-child {
+  border-right: 0;
+}
+
+.cam-pb-day-col[data-active='true'] {
+  background: rgba(66, 201, 151, 0.08);
+  box-shadow: inset 0 2px 0 rgba(244, 201, 107, 0.65);
+}
+
 .cam-pb-spans {
   position: absolute;
   inset: 6px 0 18px 0;
   pointer-events: none;
+  z-index: 1;
 }
 
 .cam-pb-span {
@@ -799,6 +824,10 @@
   background: linear-gradient(180deg, #42c997 0%, #248a69 100%);
   border-right: 1px solid rgba(7, 16, 20, 0.45);
   box-shadow: 0 0 6px rgba(66, 201, 151, 0.28);
+}
+
+.cam-pb-span[data-selected-day='false'] {
+  opacity: 0.72;
 }
 
 .cam-pb-ticks {
@@ -829,6 +858,18 @@
 
 .cam-pb-tick:last-child {
   transform: translateX(calc(-100% - 2px));
+}
+
+.cam-pb-tick-date,
+.cam-pb-tick-date:first-child,
+.cam-pb-tick-date:last-child {
+  transform: translateX(-50%);
+  font: 10px/1.2 var(--font-label);
+  color: #93b1b4;
+}
+
+.cam-pb-tick-date[data-active='true'] {
+  color: #f6db96;
 }
 
 .cam-pb-playhead {
@@ -869,94 +910,148 @@
   white-space: nowrap;
 }
 
-.cam-pb-nav-card {
-  gap: 10px;
-  padding: 12px 14px;
-}
-
-.cam-pb-hours-grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 5px;
-}
-
-@media (max-width: 960px) {
-  .cam-pb-hours-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-}
-
-.cam-pb-hour-btn {
-  border: 1px solid #23353d;
+/* Inline Retention Policy Drawer */
+.cam-pb-policy-drawer {
+  border: 1px solid #35525a;
   background: #0a1419;
-  color: #6c8389;
-  padding: 5px 4px;
+  padding: 10px 12px;
   display: grid;
-  gap: 1px;
-  justify-items: center;
+  gap: 8px;
+}
+
+.cam-pb-policy-drawer[hidden] {
+  display: none;
+}
+
+.cam-pb-policy-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.cam-pb-policy-head strong {
+  color: #e4f2ee;
+  font: 600 11.5px/1.35 var(--font-navigation);
+}
+
+.cam-pb-policy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.cam-pb-check-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #c2d7d3;
+  font: 11px/1.35 var(--font-label);
+}
+
+.cam-pb-num-input {
+  width: 72px;
+  padding: 3px 6px;
+  text-align: right;
+  font: 11px/1.3 var(--font-field);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Multi-Day Visual Date Strip */
+.cam-pb-date-strip-wrap[hidden] {
+  display: none;
+}
+
+.cam-pb-date-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+  scrollbar-width: thin;
+}
+
+.cam-pb-date-pill {
+  flex: 0 0 auto;
+  min-width: 148px;
+  border: 1px solid #2b4149;
+  background: #0b151b;
+  color: #b7cdca;
+  padding: 7px 9px;
+  display: grid;
+  gap: 5px;
+  text-align: left;
   cursor: pointer;
-  font: 10px/1.25 var(--font-button);
 }
 
-.cam-pb-hour-btn strong {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 600;
+.cam-pb-date-pill:hover {
+  border-color: #5b9088;
+  background: #102127;
 }
 
-.cam-pb-hour-btn:disabled {
-  opacity: 0.42;
-  cursor: default;
+.cam-pb-date-pill[data-active='true'] {
+  border-color: #e2be68;
+  background: #172424;
+  box-shadow: inset 0 2px 0 #f4c96b;
+  color: #f4f7f2;
 }
 
-.cam-pb-hour-btn[data-has-data='true'] {
-  border-color: #2f5b50;
-  background: #0f211e;
-  color: #a9dec6;
-}
-
-.cam-pb-hour-btn[data-has-data='true']:hover {
-  border-color: #61a892;
-  background: #15312c;
-}
-
-.cam-pb-hour-btn[data-active='true'][data-has-data='true'] {
-  border-color: #f4c96b;
-  background: #222a1b;
-  color: #f9e3ad;
-}
-
-.cam-pb-minutes-wrap {
-  display: grid;
+.cam-pb-date-pill-head {
+  display: flex;
+  align-items: center;
   gap: 6px;
 }
 
-.cam-pb-minutes-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+.cam-pb-date-pill-head strong {
+  color: #e6f3ef;
+  font-size: 11px;
 }
 
-.cam-pb-min-btn {
-  border: 1px solid #2b444c;
-  background: #0c191f;
-  color: #b7d2ce;
-  padding: 3px 7px;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  line-height: 1.3;
-  cursor: pointer;
+.cam-pb-date-tag {
+  color: #8ca7aa;
+  font: 10px/1.2 var(--font-label);
 }
 
-.cam-pb-min-btn:hover {
-  border-color: #6aa99c;
-  background: #152b31;
+.cam-pb-date-ev-badge {
+  margin-left: auto;
+  padding: 1px 5px;
+  border: 1px solid #9e5648;
+  background: #2b1615;
+  color: #ffab94;
+  font: 9.5px/1.2 var(--font-label);
 }
 
-.cam-pb-min-btn[data-active='true'] {
-  border-color: #f4c96b;
-  background: #242919;
-  color: #fce7b2;
+.cam-pb-date-mini-bar {
+  position: relative;
+  height: 7px;
+  border: 1px solid #22353d;
+  background: #070e12;
+  overflow: hidden;
+}
+
+.cam-pb-date-mini-span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #38be8e;
+}
+
+.cam-pb-date-mini-ev {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #ff775c;
+  transform: translateX(-1px);
+  box-shadow: 0 0 4px rgba(255, 119, 92, 0.85);
+}
+
+.cam-pb-date-pill-meta {
+  color: #8ea7aa;
+  font: 10px/1.25 var(--font-label);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Timeline Event Markers & Event Strip */
@@ -1032,23 +1127,6 @@
   background: linear-gradient(180deg, #ffd166 0%, #f05a42 100%);
   box-shadow: 0 0 12px rgba(255, 209, 102, 0.85);
   z-index: 4;
-}
-
-.cam-pb-hour-btn[data-has-events='true'] {
-  position: relative;
-  border-color: #9e5648;
-}
-
-.cam-pb-hour-btn[data-has-events='true']::after {
-  content: '';
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #ff775c;
-  box-shadow: 0 0 6px rgba(255, 119, 92, 0.8);
 }
 
 .cam-pb-events-card {

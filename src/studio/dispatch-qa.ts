@@ -16,12 +16,16 @@ export function recordedMessage(value: unknown) {
     .map((item) => typeof item.text === 'string' ? item.text : '').filter(Boolean).join('\n');
 }
 
-export function displayExcerpt(value: string) {
-  const clean = value.replace(/-----BEGIN [^-\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\r\n]*PRIVATE KEY-----|$)/g, '[redacted key]')
+export function redactMessage(value: string) {
+  return value.replace(/-----BEGIN [^-\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\r\n]*PRIVATE KEY-----|$)/g, '[redacted key]')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{14,}|gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '[redacted credential]')
     .replace(/((?:api[_ -]?key|x-token|x-secret|access[_ -]?token)\b\s*[;,；，]\s*value\s*[:：]\s*)[^\s"'`,;；}\]]+/gi, '$1[redacted]')
     .replace(/((?:api[_ -]?key|x-token|x-secret|access[_ -]?token|password|authorization)\b[^\S\r\n"']*["']?\s*[:：=]\s*["']?(?:Bearer\s+)?(?:value\s*[:：]\s*)?)[^\s"'`,;；}\]]+/gi, '$1[redacted]')
     .replace(/[\x00-\x08\x0b-\x1f]/g, '').trim();
+}
+
+export function displayExcerpt(value: string) {
+  const clean = redactMessage(value);
   return clean.length > 4800 ? clean.slice(0, 4800) + '\n…' : clean || null;
 }
 

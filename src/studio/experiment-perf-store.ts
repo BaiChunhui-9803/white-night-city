@@ -26,7 +26,7 @@ export interface PerfGpuPoint {
   self_procs: number;
   other_procs: number;
   crowding_pct: number;
-  usability: 'idle' | 'own_usable' | 'shared_usable' | 'busy' | 'blocked';
+  usability: 'idle' | 'own_usable' | 'shared_usable' | 'relay_standby' | 'busy' | 'blocked';
 }
 
 export interface ServerPerfSample {
@@ -81,7 +81,7 @@ export interface TelemetryLikeForPerf {
     temp_c: number | null;
     self_procs: number;
     other_procs: number;
-    usability: 'idle' | 'own_usable' | 'shared_usable' | 'busy' | 'blocked';
+    usability: 'idle' | 'own_usable' | 'shared_usable' | 'relay_standby' | 'busy' | 'blocked';
   }[];
 }
 

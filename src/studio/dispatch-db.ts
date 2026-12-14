@@ -77,6 +77,9 @@ export function dispatchDatabase() {
       CREATE TABLE IF NOT EXISTS training_details (
         day TEXT PRIMARY KEY REFERENCES training_days(day), synced_ms INTEGER NOT NULL, sessions TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS companion_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1), config_json TEXT NOT NULL
+      ) STRICT;
     `);
     if (db.prepare('PRAGMA user_version').get()?.user_version !== schemaVersion) {
       db.exec('BEGIN IMMEDIATE');

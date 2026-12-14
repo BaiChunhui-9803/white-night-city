@@ -117,6 +117,9 @@ const { title = 'White Night City', description = profile.description, page = 'c
       import '../scripts/repository-catalog';
       import '../scripts/experiment-panel-index';
       if (import.meta.env.DEV) void import('../studio/relay-ui').then(({ mountResourceRelay }) => mountResourceRelay());
+      const bootPet = () => void import('../scripts/huigou-pet').then(({ mountHuigouPet }) => mountHuigouPet());
+      if ('requestIdleCallback' in window) window.requestIdleCallback(bootPet, { timeout: 1500 });
+      else globalThis.setTimeout(bootPet, 800);
     </script>
   </body>
 </html>

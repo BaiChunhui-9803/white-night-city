@@ -1,9 +1,11 @@
 import type { APIContext, APIRoute } from 'astro';
 import {
   archiveExperiment, changeDispatchRequest, controlExperiment, dispatchPlannedExperiment, ExperimentConsoleError,
-  linkExperiment, organizeExperiments, probeServerRecovery, readExperimentBoard, restoreExperiment, submitExperiment, validateExperimentProject, validateExperimentSubmission,
+  handleRestoredServers, linkExperiment, organizeExperiments, probeAllExcludedServersRecovery, probeServerRecovery,
+  readExperimentBoard, restoreExperiment, submitExperiment, validateExperimentProject, validateExperimentSubmission,
 } from './experiment-console';
 import {
+  cancelGpuRelayJob,
   dispatchGlobalManualBatch,
   dispatchV15ManualBatch,
   launchGlobalAutoScheduler,
@@ -18,6 +20,7 @@ import {
   retryBlockedArm,
   saveAndPushGlobalDispatchPolicy,
   saveDistributedConfig,
+  stageGpuRelayJob,
   stopLocalSession,
   syncCpuBatchFromServer,
   syncGpuHold,
@@ -25,6 +28,8 @@ import {
 import { readServerPerfHistory } from './experiment-perf-store';
 import { experimentServerId } from './experiment-console-config';
 import { isServerSkipped, readServerFilter, readSkippedServerIds, saveSkippedServerIds, setServerSkipped } from './experiment-server-filter';
+import { ensureRecoveryProbeWatcher } from './experiment-recovery-probe';
+import { refreshControl, saveRefreshControl } from './refresh-control';
 import { codexExperimentConversations } from './dispatch-db';
 import { registeredServerPassword, saveRegisteredServer, setDispatchOrder } from './experiment-server-management';
 
@@ -58,6 +63,7 @@ function identifier(value: unknown, pattern: RegExp) {
 
 export const GET: APIRoute = async (context) => {
   if (!local(context)) return json({ error: 'Use the local Experiment Console.' }, 403);
+  ensureRecoveryProbeWatcher({ onRestored: (ids) => handleRestoredServers(ids, 'cold') });
   try {
     const view = context.url.searchParams.get('view');
     if (view === 'conversations') return json(codexExperimentConversations());
@@ -103,6 +109,7 @@ export const POST: APIRoute = async (context) => {
     if (!isDistributedAction && body.length > 8000) return json({ error: 'The request is too large.' }, 413);
 
     if (action === 'probe-recovery') {
+      ensureRecoveryProbeWatcher({ onRestored: (ids) => handleRestoredServers(ids, 'cold') });
       const targetId = identifier(data?.server, experimentServerId);
       const report = await probeServerRecovery(targetId);
       return json({
@@ -110,6 +117,32 @@ export const POST: APIRoute = async (context) => {
         report,
         skippedServers: readSkippedServerIds(),
         board: await readExperimentBoard('saved'),
+      });
+    }
+    if (action === 'probe-recovery-all') {
+      ensureRecoveryProbeWatcher({ onRestored: (ids) => handleRestoredServers(ids, 'cold') });
+      const result = await probeAllExcludedServersRecovery();
+      return json({
+        ok: true,
+        ...result,
+        skippedServers: readSkippedServerIds(),
+        board: await readExperimentBoard('saved'),
+      });
+    }
+    if (action === 'recovery-probe-config') {
+      const current = refreshControl('experiment-recovery-probe');
+      const nextEnabled = typeof data?.enabled === 'boolean' ? data.enabled : current.enabled;
+      const nextSeconds = data?.seconds !== undefined ? Number(data.seconds) : current.seconds;
+      if (!saveRefreshControl('experiment-recovery-probe', nextEnabled, nextSeconds)) {
+        throw new ExperimentConsoleError('无效的自动恢复检测频率（支持 5 min ~ 24 h）。');
+      }
+      ensureRecoveryProbeWatcher({ onRestored: (ids) => handleRestoredServers(ids, 'cold') });
+      const board = await readExperimentBoard('saved');
+      return json({
+        ok: true,
+        recoveryProbe: board.recoveryProbe,
+        skippedServers: readSkippedServerIds(),
+        board,
       });
     }
     if (action === 'server-filter') {
@@ -122,6 +155,22 @@ export const POST: APIRoute = async (context) => {
             'manual',
           );
       return json({ ok: true, ...state, board: await readExperimentBoard('saved') });
+    }
+    if (action === 'gpu-relay-stage') {
+      const res = await stageGpuRelayJob(data ?? {});
+      const tele = await probeServerLiveTelemetry('gpu', undefined, 'manual').catch(() => null);
+      return json({
+        ...res,
+        ...(tele ? { telemetry: tele.telemetry, policy: tele.policy, recent_decisions: tele.recent_decisions, perf_history: tele.perf_history } : {}),
+      });
+    }
+    if (action === 'gpu-relay-cancel') {
+      const res = await cancelGpuRelayJob(data ?? {});
+      const tele = await probeServerLiveTelemetry('gpu', undefined, 'manual').catch(() => null);
+      return json({
+        ...res,
+        ...(tele ? { telemetry: tele.telemetry, policy: tele.policy, recent_decisions: tele.recent_decisions, perf_history: tele.perf_history } : {}),
+      });
     }
     if (action === 'gpu-hold') {
       const hold = requestGpuHold(data ?? {});
@@ -153,7 +202,25 @@ export const POST: APIRoute = async (context) => {
     }
     if (action === 'distributed-sync-cpu') {
       const targetBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v15_anneal_eval');
-      const syncBatch = targetBatch === 'v21_locked_pk'
+      const syncBatch = targetBatch === 'v29_ab_no_engage_full19'
+        ? 'v29_ab_no_engage_full19'
+        : targetBatch === 'v28_scheme2_pk'
+        ? 'v28_scheme2_pk'
+        : targetBatch === 'v27_v23r_anneal_tail'
+        ? 'v27_v23r_anneal_tail'
+        : targetBatch === 'v26_baselines_fair_parity'
+        ? 'v26_baselines_fair_parity'
+        : targetBatch === 'v25_dyim_targeted_scale'
+        ? 'v25_dyim_targeted_scale'
+        : targetBatch === 'v24_dyim_extra3seeds'
+        ? 'v24_dyim_extra3seeds'
+        : targetBatch === 'v23_underbudget_resume_3x'
+        ? 'v23_underbudget_resume_3x'
+        : targetBatch === 'v23_underbudget_scratch_3x'
+        ? 'v23_underbudget_scratch_3x'
+        : targetBatch === 'v22_codebook_cap_and_gate'
+        ? 'v22_codebook_cap_and_gate'
+        : targetBatch === 'v21_locked_pk'
         ? 'v21_locked_pk'
         : targetBatch === 'v20_gentle_anneal'
           ? 'v20_gentle_anneal'
@@ -221,7 +288,16 @@ export const POST: APIRoute = async (context) => {
       const dispBatch = normalizeDistributedBatchId(data?.batch_id ?? 'v15_anneal_eval');
       const isLocalDispatch = 'server' in res && res.server === 'local';
       const syncBatch = !isLocalDispatch && (
-        dispBatch === 'v21_locked_pk'
+        dispBatch === 'v29_ab_no_engage_full19'
+        || dispBatch === 'v28_scheme2_pk'
+        || dispBatch === 'v27_v23r_anneal_tail'
+        || dispBatch === 'v26_baselines_fair_parity'
+        || dispBatch === 'v25_dyim_targeted_scale'
+        || dispBatch === 'v24_dyim_extra3seeds'
+        || dispBatch === 'v23_underbudget_resume_3x'
+        || dispBatch === 'v23_underbudget_scratch_3x'
+        || dispBatch === 'v22_codebook_cap_and_gate'
+        || dispBatch === 'v21_locked_pk'
         || dispBatch === 'v20_gentle_anneal'
         || dispBatch === 'v19_fixed_capacity'
         || dispBatch === 'v18_codebook_ops_ablation'

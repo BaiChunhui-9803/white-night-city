@@ -11,6 +11,8 @@ const contentDir = join(temporary.path, 'content');
 const yawcamDir = join(temporary.path, 'yawcam-ai');
 const dataDir = join(temporary.path, 'yawcam-data');
 mkdirSync(join(yawcamDir, 'jre', 'bin'), { recursive: true });
+mkdirSync(join(yawcamDir, 'jre', 'lib'), { recursive: true });
+mkdirSync(join(yawcamDir, 'jre', 'bin', 'server'), { recursive: true });
 mkdirSync(join(yawcamDir, 'service'), { recursive: true });
 mkdirSync(join(yawcamDir, 'script'), { recursive: true });
 mkdirSync(join(dataDir, 'logs'), { recursive: true });
@@ -19,6 +21,9 @@ writeFileSync(join(yawcamDir, 'version.txt'), '1.11.1');
 writeFileSync(join(yawcamDir, 'yawcam-ai.jar'), 'mock-jar');
 writeFileSync(join(yawcamDir, 'jre', 'bin', 'java.exe'), 'mock-java');
 writeFileSync(join(yawcamDir, 'jre', 'bin', 'javaw.exe'), 'mock-javaw');
+for (const file of ['bin/server/jvm.dll', 'bin/java.dll', 'bin/jli.dll', 'lib/modules']) {
+  writeFileSync(join(yawcamDir, 'jre', file), 'fixture');
+}
 writeFileSync(join(yawcamDir, 'service', 'service-install.bat'), '@echo off');
 writeFileSync(join(yawcamDir, 'script', 'change-port-number.bat'), '@echo off');
 writeFileSync(join(dataDir, 'logs', 'yawcam.log'), [
@@ -41,6 +46,8 @@ const {
   readStoredCameraSettings,
   readYawcamLogTail,
   saveCameraSettings,
+  startYawcamService,
+  restartYawcamService,
 } = await import('../src/studio/camera-service.ts');
 
 const {
@@ -61,6 +68,7 @@ const {
   listCameraArchive,
   resolveCameraEventImage,
   resolveCameraRecordingFile,
+  saveYawcamRetentionPolicy,
 } = await import('../src/studio/camera-archive.ts');
 
 const { buildRangedVideoResponse } = await import('../src/studio/camera-recording-api.ts');
@@ -86,8 +94,18 @@ assert.equal(saved.preferredLanIp, '10.33.5.86');
 // 2. Yawcam Ai install & config inspection
 assert.equal(parseYawcamConfigPort('server:\n  port: 6100\n'), 6100);
 writeFileSync(join(dataDir, 'application-config.yml'), 'server:\n  port: 5995\n');
+const incomplete = inspectYawcamInstall(yawcamDir, dataDir);
+assert.equal(incomplete.ready, false);
+assert.match(incomplete.installationError, /jvm\.cfg/);
+await assert.rejects(startYawcamService(), /jvm\.cfg/);
+await assert.rejects(restartYawcamService(), /jvm\.cfg/);
+const jvmConfig = join(yawcamDir, 'jre', 'lib', 'jvm.cfg');
+writeFileSync(jvmConfig, '');
+assert.equal(inspectYawcamInstall(yawcamDir, dataDir).ready, false);
+writeFileSync(jvmConfig, '-server KNOWN\n-client IGNORE\n');
 const install = inspectYawcamInstall(yawcamDir, dataDir);
 assert.equal(install.ready, true);
+assert.equal(install.installationError, null);
 assert.equal(install.version, '1.11.1');
 assert.equal(install.serviceScriptsExist, true);
 assert.equal(install.dataInitialized, true);
@@ -275,20 +293,53 @@ writeFileSync(join(dayDir, 'video-20261130-101510.webm'), fakeClip);
 writeFileSync(join(dayDir, 'video-20261130-101520.webm'), fakeClip);
 writeFileSync(join(dayDir, 'video-20261130-101530.webm'), Buffer.alloc(0)); // 0-byte active file must be skipped
 
-// Add a matching AI detection event snapshot + yawcam.log trigger span
+// Add a second day of recordings + rotated daily log to verify multi-day archive indexing
+const day2Dir = join(videoRoot, devId, '2026-12-01');
+mkdirSync(day2Dir, { recursive: true });
+writeFileSync(join(day2Dir, 'video-20261201-080000.webm'), fakeClip);
+writeFileSync(join(day2Dir, 'video-20261201-080010.webm'), fakeClip);
+
+// Add matching AI detection event snapshots across both days + rotated daily log + active yawcam.log
 const eventsDevDir = join(dataDir, 'events', devId);
 mkdirSync(eventsDevDir, { recursive: true });
 const eventImgPath = join(eventsDevDir, 'image-33.jpg');
 writeFileSync(eventImgPath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
 const eventMtime = new Date(2026, 10, 30, 10, 15, 12);
 utimesSync(eventImgPath, eventMtime, eventMtime);
-writeFileSync(join(dataDir, 'logs', 'yawcam.log'), [
+const eventImg2Path = join(eventsDevDir, 'image-99.jpg');
+writeFileSync(eventImg2Path, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+const eventMtime2 = new Date(2026, 11, 1, 8, 0, 6);
+utimesSync(eventImg2Path, eventMtime2, eventMtime2);
+
+writeFileSync(join(dataDir, 'logs', 'yawcam-2026-11-30-1.log'), [
   '2026-11-30 00:45:00 INFO Starting Yawcam Ai 1.11.1',
   '2026-11-30 10:15:11.788 [DetectorThread [Lab308]] INFO  com.yawcam.ai.detector.DetectorThread - Lab308: Motion detector triggered!',
   '2026-11-30 10:15:29.535 [DetectorThread [Lab308]] INFO  com.yawcam.ai.detector.DetectorThread - Lab308: Motion detector not triggered any more!',
 ].join('\n'));
+writeFileSync(join(dataDir, 'logs', 'yawcam.log'), [
+  '2026-12-01 08:00:05.100 [DetectorThread [Lab308]] INFO  com.yawcam.ai.detector.DetectorThread - Lab308: Motion detector triggered!',
+  '2026-12-01 08:00:27.400 [DetectorThread [Lab308]] INFO  com.yawcam.ai.detector.DetectorThread - Lab308: Motion detector not triggered any more!',
+].join('\n'));
 
-const archive = listCameraArchive({ dataDir, nowMs: Date.now() + 10_000 });
+const archiveLatest = listCameraArchive({ dataDir, nowMs: Date.now() + 10_000 });
+assert.equal(archiveLatest.selectedDeviceId, devId);
+assert.equal(archiveLatest.selectedDate, '2026-12-01', 'Defaults to newest recorded date.');
+assert.equal(archiveLatest.dates.length, 2, 'Indexes all available recorded dates.');
+assert.equal(archiveLatest.dates[0].date, '2026-12-01');
+assert.equal(archiveLatest.dates[0].eventCount, 1);
+assert.equal(archiveLatest.dates[0].spans.length, 1);
+assert.equal(archiveLatest.dates[1].date, '2026-11-30');
+assert.equal(archiveLatest.dates[1].eventCount, 1);
+assert.equal(archiveLatest.dates[1].spans.length, 1);
+assert.equal(archiveLatest.allEvents.length, 2, 'Aggregates detected events chronologically across all recorded dates.');
+assert.equal(archiveLatest.allEvents[0].date, '2026-11-30');
+assert.equal(archiveLatest.allEvents[0].durationSec, 18, 'Matches historical day event duration from rotated yawcam-YYYY-MM-DD-*.log.');
+assert.equal(archiveLatest.allEvents[1].date, '2026-12-01');
+assert.equal(archiveLatest.allEvents[1].durationSec, 22, 'Matches active day event duration from yawcam.log.');
+assert.equal(archiveLatest.totalSegmentCount, 6);
+assert.ok(archiveLatest.totalCoveredSeconds >= 50);
+
+const archive = listCameraArchive({ dataDir, date: '2026-11-30', nowMs: Date.now() + 10_000 });
 assert.equal(archive.selectedDeviceId, devId);
 assert.equal(archive.selectedDate, '2026-11-30');
 assert.equal(archive.segments.length, 3, 'Skips 0-byte incomplete segment and indexes 3 finished segments.');
@@ -296,11 +347,32 @@ assert.equal(archive.spans.length, 1, 'Merges contiguous 10s segments into 1 tim
 assert.equal(archive.hours[10].segmentCount, 3);
 assert.equal(archive.maxVideoDays, 30);
 assert.equal(archive.maxVideoSizeGb, 50);
-assert.equal(archive.events.length, 1, 'Indexes on-disk event snapshot paired with yawcam.log trigger duration.');
+assert.equal(archive.events.length, 1, 'Indexes on-disk event snapshot paired with rotated log trigger duration.');
 assert.equal(archive.events[0].id, '33');
 assert.equal(archive.events[0].startLabel, '10:15:11');
 assert.equal(archive.events[0].durationSec, 18);
 assert.equal(archive.events[0].imageFile, 'image-33.jpg');
+assert.equal(archive.retentionPolicy.maxVideoDays, 30);
+assert.equal(archive.retentionPolicy.maxVideoSizeGb, 50);
+
+// 9. Storage retention policy validation & atomic update
+assert.throws(() => saveYawcamRetentionPolicy({ maxVideoDays: 0 }, dataDir), /1 ~ 365/);
+assert.throws(() => saveYawcamRetentionPolicy({ maxVideoSizeGb: 2 }, dataDir), /5 ~ 4000/);
+assert.throws(() => saveYawcamRetentionPolicy({ useMaxVideoDays: false, useMaxVideoSize: false }, dataDir), /至少启用/);
+const updatedPol = saveYawcamRetentionPolicy({
+  useMaxVideoDays: true,
+  maxVideoDays: 7,
+  useMaxVideoSize: true,
+  maxVideoSizeGb: 150,
+  deleteRelatedEvent: true,
+}, dataDir);
+assert.equal(updatedPol.maxVideoDays, 7);
+assert.equal(updatedPol.maxVideoSizeGb, 150);
+const archiveAfterPolicy = listCameraArchive({ dataDir, nowMs: Date.now() + 10_000 });
+assert.equal(archiveAfterPolicy.maxVideoDays, 7);
+assert.equal(archiveAfterPolicy.maxVideoSizeGb, 150);
+assert.equal(archiveAfterPolicy.retentionPolicy.maxVideoDays, 7);
+assert.equal(archiveAfterPolicy.retentionPolicy.maxVideoSizeGb, 150);
 
 assert.ok(resolveCameraRecordingFile({ deviceId: devId, date: '2026-11-30', file: 'video-20261130-101500.webm', dataDir }));
 assert.equal(resolveCameraRecordingFile({ deviceId: '../evil', date: '2026-11-30', file: 'video-20261130-101500.webm', dataDir }), null, 'Rejects path traversal in deviceId.');

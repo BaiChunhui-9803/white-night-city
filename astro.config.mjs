@@ -15,6 +15,12 @@ const yawcamReverseProxyPlugin = {
         .then(({ ensureYawcamBackgroundRunning }) => ensureYawcamBackgroundRunning())
         .catch(() => {});
     }
+    // Auto-ensure 163 Mail Reply Bridge stays running when the user enables autoStart in Observer -> Mail Bridge.
+    if (process.env.WNC_DISABLE_MAIL_BRIDGE_AUTOSTART !== '1') {
+      void import('./src/studio/mail-bridge-service.ts')
+        .then(({ ensureMailBridgeBackgroundRunning }) => ensureMailBridgeBackgroundRunning())
+        .catch(() => {});
+    }
 
     server.middlewares.use((req, res, next) => {
       const rawUrl = req.url || '';
@@ -70,8 +76,11 @@ const cityContent = {
         injectRoute({ pattern: '/studio/camera-archive.json', entrypoint: './src/studio/camera-archive-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/camera-recording', entrypoint: './src/studio/camera-recording-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/camera-event-image', entrypoint: './src/studio/camera-event-image-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/mail-bridge.json', entrypoint: './src/studio/mail-bridge-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/dispatch.json', entrypoint: './src/studio/dispatch-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/companion.json', entrypoint: './src/studio/companion-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/companion-asset/[name]', entrypoint: './src/studio/companion-asset-api.ts', prerender: false });
+        injectRoute({ pattern: '/studio/companion-upload', entrypoint: './src/studio/companion-upload-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/repositories.json', entrypoint: './src/studio/repositories-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/experiment-console.json', entrypoint: './src/studio/experiment-console-api.ts', prerender: false });
         injectRoute({ pattern: '/studio/experiment-hub.json', entrypoint: './src/studio/experiment-hub-api.ts', prerender: false });

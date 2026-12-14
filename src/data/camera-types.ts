@@ -35,6 +35,7 @@ export interface YawcamInstallStatus {
   javawExists: boolean;
   serviceScriptsExist: boolean;
   ready: boolean;
+  installationError: string | null;
   version: string | null;
   dataDir: string;
   dataInitialized: boolean;
@@ -98,9 +99,19 @@ export interface CameraArchiveDevice {
   maxVideoSizeGb: number | null;
 }
 
+export interface CameraArchiveDateSpan {
+  startSec: number;
+  endSec: number;
+}
+
 export interface CameraArchiveDateEntry {
   date: string;
   segmentCount: number;
+  coveredSeconds: number;
+  eventCount: number;
+  firstSec: number | null;
+  lastSec: number | null;
+  spans: CameraArchiveDateSpan[];
 }
 
 export interface CameraArchiveSegment {
@@ -140,6 +151,15 @@ export interface CameraArchiveEvent {
   imageUrl: string;
 }
 
+export interface CameraRetentionPolicy {
+  useMaxVideoDays: boolean;
+  maxVideoDays: number;
+  useMaxVideoSize: boolean;
+  maxVideoSizeGb: number;
+  deleteRelatedEvent: boolean;
+  deleteRelatedVideo: boolean;
+}
+
 export interface CameraArchiveSnapshot {
   generatedAt: number;
   videoLocation: string;
@@ -153,8 +173,15 @@ export interface CameraArchiveSnapshot {
   spans: CameraArchiveSpan[];
   hours: CameraArchiveHourBucket[];
   events: CameraArchiveEvent[];
+  allEvents: CameraArchiveEvent[];
   dayTotalBytes: number;
   dayCoveredSeconds: number;
+  totalSegmentCount: number;
+  totalCoveredSeconds: number;
+  estimatedDailyBytes: number;
+  diskFreeBytes: number | null;
+  diskTotalBytes: number | null;
+  retentionPolicy: CameraRetentionPolicy;
   maxVideoDays: number | null;
   maxVideoSizeGb: number | null;
   usedStorageBytes: number;

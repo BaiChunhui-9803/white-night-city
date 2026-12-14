@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempDisposableSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempDisposableSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
@@ -20,17 +20,22 @@ import { buildModuleReport, readModuleCatalog } from '../src/studio/module-catal
 import { moduleReportTex } from '../src/studio/module-report-export.ts';
 import { buildExperimentHub } from '../src/studio/experiment-hub.ts';
 import {
+  computeSkillAnalytics,
   createPolishProject,
+  inferPolishDocType,
   ingestPolishAnnotations,
   ingestPolishSlots,
   ingestPolishVariant,
   listPolishProjects,
   loadPolishWorkbench,
   promoteDraftToPolish,
+  restorePolishRevision,
   savePolishSelections,
+  togglePolishSkillVote,
   updatePolishProjectAttachments,
+  updatePolishProjectDocType,
 } from '../src/studio/report-polish-store.ts';
-import { buildSlotMultiSkillDiff, renderKeywordHighlightsHtml } from '../src/studio/report-polish-diff.ts';
+import { buildSlotMultiSkillDiff, renderKeywordHighlightsHtml, splitLatexSentences } from '../src/studio/report-polish-diff.ts';
 
 const scratch = resolve('work');
 mkdirSync(scratch, { recursive: true });
@@ -521,8 +526,10 @@ assert.deepEqual(pageRequests, ['1', '2']);
 assert.equal(mockCatalog.repositories.length, 101);
 assert.equal(mockCatalog.repositories[0].name, 'Latest');
 assert.ok(initial.records.every((building) => !/^the /i.test(building.name)));
-assert.deepEqual(initial.records.filter((building) => building.stage === 'construction').map((building) => building.id), ['interests', 'creations', 'links', 'projects', 'dispatch', 'writing']);
-assert.equal(initial.records.filter((building) => building.stage === 'planned').length, 8);
+assert.deepEqual(initial.records.filter((building) => building.stage === 'construction').map((building) => building.id), ['about', 'interests', 'creations', 'links', 'projects', 'dispatch', 'writing']);
+assert.equal(initial.records.filter((building) => building.stage === 'planned').length, 7);
+assert.deepEqual(initial.records.find(({ id }) => id === 'about').floors[0].rooms.map(({ slug, kind }) => [slug, kind]),
+  [['archive', 'record'], ['mailbox', 'mail-bridge']]);
 assert.deepEqual(initial.records.find(({ id }) => id === 'links').floors[0].rooms.map(({ slug, kind }) => [slug, kind]),
   [['archive', 'record'], ['companion', 'companion']]);
 assert.equal(initial.records.find((building) => building.id === 'about').floors[1].rooms[0].kind, 'reserved');
@@ -614,7 +621,7 @@ try {
     UPDATE floors SET title = 'Records' WHERE building_id = 'projects' AND slug = 'records';
     UPDATE floors SET title = 'My field notes' WHERE building_id = 'notes' AND slug = 'records';
     UPDATE floors SET slug = 'records', title = 'Personal projects' WHERE building_id = 'creations' AND slug = 'network';
-    DELETE FROM rooms WHERE workspace = 'camera';
+    DELETE FROM rooms WHERE workspace IN ('camera', 'mail-bridge');
     UPDATE rooms SET slug = 'archive', title = 'Personal creations', workspace = NULL WHERE workspace = 'network';
     DELETE FROM rooms WHERE workspace IN ('module-catalog','report-builder','authorization');
     PRAGMA user_version = 11;
@@ -632,6 +639,10 @@ try {
   assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].title, 'Network');
   assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].rooms[0].kind, 'network');
   assert.equal(renamed.find(({ id }) => id === 'creations').floors[0].rooms[1].kind, 'camera');
+  assert.deepEqual(
+    renamed.find(({ id }) => id === 'about').floors[0].rooms.map(({ slug, kind }) => [slug, kind]),
+    [['archive', 'record'], ['mailbox', 'mail-bridge']],
+  );
   assert.throws(() => db.prepare('INSERT INTO timeline_entries (room_id, occurred_on, title, body) VALUES (?,?,?,?)').run(999, input.date, 'Orphan', ''), /FOREIGN KEY/);
   const archive = db.prepare(`SELECT r.id, r.floor_id FROM rooms r JOIN floors f ON r.floor_id = f.id
     WHERE f.building_id = 'projects' AND f.slug = 'records' AND r.slug = 'archive'`).get();
@@ -640,7 +651,7 @@ try {
     VALUES (?,'panel',1,'Panel','','record','panels','complete')`).run(archive.floor_id);
   const entry = db.prepare('INSERT INTO timeline_entries (room_id, occurred_on, title, body) VALUES (?,?,?,?)')
     .run(room.lastInsertRowid, input.date, 'Legacy panel entry', '');
-  db.exec("DELETE FROM buildings WHERE id = 'writing'; UPDATE floors SET slug = 'records', title = 'Personal projects' WHERE building_id = 'creations' AND slug = 'network'; DELETE FROM rooms WHERE workspace = 'camera'; UPDATE rooms SET slug = 'archive', title = 'Personal creations', workspace = NULL WHERE workspace = 'network'; DELETE FROM rooms WHERE workspace IN ('biweekly','module-catalog','authorization'); PRAGMA user_version = 7");
+  db.exec("DELETE FROM buildings WHERE id = 'writing'; UPDATE floors SET slug = 'records', title = 'Personal projects' WHERE building_id = 'creations' AND slug = 'network'; DELETE FROM rooms WHERE workspace IN ('camera', 'mail-bridge'); UPDATE rooms SET slug = 'archive', title = 'Personal creations', workspace = NULL WHERE workspace = 'network'; DELETE FROM rooms WHERE workspace IN ('biweekly','module-catalog','authorization'); PRAGMA user_version = 7");
   const merged = readCity().records.find(({ id }) => id === 'projects').floors[0];
   assert.deepEqual(merged.rooms.map(({ slug }) => slug), ['archive', 'servers']);
   assert.equal(db.prepare('SELECT room_id FROM timeline_entries WHERE id = ?').get(entry.lastInsertRowid).room_id, archive.id);
@@ -698,7 +709,12 @@ assert.ok(multiDiff.originalHtml.includes('data-sent-idx="0"') && multiDiff.orig
 assert.ok(multiDiff.originalHtml.includes('pw-orig-hot'), 'Original card highlights phrases edited by multiple skills');
 assert.ok(multiDiff.variantsHtml.para.includes('pw-diff-rep'), 'Paraphraser card highlights key replacements');
 assert.ok(multiDiff.variantsHtml.human.includes('pw-diff-del'), 'Humanizer card marks deleted AI fluff');
-assert.ok(multiDiff.variantsHtml.para.includes('<code>im-hash</code>') && multiDiff.variantsHtml.para.includes('50%'), 'LaTeX macros and numbers remain intact');
+assert.ok(
+  multiDiff.variantsHtml.para.includes('data-tex="\\mname{im-hash}"')
+    && multiDiff.variantsHtml.para.includes('>im-hash</code>')
+    && multiDiff.variantsHtml.para.includes('50%'),
+  'LaTeX macros and numbers remain intact',
+);
 
 const annIngested = ingestPolishAnnotations('unit-test-paper', {
   generated_by: 'test-llm',
@@ -766,4 +782,181 @@ assert.equal(promoted.slots.length, 1);
 assert.equal(promoted.slots[0].original_tex, 'Synthesized IEEE abstract draft 50\\%.');
 assert.ok(listPolishProjects('polish').some((p) => p.id === promoted.project_id));
 
-console.log('Content tests passed: building–floor–room links, persisted photos, room boundaries, dates, upload validation, and content versions.');
+// Isolated 4-item protection suite: shared-manuscript peer detection, delta save merge, 409 conflict, incompatible revision restore block, and sentence split
+const sharedReportDir = join(temporary.path, 'shared-paper-dir');
+mkdirSync(join(sharedReportDir, 'workbench'), { recursive: true });
+createPolishProject({
+  id: 'shared-draft-proj',
+  stage: 'draft',
+  title: 'Shared Draft Entry',
+  report_dir: sharedReportDir,
+  final_tex_name: 'shared_paper.tex',
+});
+// Register peer manually sharing exact workbench_dir + outTex
+const regDbForShare = new DatabaseSync(join(temporary.path, 'polish-workbench-registry.sqlite'));
+try {
+  const nowIso = new Date().toISOString();
+  regDbForShare.prepare(`
+    INSERT INTO polish_projects (id, stage, title, description, report_dir, workbench_dir, final_tex_name, final_pdf_name, attachments_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
+  `).run(
+    'shared-polish-proj',
+    'polish',
+    'Shared Polish Entry',
+    'Peer sharing workbench dir',
+    sharedReportDir,
+    join(sharedReportDir, 'workbench'),
+    'shared_paper.tex',
+    'shared_paper.pdf',
+    nowIso,
+    nowIso,
+  );
+} finally {
+  regDbForShare.close();
+}
+ingestPolishSlots('shared-draft-proj', {
+  slots: [
+    { id: 'P01', section: 'IV', label: 'Slot 1', original_tex: 'Orig 1.' },
+    { id: 'P02', section: 'IV', label: 'Slot 2', original_tex: 'Orig 2.' },
+  ],
+});
+const sharedDraftLoaded = loadPolishWorkbench('shared-draft-proj', 'draft');
+assert.equal(sharedDraftLoaded.shared_peers.length, 1);
+assert.equal(sharedDraftLoaded.shared_peers[0].id, 'shared-polish-proj');
+assert.throws(() => promoteDraftToPolish('shared-draft-proj'), /共享同一工作台/);
+
+// Client A saves P01; Client B loaded before Client A saves P02 (delta merge)
+const snapA1 = savePolishSelections(
+  { P01: { selected_source: 'original', custom_edited: true, review_status: 'done', final_tex: 'Client A P01.' } },
+  'Client A P01',
+  false,
+  'shared-draft-proj',
+  { baseUpdatedAt: { P01: sharedDraftLoaded.state.P01.updated_at } },
+);
+assert.equal(snapA1.ok, true);
+
+const snapB2 = savePolishSelections(
+  { P02: { selected_source: 'original', custom_edited: true, review_status: 'done', final_tex: 'Client B P02.' } },
+  'Client B P02',
+  false,
+  'shared-polish-proj',
+  { baseUpdatedAt: { P02: sharedDraftLoaded.state.P02.updated_at } },
+);
+assert.equal(snapB2.ok, true);
+assert.equal(snapB2.payload.state.P01.final_tex, 'Client A P01.');
+assert.equal(snapB2.payload.state.P02.final_tex, 'Client B P02.');
+
+// Same-slot concurrent save: Client C holds stale baseUpdatedAt for P01 -> must intercept conflict without overwriting P01
+const conflictRes = savePolishSelections(
+  { P01: { selected_source: 'original', custom_edited: true, review_status: 'done', final_tex: 'Stale Client C P01.' } },
+  'Stale Client C',
+  false,
+  'shared-draft-proj',
+  { baseUpdatedAt: { P01: sharedDraftLoaded.state.P01.updated_at } },
+);
+assert.equal(conflictRes.ok, false);
+assert.equal(conflictRes.conflict, true);
+assert.equal(conflictRes.conflicts[0].slot_id, 'P01');
+assert.equal(conflictRes.conflicts[0].server.final_tex, 'Client A P01.');
+assert.equal(conflictRes.conflicts[0].client.final_tex, 'Stale Client C P01.');
+assert.equal(loadPolishWorkbench('shared-draft-proj', 'draft').state.P01.final_tex, 'Client A P01.');
+
+// Active conflict resolution: taking server keeps Client A's r1 cleanly; force-overwrite explicitly saves Client C's chosen version
+const forceRes = savePolishSelections(
+  { P01: { selected_source: 'original', custom_edited: true, review_status: 'done', final_tex: 'Force-Resolved C P01.' } },
+  'Resolve Keep C',
+  false,
+  'shared-draft-proj',
+  { baseUpdatedAt: { P01: sharedDraftLoaded.state.P01.updated_at }, forceOverwriteSlots: ['P01'] },
+);
+assert.equal(forceRes.ok, true);
+assert.equal(loadPolishWorkbench('shared-draft-proj', 'draft').state.P01.final_tex, 'Force-Resolved C P01.');
+
+// Re-ingest with new slot structure (E01..E02) -> restoring old P01/P02 snapshot #1 must fail safely without mutating DB or .tex
+ingestPolishSlots('shared-polish-proj', {
+  slots: [
+    { id: 'E01', section: 'IV', label: 'New 1', original_tex: 'New E01.' },
+    { id: 'E02', section: 'IV', label: 'New 2', original_tex: 'New E02.' },
+  ],
+});
+savePolishSelections(
+  { E01: { selected_source: 'original', custom_edited: false, review_status: 'editing', final_tex: 'Keep E01 intact.' } },
+  'New Schema Baseline',
+  false,
+  'shared-polish-proj',
+);
+const texBeforeRestore = readFileSync(join(sharedReportDir, 'shared_paper.tex'), 'utf8');
+const restoreBlocked = restorePolishRevision(1, 'shared-polish-proj');
+assert.equal(restoreBlocked.ok, false);
+assert.equal(restoreBlocked.incompatible, true);
+assert.equal(restoreBlocked.preview.matched_count, 0);
+assert.equal(readFileSync(join(sharedReportDir, 'shared_paper.tex'), 'utf8'), texBeforeRestore);
+assert.equal(loadPolishWorkbench('shared-polish-proj', 'polish').state.E01.final_tex, 'Keep E01 intact.');
+
+// Sentence splitter preserves abbreviations, math, percentages, page locators (pp. 12--14), and splits at percentage-point endings (~pp.)
+const splitEn = splitLatexSentences(
+  String.raw`\rev{Pairwise matchups in Fig.~\ref{fig:pk_5x5}(c) confirm that \texttt{DyIM~(pool)} scores above $50\%$ vs.\ others by $+10.1$~pp. Conversely, see Smith et al. (pp. 12--14) where \texttt{R-MAPPO~(pool)} hits $49.55\%$ over $336$ games.}`,
+);
+assert.equal(splitEn.length, 2);
+assert.ok(splitEn[0].endsWith('+10.1$~pp.') && splitEn[1].startsWith('Conversely, see Smith et al. (pp. 12--14)'));
+
+// Per-doc-type skill frequency analytics, deduplication across shared workbench_dir, and clickable thumbs-up votes
+assert.equal(inferPolishDocType({ id: 'biweekly-20261213', title: '两周小结' }), 'zh-report');
+assert.equal(inferPolishDocType({ id: 'tog-2026-0487-review', title: '审稿意见' }), 'review-rebuttal');
+assert.equal(inferPolishDocType({ id: 'dyim-exp-review-20261213', title: '实验正文' }), 'en-paper-exp');
+assert.equal(sharedDraftLoaded.doc_type, 'en-paper-main');
+
+// Shared workbench_dir peers stay synced when updating doc_type
+const switchedDoc = updatePolishProjectDocType('shared-draft-proj', 'en-paper-exp');
+assert.equal(switchedDoc.doc_type, 'en-paper-exp');
+assert.equal(loadPolishWorkbench('shared-polish-proj', 'polish').doc_type, 'en-paper-exp');
+
+// Add offered variant for shared-draft-proj E01..E02 and confirm one slot while leaving E02 pending
+ingestPolishVariant('shared-draft-proj', {
+  skill_id: 'academic-humanizer',
+  skill_name: '学术自然度',
+  summary: 'Clean academic voice.',
+  slots: {
+    E01: { tex: 'Clean E01.', note: 'Polished E01' },
+    E02: { tex: 'Clean E02.', note: 'Polished E02' },
+  },
+});
+ingestPolishVariant('shared-draft-proj', {
+  skill_id: 'sciwrite',
+  skill_name: 'SciWrite 精简',
+  summary: 'Active voice.',
+  slots: {
+    E01: { tex: 'Tight E01.', note: 'Tight E01' },
+    E02: { tex: 'Tight E02.', note: 'Tight E02' },
+  },
+});
+savePolishSelections(
+  { E01: { selected_source: 'academic-humanizer', custom_edited: false, review_status: 'done', final_tex: 'Clean E01.' } },
+  'Confirm E01',
+  false,
+  'shared-draft-proj',
+);
+
+const voteOn = togglePolishSkillVote('shared-draft-proj', 'E01', 'sciwrite');
+assert.equal(voteOn.voted, true);
+assert.deepEqual(voteOn.skill_analytics.current_project_votes.E01, ['sciwrite']);
+const expBucket = voteOn.skill_analytics.by_doc_type['en-paper-exp'];
+const humStat = expBucket.skills.find((s) => s.skill_id === 'academic-humanizer');
+const sciStat = expBucket.skills.find((s) => s.skill_id === 'sciwrite');
+// Shared peers (shared-draft-proj + shared-polish-proj) share one workbench_dir so E01 only counts ONCE (not twice), and pending E02 is excluded!
+assert.equal(expBucket.reviewed_slots, 1);
+assert.equal(expBucket.project_count, 1);
+assert.equal(humStat.exposed, 1);
+assert.equal(humStat.adopted, 1);
+assert.equal(humStat.direct_adopted, 1);
+assert.equal(sciStat.exposed, 1);
+assert.equal(sciStat.adopted, 0);
+assert.equal(sciStat.thumbs_up, 1);
+
+const voteOff = togglePolishSkillVote('shared-draft-proj', 'E01', 'sciwrite');
+assert.equal(voteOff.voted, false);
+assert.equal(computeSkillAnalytics('shared-draft-proj').by_doc_type['en-paper-exp'].skills.find((s) => s.skill_id === 'sciwrite').thumbs_up, 0);
+const tempLedger = JSON.parse(readFileSync(join(temporary.path, 'skill-usage-stats.json'), 'utf8'));
+assert.equal(tempLedger.by_doc_type['en-paper-exp'].reviewed_slots, 1);
+
+console.log('Content tests passed: building–floor–room links, persisted photos, room boundaries, dates, upload validation, content versions, and 4-item workbench safety.');

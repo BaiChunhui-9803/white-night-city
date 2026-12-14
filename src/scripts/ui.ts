@@ -53,7 +53,7 @@ let cityGame: Awaited<ReturnType<typeof import('./city-game').mountCityGame>> | 
 let gameLoading = false;
 let gameUnavailable = false;
 let requestedOverlay = new URLSearchParams(location.search).get('overlay');
-const sceneQuery = { view: null, month: null, period: null, from: null, to: null, directions: null, focus: null, skills: null, skill: null, skillId: null, repository: null, experiment: null, gitRange: null, roadmap: null };
+const sceneQuery = { view: null, month: null, period: null, from: null, to: null, directions: null, focus: null, skills: null, skill: null, skillId: null, repository: null, experiment: null, gitRange: null, roadmap: null, project: null, sec: null, fig: null, slot: null, mode: null };
 
 function setText(id: string, value: string) {
   const element = document.getElementById(id);

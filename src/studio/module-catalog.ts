@@ -1,7 +1,7 @@
 import { activeBiweeklyPeriod, biweeklyPeriod, type BiweeklyPeriod } from '../data/biweekly.ts';
 import { categories, type TaskStats } from '../data/dispatch.ts';
 import { experimentPanelPath, experimentPanels, externalExperimentSites } from '../data/experiment-panels.ts';
-import { agencyScene, authorizationScene, biweeklyScene, cameraScene, companionScene, draftWorkbenchScene, networkScene, panelScene, polishWorkbenchScene, roadmapScene, sceneHash } from '../data/interiors.ts';
+import { agencyScene, authorizationScene, biweeklyScene, cameraScene, companionScene, draftWorkbenchScene, mailBridgeScene, networkScene, panelScene, polishWorkbenchScene, roadmapScene, sceneHash } from '../data/interiors.ts';
 import { formatReportTime, reportScopes, type ModuleCatalog, type ModuleReport, type RegisteredRoute, type ReportSection,
   type ReportSource, type RouteUpdate } from '../data/module-catalog.ts';
 import { repositorySectionsFor, sectionLabels } from '../data/repository-catalog.ts';
@@ -13,6 +13,7 @@ import { readBiweeklySchedule } from './dispatch-periods.ts';
 import { savedGitHubCalendar } from './github-contributions.ts';
 import { readLatestNetworkTimestamp } from './network-store.ts';
 import { readLatestCameraTimestamp } from './camera-service.ts';
+import { readLatestMailBridgeTimestamp } from './mail-bridge-service.ts';
 import { listRoadmaps } from './roadmap-store.ts';
 import { agencyControls } from './refresh-control.ts';
 import { savedSkillActivity } from './skills-db.ts';
@@ -118,6 +119,7 @@ export function readModuleCatalog(): ModuleCatalog {
             case sceneHash(authorizationScene): Object.assign(fields, local, { updated: stamp(readAttendanceAuthSummary().token.updatedAt, 'Last token update') }); break;
             case sceneHash(networkScene): Object.assign(fields, local, { updated: stamp(readLatestNetworkTimestamp(), 'Latest captured flow') }); break;
             case sceneHash(cameraScene): Object.assign(fields, local, { updated: stamp(readLatestCameraTimestamp(), 'Last camera service activity') }); break;
+            case sceneHash(mailBridgeScene): Object.assign(fields, local, { updated: stamp(readLatestMailBridgeTimestamp(), 'Latest mail bridge activity') }); break;
             case sceneHash(biweeklyScene): Object.assign(fields, local, { updated: stamp(times.biweekly, 'Last boundary edit'), report: 'biweekly' }); break;
             case sceneHash(companionScene): fields.updated = stamp(times.companion, 'Last growth event'); break;
             case sceneHash(roadmapScene): Object.assign(fields, local, { updated: roadmaps, report: 'roadmaps', nativeFormats: ['svg', 'pdf', 'png'],
@@ -125,7 +127,7 @@ export function readModuleCatalog(): ModuleCatalog {
             case sceneHash(panelScene): Object.assign(fields, { updated: repositories, report: 'repositories',
               relayScope: 'Daily commits for the chosen range and repository filter' }); break;
           }
-          if (room.kind === 'module-catalog' || room.kind === 'skills' || room.kind === 'experiment-console' || room.kind === 'network' || room.kind === 'camera') fields.access = 'Local';
+          if (room.kind === 'module-catalog' || room.kind === 'skills' || room.kind === 'experiment-console' || room.kind === 'network' || room.kind === 'camera' || room.kind === 'mail-bridge') fields.access = 'Local';
           if (room.kind === 'report-builder') Object.assign(fields, local, { nativeFormats: ['tex', 'pdf', 'png'] });
           if (room.kind === 'draft-workbench') Object.assign(fields, local, { nativeFormats: ['tex', 'pdf'] });
           if (room.kind === 'polish-workbench') Object.assign(fields, local, { nativeFormats: ['tex', 'pdf'] });

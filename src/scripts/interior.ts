@@ -2,7 +2,7 @@ import { constructionLabels, sceneHash, type CityRecord, type ConstructionStage,
 import { element, renderRecord } from './render-record';
 
 const dateFormat = new Intl.DateTimeFormat('en', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', authorization: 'Service access', biweekly: 'Period calendar', 'module-catalog': 'Report exports', network: 'Traffic monitor', camera: 'Camera service', companion: 'Habitat', 'experiment-console': 'Server operations', roadmaps: 'Diagram editor', 'report-builder': 'Report assembly', 'draft-workbench': 'Draft & TeX', 'polish-workbench': 'Polish & TeX', record: 'Record room', reserved: 'Reserved' } as const;
+const roomLabels = { timeline: 'Photo wall', skills: 'Workshop', agency: 'Service controls', authorization: 'Service access', biweekly: 'Period calendar', 'module-catalog': 'Report exports', network: 'Traffic monitor', camera: 'Camera service', 'mail-bridge': 'Codex × agy', companion: 'Habitat', 'experiment-console': 'Server operations', roadmaps: 'Diagram editor', 'report-builder': 'Report assembly', 'draft-workbench': 'Draft & TeX', 'polish-workbench': 'Polish & TeX', record: 'Record room', reserved: 'Reserved' } as const;
 const stairs = '<svg viewBox="0 0 84 164" aria-hidden="true" preserveAspectRatio="none"><path d="M5 155h12v-16h12v-16h12v-16h12V91h12V75h12m-72 63 67-83M7 115l63-78M8 146v-35m25 4V82m25 2V52m20 18V35M2 157h81"/><path d="M8 18h66m-52 0v13m39-13v13"/></svg>';
 
 function stageSign(status: ConstructionStage) {
@@ -68,6 +68,7 @@ export class Interior {
       else if (room.kind === 'module-catalog') this.showModuleCatalog(room);
       else if (room.kind === 'network') this.showNetwork(room);
       else if (room.kind === 'camera') this.showCamera(room);
+      else if (room.kind === 'mail-bridge') this.showMailBridge(room);
       else if (room.kind === 'companion') this.showCompanion();
       else if (room.kind === 'experiment-console') this.showExperimentConsole(room);
       else if (room.kind === 'roadmaps') this.showRoadmaps(room);
@@ -106,7 +107,7 @@ export class Interior {
     this.path = path;
     const trail: { title: string; path: ScenePath }[] = [{ title: building.name, path: { building: building.id } }];
     if (floor) trail.push({ title: floor.title, path: { building: building.id, floor: floor.slug } });
-    if (room) trail.push({ title: room.title, path });
+    if (room) trail.push({ title: room.kind === 'mail-bridge' ? 'Collaboration' : room.title, path });
     this.breadcrumb.replaceChildren(...trail.map((part, index) => {
       const current = index === trail.length - 1;
       const crumb = current ? element('span', 'interior-current', part.title) : sceneLink(part.title, part.path);
@@ -176,6 +177,23 @@ export class Interior {
       }).catch(() => { if (view.isConnected) view.append(element('p', '', 'Camera service console could not be loaded.')); });
     } else {
       view.append(element('p', 'section-lead', 'Local Yawcam Ai camera service controls and USB webcam preview are available in the local preview.'));
+    }
+  }
+
+  private showMailBridge(room: Room) {
+    const view = element('section', 'mail-bridge-room');
+    const intro = element('div', 'interior-lead');
+    const agents = element('div', 'mw-agents');
+    agents.append(element('span', 'mw-codex', 'Codex'), element('span', 'mw-pair', '×'), element('span', 'mw-agy', 'agy'));
+    intro.append(element('h2', '', '任务协作'), agents);
+    view.append(intro);
+    this.content.append(view);
+    if (import.meta.env.DEV) {
+      void import('../studio/mail-bridge-ui').then(({ mountMailBridge }) => {
+        if (view.isConnected && this.path?.room === room.slug) this.closeRoom = mountMailBridge(view);
+      }).catch(() => { if (view.isConnected) view.append(element('p', '', '无法载入任务协作时间轴。')); });
+    } else {
+      view.append(element('p', 'section-lead', '在本机预览中查看 Codex 与 agy 的协作时间轴、邮件和交接记录。'));
     }
   }
 
@@ -334,12 +352,13 @@ export class Interior {
         doorway.dataset.room = room.slug;
         doorway.dataset.kind = room.kind;
         doorway.dataset.stage = room.stage;
-        doorway.setAttribute('aria-label', 'Enter room ' + room.title);
-        doorway.title = room.description;
+        const title = room.kind === 'mail-bridge' ? 'Collaboration' : room.title;
+        doorway.setAttribute('aria-label', 'Enter room ' + title);
+        doorway.title = room.kind === 'mail-bridge' ? 'Codex 与 agy 的工作轮次、邮件与交接记录' : room.description;
         const frame = element('span', 'basement-doorframe');
         frame.setAttribute('aria-hidden', 'true');
         frame.append(element('span', 'basement-lamp'), element('span', 'basement-handle'));
-        doorway.append(element('strong', '', room.title), element('small', '', roomLabels[room.kind]), frame, stageSign(room.stage));
+        doorway.append(element('strong', '', title), element('small', '', roomLabels[room.kind]), frame, stageSign(room.stage));
         fixtures.append(doorway);
       }
       const stairwell = element('div', 'basement-stairs');

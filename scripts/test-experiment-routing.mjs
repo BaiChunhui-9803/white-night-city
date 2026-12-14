@@ -16,9 +16,11 @@ import { experimentConsoleConfigs } from '../src/studio/experiment-console-confi
 import { configuredDispatchOrder, saveRegisteredServer, setDispatchOrder } from '../src/studio/experiment-server-management.ts';
 import {
   buildManualDispatchCommand,
+  classifyGpuUsability,
   dispatchGlobalManualBatch,
   launchGlobalAutoScheduler,
   listGpuHolds,
+  normalizeV15Policy,
   probeServerLiveTelemetry,
   readDistributedBoard,
   releaseGpuHold,
@@ -37,8 +39,11 @@ import {
   setServerSkipped,
 } from '../src/studio/experiment-server-filter.ts';
 import {
+  ensureRecoveryProbeWatcher,
   probeExcludedServersScheduled,
+  recoveryProbeRuntimeStatus,
   runTwoLayerRecoveryProbe,
+  stopRecoveryProbeWatcher,
 } from '../src/studio/experiment-recovery-probe.ts';
 import {
   computeClusterCrowdingPct,
@@ -276,8 +281,51 @@ assert.equal(v13Board.timing.status, 'running');
 assert.ok(Number.isFinite(v13Board.timing.elapsed_seconds) && v13Board.timing.elapsed_seconds >= 0);
 assert.ok(typeof v13Board.timing.estimated_remaining_seconds === 'number' && v13Board.timing.estimated_remaining_seconds > 0);
 assert.ok(typeof v13Board.timing.estimated_finish_at === 'string' && v13Board.timing.estimated_finish_at.length > 0);
-assert.equal(v13Board.all_versions.length, 12);
-assert.deepEqual(v13Board.all_versions.map((v) => v.batch_id), ['v21_locked_pk', 'v20_gentle_anneal', 'v19_fixed_capacity', 'v18_codebook_ops_ablation', 'v17_custom_formations', 'v16_pymarl_baselines', 'v15_anneal_eval', 'v14_dyim_v3', 'v13_dyim_scale', 'v12_dyim_v2', 'v11_40k_10seed', 'v10_all13']);
+assert.equal(v13Board.all_versions.length, 21);
+assert.deepEqual(v13Board.all_versions.map((v) => v.batch_id), ['v29_ab_no_engage_full19', 'v28_scheme2_pk', 'v27_v23r_anneal_tail', 'v26_baselines_fair_parity', 'v25_dyim_targeted_scale', 'v24_dyim_extra3seeds', 'v23_underbudget_resume_3x', 'v23_underbudget_scratch_3x', 'v22_codebook_cap_and_gate', 'v21_locked_pk', 'v20_gentle_anneal', 'v19_fixed_capacity', 'v18_codebook_ops_ablation', 'v17_custom_formations', 'v16_pymarl_baselines', 'v15_anneal_eval', 'v14_dyim_v3', 'v13_dyim_scale', 'v12_dyim_v2', 'v11_40k_10seed', 'v10_all13']);
+
+const v29Board = readDistributedBoard('v29_ab_no_engage_full19');
+assert.equal(v29Board.batch_id, 'v29_ab_no_engage_full19');
+assert.equal(v29Board.counts.total, 24);
+assert.equal(v29Board.scenarios.length, 8);
+
+const v28Board = readDistributedBoard('v28_scheme2_pk');
+assert.equal(v28Board.batch_id, 'v28_scheme2_pk');
+assert.equal(v28Board.counts.total, 36);
+assert.equal(v28Board.scenarios.length, 6);
+
+const v27Board = readDistributedBoard('v27_v23r_anneal_tail');
+assert.equal(v27Board.batch_id, 'v27_v23r_anneal_tail');
+assert.equal(v27Board.counts.total, 63);
+assert.equal(v27Board.scenarios.length, 3);
+
+const v26Board = readDistributedBoard('v26_baselines_fair_parity');
+assert.equal(v26Board.batch_id, 'v26_baselines_fair_parity');
+assert.equal(v26Board.counts.total, 180);
+assert.equal(v26Board.scenarios.length, 9);
+
+const v25Board = readDistributedBoard('v25_dyim_targeted_scale');
+assert.equal(v25Board.batch_id, 'v25_dyim_targeted_scale');
+assert.equal(v25Board.counts.total, 84);
+assert.equal(v25Board.scenarios.length, 10);
+
+const v24Board = readDistributedBoard('v24_dyim_extra3seeds');
+assert.equal(v24Board.batch_id, 'v24_dyim_extra3seeds');
+assert.equal(v24Board.counts.total, 96);
+assert.equal(v24Board.scenarios.length, 19);
+
+const v23ResBoard = readDistributedBoard('v23_underbudget_resume_3x');
+assert.equal(v23ResBoard.batch_id, 'v23_underbudget_resume_3x');
+assert.equal(v23ResBoard.counts.total, 105);
+assert.equal(v23ResBoard.scenarios.length, 5);
+const v23ScrBoard = readDistributedBoard('v23_underbudget_scratch_3x');
+assert.equal(v23ScrBoard.batch_id, 'v23_underbudget_scratch_3x');
+assert.equal(v23ScrBoard.counts.total, 105);
+assert.equal(v23ScrBoard.scenarios.length, 5);
+
+const v22Board = readDistributedBoard('v22_codebook_cap_and_gate');
+assert.equal(v22Board.batch_id, 'v22_codebook_cap_and_gate');
+assert.equal(v22Board.counts.total, 36);
 
 const v21Cfg = saveDistributedConfig({ batch_id: 'v21_locked_pk', server_id: 'gpu', server_workers: 6, cpu_workers: 12, enable_cpu_server: true });
 assert.equal(v21Cfg.batch_id, 'v21_locked_pk');
@@ -630,8 +678,76 @@ const schedRes = await probeExcludedServersScheduled({
   onRestored: (ids) => { restoredIds.push(...ids); },
 });
 assert.equal(schedRes.probed, 1);
+
+// GPU default auto policy, cap=8, 5-min <80% rolling gate, and sole-owner purple relay classification
+const defPol = normalizeV15Policy({});
+assert.equal(defPol.mode, 'auto');
+assert.equal(defPol.max_workers_per_gpu, 8);
+assert.equal(defPol.max_gpu_util_pct, 80);
+assert.equal(defPol.util_window_minutes, 5);
+assert.equal(defPol.relay_enabled, true);
+assert.equal(normalizeV15Policy({ max_workers_per_gpu: 20 }).max_workers_per_gpu, 8, 'Single-GPU cap must never exceed 8');
+
+const baseGpu = {
+  index: 0, name: 'RTX 4090', used_mib: 4200, free_mib: 20364, total_mib: 24564,
+  util_pct: 62, temp_c: 42, self_procs: 4, other_procs: 0, other_users: [], processes: [],
+};
+const ownOk = classifyGpuUsability(baseGpu, defPol, { max_util_5m: 74, avg_util_5m: 60, samples: 15 });
+assert.equal(ownOk.usability, 'own_usable');
+assert.equal(ownOk.util_5m_all_under_80, true);
+
+const ownOver80 = classifyGpuUsability(baseGpu, defPol, { max_util_5m: 84, avg_util_5m: 68, samples: 15 });
+assert.equal(ownOver80.usability, 'busy', '5-min peak >=80% must hold active dispatch');
+
+const ownNearDone = classifyGpuUsability({ ...baseGpu, self_procs: 8, util_pct: 96 }, defPol, { max_util_5m: 98, avg_util_5m: 95, samples: 20, max_arm_progress_pct: 89.5 });
+assert.equal(ownNearDone.usability, 'relay_standby', 'Sole-owner full card with >=85% progress must surface purple relay standby');
+assert.equal(ownNearDone.relay_ready, true);
+
+const withRelayTicket = classifyGpuUsability({ ...baseGpu, self_procs: 8, util_pct: 95 }, defPol, { max_util_5m: 97 }, [{
+  id: 'relay_0_abcdef12', batch_id: 'v24_dyim_extra3seeds', arm_key: 'MMM2/pool-all9/dyim-v3/seed_606',
+  gpu_index: 0, state: 'standby', source: 'manual', trigger_progress_pct: 40, queued_at: '', updated_at: '', note: '0 算力待命',
+}]);
+assert.equal(withRelayTicket.usability, 'relay_standby');
+assert.equal(withRelayTicket.relay_jobs.length, 1);
 assert.deepEqual(schedRes.restored, ['gpu-rec']);
 assert.deepEqual(restoredIds, ['gpu-rec']);
 assert.equal(isServerSkipped('gpu-rec'), false);
+
+// Case 5: Burst coalescing (minGapMs) prevents 2 simultaneous failures in one blip from locking out a server,
+// and recordServerHealthy() auto-heals stale 'auto-fault' exclusions while preserving 'manual' exclusions
+setServerSkipped('gpu-rec', false);
+recordServerHealthy('gpu-rec');
+const burst1 = recordServerFailure('gpu-rec', 'Connection closed by 10.33.101.35 port 23082', { minGapMs: 15_000 });
+assert.equal(burst1.autoExcluded, false);
+assert.equal(burst1.consecutiveFailures, 1);
+const burst2 = recordServerFailure('gpu-rec', 'Connection closed by 10.33.101.35 port 23082', { minGapMs: 15_000 });
+assert.equal(burst2.autoExcluded, false, 'Simultaneous burst failure within minGapMs must coalesce');
+assert.equal(burst2.coalesced, true);
+assert.equal(burst2.consecutiveFailures, 1);
+assert.equal(isServerSkipped('gpu-rec'), false);
+
+// Stale auto-fault exclusion auto-heals on real healthy observation; manual exclusion stays excluded
+setServerSkipped('gpu-rec', true, 'transient auto-fault race', 'auto-fault');
+assert.equal(isServerSkipped('gpu-rec'), true);
+recordServerHealthy('gpu-rec');
+assert.equal(isServerSkipped('gpu-rec'), false, 'recordServerHealthy must auto-heal stale auto-fault exclusion');
+
+setServerSkipped('gpu-rec', true, 'planned maintenance', 'manual');
+recordServerHealthy('gpu-rec');
+assert.equal(isServerSkipped('gpu-rec'), true, 'recordServerHealthy must preserve manual exclusion');
+setServerSkipped('gpu-rec', false);
+
+// Case 6: Self-healing HMR-safe singleton watcher registers & reports nextCheckAt cleanly
+stopRecoveryProbeWatcher();
+assert.equal(recoveryProbeRuntimeStatus().watcherActive, false);
+const stopWatcher = ensureRecoveryProbeWatcher({});
+try {
+  const rt = recoveryProbeRuntimeStatus();
+  assert.equal(rt.watcherActive, true);
+  assert.ok(typeof rt.nextCheckAt === 'number' && rt.nextCheckAt > 0);
+} finally {
+  stopWatcher();
+}
+assert.equal(recoveryProbeRuntimeStatus().watcherActive, false);
 
 console.log('Experiment routing tests passed: task types, exact Codex receipts and references, saved grouping, registered servers, persisted priorities, GPU holds, four-color distributed queue, cold/hot performance history, rolling-window dynamic guard tiers, CPU polite dispatch guard, per-server skip filter, and two-layer dynamic recovery probe.');

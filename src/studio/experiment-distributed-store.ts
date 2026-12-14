@@ -28,6 +28,15 @@ import {
 
 export type DistributedArmState = 'running' | 'blocked' | 'completed' | 'queued';
 export type DistributedBatchId =
+  | 'v29_ab_no_engage_full19'
+  | 'v28_scheme2_pk'
+  | 'v27_v23r_anneal_tail'
+  | 'v26_baselines_fair_parity'
+  | 'v25_dyim_targeted_scale'
+  | 'v24_dyim_extra3seeds'
+  | 'v23_underbudget_resume_3x'
+  | 'v23_underbudget_scratch_3x'
+  | 'v22_codebook_cap_and_gate'
   | 'v21_locked_pk'
   | 'v20_gentle_anneal'
   | 'v19_fixed_capacity'
@@ -42,6 +51,15 @@ export type DistributedBatchId =
   | 'v10_all13';
 
 export function normalizeDistributedBatchId(raw: unknown): DistributedBatchId {
+  if (raw === 'v29_ab_no_engage_full19' || raw === 'v29' || raw === 'v29_noe' || raw === 'v29_no_engage') return 'v29_ab_no_engage_full19';
+  if (raw === 'v28_scheme2_pk' || raw === 'v28' || raw === 'v28_pk') return 'v28_scheme2_pk';
+  if (raw === 'v27_v23r_anneal_tail' || raw === 'v27' || raw === 'v27_anneal' || raw === 'v27_tail') return 'v27_v23r_anneal_tail';
+  if (raw === 'v26_baselines_fair_parity' || raw === 'v26' || raw === 'v26_baselines') return 'v26_baselines_fair_parity';
+  if (raw === 'v25_dyim_targeted_scale' || raw === 'v25' || raw === 'v25_scale') return 'v25_dyim_targeted_scale';
+  if (raw === 'v24_dyim_extra3seeds' || raw === 'v24' || raw === 'v24_extra3') return 'v24_dyim_extra3seeds';
+  if (raw === 'v23_underbudget_resume_3x' || raw === 'v23r' || raw === 'v23_resume') return 'v23_underbudget_resume_3x';
+  if (raw === 'v23_underbudget_scratch_3x' || raw === 'v23s' || raw === 'v23_scratch') return 'v23_underbudget_scratch_3x';
+  if (raw === 'v22_codebook_cap_and_gate' || raw === 'v22') return 'v22_codebook_cap_and_gate';
   if (raw === 'v21_locked_pk' || raw === 'v21') return 'v21_locked_pk';
   if (raw === 'v20_gentle_anneal' || raw === 'v20') return 'v20_gentle_anneal';
   if (raw === 'v19_fixed_capacity' || raw === 'v19') return 'v19_fixed_capacity';
@@ -274,7 +292,98 @@ function defaultConfig(batchId: DistributedBatchId): DistributedDispatchConfig {
       updated_at: new Date().toISOString(),
     };
   }
-  if (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
+  if (batchId === 'v29_ab_no_engage_full19') {
+    return {
+      batch_id: batchId,
+      local_workers: 2,
+      server_id: 'gpu',
+      server_gpus: [],
+      server_workers: 16,
+      enable_cpu_server: true,
+      cpu_workers: 16,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (batchId === 'v28_scheme2_pk') {
+    return {
+      batch_id: batchId,
+      local_workers: 2,
+      server_id: 'gpu',
+      server_gpus: [0, 1, 2, 3, 4, 5, 6, 7],
+      server_workers: 24,
+      enable_cpu_server: true,
+      cpu_workers: 36,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (batchId === 'v27_v23r_anneal_tail') {
+    return {
+      batch_id: batchId,
+      local_workers: 2,
+      server_id: 'gpu',
+      server_gpus: [0, 1, 2, 3, 4, 5, 6, 7],
+      server_workers: 24,
+      enable_cpu_server: true,
+      cpu_workers: 24,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (batchId === 'v26_baselines_fair_parity') {
+    return {
+      batch_id: batchId,
+      local_workers: 2,
+      server_id: 'gpu',
+      server_gpus: [0, 1, 2, 3, 4, 5, 6, 7],
+      server_workers: 24,
+      enable_cpu_server: true,
+      cpu_workers: 72,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (batchId === 'v25_dyim_targeted_scale') {
+    return {
+      batch_id: batchId,
+      local_workers: 2,
+      server_id: 'gpu',
+      server_gpus: [0, 1, 2, 3, 4, 5, 6, 7],
+      server_workers: 24,
+      enable_cpu_server: true,
+      cpu_workers: 60,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (batchId === 'v24_dyim_extra3seeds') {
+    return {
+      batch_id: batchId,
+      local_workers: 2,
+      server_id: 'gpu',
+      server_gpus: [0, 1, 2, 3, 4, 5, 6, 7],
+      server_workers: 60,
+      enable_cpu_server: true,
+      cpu_workers: 36,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (batchId === 'v23_underbudget_resume_3x' || batchId === 'v23_underbudget_scratch_3x') {
+    return {
+      batch_id: batchId,
+      local_workers: 2,
+      server_id: 'gpu',
+      server_gpus: [5, 6, 7],
+      server_workers: 9,
+      enable_cpu_server: true,
+      cpu_workers: 24,
+      auto_release_holds: false,
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (batchId === 'v22_codebook_cap_and_gate' || batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
     return {
       batch_id: batchId,
       local_workers: 4,
@@ -588,7 +697,32 @@ export function reportDistributedArm(input: Record<string, unknown>): { ok: true
   const scenario = String(input.scenario ?? armKey.split('/')[0] ?? '').trim().slice(0, 64);
   const regime = String(input.regime ?? armKey.split('/')[1] ?? '').trim().slice(0, 64);
   const method = String(input.method ?? armKey.split('/')[2] ?? '').trim().slice(0, 64);
-  const defaultTrack = batchId === 'v21_locked_pk'
+  const defaultTrack = batchId === 'v29_ab_no_engage_full19'
+    ? (scenario === '8m' || scenario === '25m' ? 'v29-Sym7-noE' : 'v29-Asym6-noE')
+    : batchId === 'v28_scheme2_pk'
+    ? (regime === 'pk-full14' || method === 'arena-pk-full14' ? 'v28-P1-Full14' : 'v28-P0-Core5')
+    : batchId === 'v27_v23r_anneal_tail'
+    ? 'v27-AnnealTail-4k'
+    : batchId === 'v26_baselines_fair_parity'
+    ? (method.endsWith('-scale') ? 'v26-ScaleParity-Scratch' : 'v26-ExtraSeeds-1x')
+    : batchId === 'v25_dyim_targeted_scale'
+    ? (method === 'dyim-v3-scale-resume'
+      ? 'v25-Scale-Resume'
+      : method === 'dyim-v3-scale-scratch'
+        ? 'v25-Scale-Scratch'
+        : 'v25-MoreSeeds-Scratch')
+    : batchId === 'v24_dyim_extra3seeds'
+    ? (['MM4', 'MM4dist', 'MM4distm', 'MM4m', 'MM8', 'MM8m'].includes(scenario)
+      ? 'v24-MM6'
+      : ((scenario === '5m_vs_6m' || scenario === '10m_vs_11m' || scenario === 'MMM2' || scenario === '25m') && regime === 'pool-all9')
+        || (scenario === '3s5z_vs_3s6z' && regime === 'fixed-bot')
+        ? 'v24-UnderBudget-3x'
+        : regime === 'pool-all9' ? 'v24-SC2BA-Pool' : 'v24-SC2BA-Bot')
+    : (batchId === 'v23_underbudget_resume_3x' || batchId === 'v23_underbudget_scratch_3x')
+    ? (scenario === '25m' ? 'v23-PoolAll9-Swarm' : scenario === '3s5z_vs_3s6z' ? 'v23-FixedBot-Zero' : 'v23-PoolAll9-Hard')
+    : batchId === 'v22_codebook_cap_and_gate'
+    ? (method === 'ab-no-warmup-gate' ? 'v22-NoWarmupGate' : 'v22-CapRelax')
+    : batchId === 'v21_locked_pk'
     ? (regime === 'pk-mm6-full7' || method === 'arena-pk-mm6-full7'
       ? 'v21-P2-MM6-Full7'
       : regime === 'pk-full14' || method === 'arena-pk-full14' ? 'v21-P1-Full14' : 'v21-P0-Core5')
@@ -982,7 +1116,227 @@ function buildCanonicalV21Groups(): { trainSteps: number; seeds: number[]; metho
   };
 }
 
-function buildCanonicalV18To20Groups(batchId: 'v18_codebook_ops_ablation' | 'v19_fixed_capacity' | 'v20_gentle_anneal'): {
+function buildCanonicalV28Groups(): {
+  trainSteps: number;
+  seeds: number[];
+  methods: string[];
+  groups: ManifestGroup[];
+} {
+  const sym6 = ['3m', '8m', '2s3z', '3s5z', '1c3s5z', 'MMM'];
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  for (const sc of sym6) {
+    for (const seed of V14_SEEDS) {
+      groups.push({ index: idx++, track: 'v28-P0-Core5', scenario: sc, regime: 'pk-core5', seed, methods: ['arena-pk-core5'], train_steps: 320 });
+    }
+  }
+  for (const sc of sym6) {
+    for (const seed of V14_SEEDS) {
+      groups.push({ index: idx++, track: 'v28-P1-Full14', scenario: sc, regime: 'pk-full14', seed, methods: ['arena-pk-full14'], train_steps: 1456 });
+    }
+  }
+  return { trainSteps: 1456, seeds: [...V14_SEEDS], methods: ['arena-pk-core5', 'arena-pk-full14'], groups };
+}
+
+function buildCanonicalV27Groups(): {
+  trainSteps: number;
+  seeds: number[];
+  methods: string[];
+  groups: ManifestGroup[];
+} {
+  const methods = ['dyim-v3', 'onpolicy-mappo', 'pymarl-qmix', 'pymarl-vdn', 'pymarl-qtran', 'pymarl-coma', 'pymarl-iql'];
+  const scSpec: [string, number][] = [
+    ['5m_vs_6m', 40000],
+    ['10m_vs_11m', 49000],
+    ['MMM2', 49000],
+  ];
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  for (const m of methods) {
+    for (const [sc, ep] of scSpec) {
+      for (const seed of V14_SEEDS) {
+        groups.push({ index: idx++, track: 'v27-AnnealTail-4k', scenario: sc, regime: 'pool-all9', seed, methods: [m], train_steps: ep });
+      }
+    }
+  }
+  return { trainSteps: 49000, seeds: [...V14_SEEDS], methods, groups };
+}
+
+function buildCanonicalV26Groups(): {
+  trainSteps: number;
+  seeds: number[];
+  methods: string[];
+  groups: ManifestGroup[];
+} {
+  const extraSeeds = [404, 505, 606];
+  const scaleSeeds = [707, 808, 909];
+  const base1xMethods = ['pymarl-iql', 'pymarl-vdn', 'pymarl-qmix', 'pymarl-coma', 'pymarl-qtran', 'onpolicy-mappo'];
+  const scaleMethods = ['pymarl-iql-scale', 'pymarl-vdn-scale', 'pymarl-qmix-scale', 'pymarl-coma-scale', 'pymarl-qtran-scale', 'onpolicy-mappo-scale'];
+  const extraSpec: [string, string, number][] = [
+    ['3m', 'fixed-bot', 16000],
+    ['8m', 'fixed-bot', 16000],
+    ['2s3z', 'pool-all9', 19000],
+    ['MMM', 'pool-all9', 19000],
+    ['3s5z', 'pool-all9', 24000],
+    ['1c3s5z', 'pool-all9', 24000],
+  ];
+  const scaleSpec: [string, string, number][] = [
+    ['MMM', 'pool-all9', 34000],
+    ['5m_vs_6m', 'fixed-bot', 40000],
+    ['10m_vs_11m', 'fixed-bot', 49000],
+    ['25m', 'fixed-bot', 49000],
+  ];
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  for (const [sc, reg, ep] of extraSpec) {
+    for (const m of base1xMethods) {
+      for (const seed of extraSeeds) {
+        groups.push({ index: idx++, track: 'v26-ExtraSeeds-1x', scenario: sc, regime: reg, seed, methods: [m], train_steps: ep });
+      }
+    }
+  }
+  for (const [sc, reg, ep] of scaleSpec) {
+    for (const m of scaleMethods) {
+      for (const seed of scaleSeeds) {
+        groups.push({ index: idx++, track: 'v26-ScaleParity-Scratch', scenario: sc, regime: reg, seed, methods: [m], train_steps: ep });
+      }
+    }
+  }
+  return { trainSteps: 34000, seeds: [404, 505, 606, 707, 808, 909], methods: [...base1xMethods, ...scaleMethods], groups };
+}
+
+function buildCanonicalV25Groups(): {
+  trainSteps: number;
+  seeds: number[];
+  methods: string[];
+  groups: ManifestGroup[];
+} {
+  const scratchSeeds = [707, 808, 909];
+  const resumeSeeds = [404, 505, 606];
+  const methods = ['dyim-v3', 'dyim-v3-scale-resume', 'dyim-v3-scale-scratch'];
+  const moreSeedsSpec: [string, string, number][] = [
+    ['8m', 'pool-all9', 16000],
+    ['MMM', 'pool-all9', 19000],
+    ['3s5z', 'pool-all9', 24000],
+    ['1c3s5z', 'pool-all9', 24000],
+    ['3m', 'fixed-bot', 16000],
+    ['2s3z', 'fixed-bot', 19000],
+    ['5m_vs_6m', 'fixed-bot', 16000],
+    ['10m_vs_11m', 'fixed-bot', 19000],
+    ['3s5z', 'fixed-bot', 24000],
+    ['1c3s5z', 'fixed-bot', 24000],
+    ['25m', 'fixed-bot', 19000],
+    ['MMM2', 'fixed-bot', 19000],
+  ];
+  const scaleSpec: [string, string, number][] = [
+    ['5m_vs_6m', 'fixed-bot', 40000],
+    ['10m_vs_11m', 'fixed-bot', 49000],
+    ['25m', 'fixed-bot', 49000],
+    ['3s5z', 'fixed-bot', 64000],
+    ['1c3s5z', 'fixed-bot', 64000],
+    ['MMM', 'pool-all9', 34000],
+    ['1c3s5z', 'pool-all9', 44000],
+    ['5m_vs_6m', 'pool-all9', 64000],
+  ];
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  for (const [sc, reg, ep] of moreSeedsSpec) {
+    for (const seed of scratchSeeds) {
+      groups.push({ index: idx++, track: 'v25-MoreSeeds-Scratch', scenario: sc, regime: reg, seed, methods: ['dyim-v3'], train_steps: ep });
+    }
+  }
+  for (const [sc, reg, ep] of scaleSpec) {
+    for (const seed of resumeSeeds) {
+      groups.push({ index: idx++, track: 'v25-Scale-Resume', scenario: sc, regime: reg, seed, methods: ['dyim-v3-scale-resume'], train_steps: ep });
+    }
+  }
+  for (const [sc, reg, ep] of scaleSpec) {
+    for (const seed of scratchSeeds) {
+      groups.push({ index: idx++, track: 'v25-Scale-Scratch', scenario: sc, regime: reg, seed, methods: ['dyim-v3-scale-scratch'], train_steps: ep });
+    }
+  }
+  return { trainSteps: 40000, seeds: [404, 505, 606, 707, 808, 909], methods, groups };
+}
+
+function buildCanonicalV24Groups(): {
+  trainSteps: number;
+  seeds: number[];
+  methods: string[];
+  groups: ManifestGroup[];
+} {
+  const seeds = [404, 505, 606];
+  const methods = ['dyim-v3'];
+  const scSpec: [string, string, number, string][] = [
+    ['5z_vs_3s', 'pool-all9', 12000, 'v24-SC2BA-Pool'],
+    ['5z_vs_3s', 'fixed-bot', 12000, 'v24-SC2BA-Bot'],
+    ['3z_vs_3s', 'pool-all9', 14000, 'v24-SC2BA-Pool'],
+    ['3z_vs_3s', 'fixed-bot', 14000, 'v24-SC2BA-Bot'],
+    ['3m', 'pool-all9', 16000, 'v24-SC2BA-Pool'],
+    ['3m', 'fixed-bot', 16000, 'v24-SC2BA-Bot'],
+    ['8m', 'pool-all9', 16000, 'v24-SC2BA-Pool'],
+    ['8m', 'fixed-bot', 16000, 'v24-SC2BA-Bot'],
+    ['2s3z', 'pool-all9', 19000, 'v24-SC2BA-Pool'],
+    ['2s3z', 'fixed-bot', 19000, 'v24-SC2BA-Bot'],
+    ['MMM', 'pool-all9', 19000, 'v24-SC2BA-Pool'],
+    ['MMM', 'fixed-bot', 19000, 'v24-SC2BA-Bot'],
+    ['3s5z', 'pool-all9', 24000, 'v24-SC2BA-Pool'],
+    ['3s5z', 'fixed-bot', 24000, 'v24-SC2BA-Bot'],
+    ['1c3s5z', 'pool-all9', 24000, 'v24-SC2BA-Pool'],
+    ['1c3s5z', 'fixed-bot', 24000, 'v24-SC2BA-Bot'],
+    ['5m_vs_6m', 'pool-all9', 40000, 'v24-UnderBudget-3x'],
+    ['5m_vs_6m', 'fixed-bot', 16000, 'v24-SC2BA-Bot'],
+    ['10m_vs_11m', 'pool-all9', 49000, 'v24-UnderBudget-3x'],
+    ['10m_vs_11m', 'fixed-bot', 19000, 'v24-SC2BA-Bot'],
+    ['25m', 'pool-all9', 49000, 'v24-UnderBudget-3x'],
+    ['25m', 'fixed-bot', 19000, 'v24-SC2BA-Bot'],
+    ['MMM2', 'pool-all9', 49000, 'v24-UnderBudget-3x'],
+    ['MMM2', 'fixed-bot', 19000, 'v24-SC2BA-Bot'],
+    ['3s5z_vs_3s6z', 'pool-all9', 24000, 'v24-SC2BA-Pool'],
+    ['3s5z_vs_3s6z', 'fixed-bot', 64000, 'v24-UnderBudget-3x'],
+    ['MM4', 'fixed-bot', 6000, 'v24-MM6'],
+    ['MM4dist', 'fixed-bot', 6000, 'v24-MM6'],
+    ['MM4distm', 'fixed-bot', 6000, 'v24-MM6'],
+    ['MM4m', 'fixed-bot', 12000, 'v24-MM6'],
+    ['MM8', 'fixed-bot', 14000, 'v24-MM6'],
+    ['MM8m', 'fixed-bot', 24000, 'v24-MM6'],
+  ];
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  for (const seed of seeds) {
+    for (const [sc, reg, ep, track] of scSpec) {
+      groups.push({ index: idx++, track, scenario: sc, regime: reg, seed, methods: ['dyim-v3'], train_steps: ep });
+    }
+  }
+  return { trainSteps: 19000, seeds, methods, groups };
+}
+
+function buildCanonicalV23Groups(): {
+  trainSteps: number;
+  seeds: number[];
+  methods: string[];
+  groups: ManifestGroup[];
+} {
+  const methods = ['dyim-v3', 'onpolicy-mappo', 'pymarl-qmix', 'pymarl-vdn', 'pymarl-iql', 'pymarl-qtran', 'pymarl-coma'];
+  const scSpec: [string, string, number, string][] = [
+    ['5m_vs_6m', 'pool-all9', 36000, 'v23-PoolAll9-Hard'],
+    ['10m_vs_11m', 'pool-all9', 45000, 'v23-PoolAll9-Hard'],
+    ['MMM2', 'pool-all9', 45000, 'v23-PoolAll9-Hard'],
+    ['25m', 'pool-all9', 45000, 'v23-PoolAll9-Swarm'],
+    ['3s5z_vs_3s6z', 'fixed-bot', 60000, 'v23-FixedBot-Zero'],
+  ];
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  for (const seed of V14_SEEDS) {
+    for (const [sc, reg, ep, track] of scSpec) {
+      for (const m of methods) {
+        groups.push({ index: idx++, track, scenario: sc, regime: reg, seed, methods: [m], train_steps: ep });
+      }
+    }
+  }
+  return { trainSteps: 45000, seeds: [...V14_SEEDS], methods, groups };
+}
+
+function buildCanonicalV18To20Groups(batchId: 'v18_codebook_ops_ablation' | 'v19_fixed_capacity' | 'v20_gentle_anneal' | 'v22_codebook_cap_and_gate'): {
   trainSteps: number;
   seeds: number[];
   methods: string[];
@@ -990,6 +1344,30 @@ function buildCanonicalV18To20Groups(batchId: 'v18_codebook_ops_ablation' | 'v19
 } {
   const groups: ManifestGroup[] = [];
   let idx = 0;
+  if (batchId === 'v22_codebook_cap_and_gate') {
+    const capMaps: [string, number][] = [['1c3s5z', 20000], ['3s5z', 20000], ['3s5z_vs_3s6z', 20000], ['MMM2', 15000]];
+    for (const [sc, ep] of capMaps) {
+      for (const m of ['dyim-v3-kmax64', 'dyim-v3-kmax96']) {
+        for (const seed of V14_SEEDS) {
+          const steps = sc === '3s5z_vs_3s6z' && seed === 303 ? 25000 : ep;
+          groups.push({ index: idx++, track: 'v22-CapRelax', scenario: sc, regime: 'pool-all9', seed, methods: [m], train_steps: steps });
+        }
+      }
+    }
+    const gateMaps: [string, string, number][] = [
+      ['MM8m', 'fixed-bot', 20000],
+      ['MMM', 'pool-all9', 15000],
+      ['1c3s5z', 'pool-all9', 20000],
+      ['3s5z_vs_3s6z', 'pool-all9', 20000],
+    ];
+    for (const [sc, reg, ep] of gateMaps) {
+      for (const seed of V14_SEEDS) {
+        const steps = sc === '3s5z_vs_3s6z' && seed === 303 ? 25000 : ep;
+        groups.push({ index: idx++, track: 'v22-NoWarmupGate', scenario: sc, regime: reg, seed, methods: ['ab-no-warmup-gate'], train_steps: steps });
+      }
+    }
+    return { trainSteps: 20000, seeds: [...V14_SEEDS], methods: ['dyim-v3-kmax64', 'dyim-v3-kmax96', 'ab-no-warmup-gate'], groups };
+  }
   if (batchId === 'v20_gentle_anneal') {
     const scEp: [string, number][] = [['3m', 16000], ['2s3z', 19000], ['3s5z', 24000], ['1c3s5z', 24000], ['MMM', 19000]];
     for (const [sc, ep] of scEp) {
@@ -1027,11 +1405,59 @@ function buildCanonicalV18To20Groups(batchId: 'v18_codebook_ops_ablation' | 'v19
   return { trainSteps: 20000, seeds: [...V14_SEEDS], methods: ['ab-no-split', 'ab-no-merge', 'ab-no-prune', 'ab-fixed-k'], groups };
 }
 
+function buildCanonicalV29Groups(): {
+  trainSteps: number;
+  seeds: number[];
+  methods: string[];
+  groups: ManifestGroup[];
+} {
+  const methods = ['ab-no-engage'];
+  const scSpec: [string, number, string][] = [
+    ['5z_vs_3s', 8000, 'v29-Asym6-noE'],
+    ['3z_vs_3s', 10000, 'v29-Asym6-noE'],
+    ['5m_vs_6m', 12000, 'v29-Asym6-noE'],
+    ['10m_vs_11m', 15000, 'v29-Asym6-noE'],
+    ['MMM2', 15000, 'v29-Asym6-noE'],
+    ['3s5z_vs_3s6z', 20000, 'v29-Asym6-noE'],
+    ['8m', 12000, 'v29-Sym7-noE'],
+    ['25m', 15000, 'v29-Sym7-noE'],
+  ];
+  const groups: ManifestGroup[] = [];
+  let idx = 0;
+  for (const [sc, ep, track] of scSpec) {
+    for (const seed of V14_SEEDS) {
+      groups.push({ index: idx++, track, scenario: sc, regime: 'pool-all9', seed, methods, train_steps: ep });
+    }
+  }
+  return { trainSteps: 20000, seeds: [...V14_SEEDS], methods, groups };
+}
+
 function buildCanonicalGroups(batchId: DistributedBatchId): { trainSteps: number; seeds: number[]; methods: string[]; groups: ManifestGroup[] } {
+  if (batchId === 'v29_ab_no_engage_full19') {
+    return buildCanonicalV29Groups();
+  }
+  if (batchId === 'v28_scheme2_pk') {
+    return buildCanonicalV28Groups();
+  }
+  if (batchId === 'v27_v23r_anneal_tail') {
+    return buildCanonicalV27Groups();
+  }
+  if (batchId === 'v26_baselines_fair_parity') {
+    return buildCanonicalV26Groups();
+  }
+  if (batchId === 'v25_dyim_targeted_scale') {
+    return buildCanonicalV25Groups();
+  }
+  if (batchId === 'v24_dyim_extra3seeds') {
+    return buildCanonicalV24Groups();
+  }
+  if (batchId === 'v23_underbudget_resume_3x' || batchId === 'v23_underbudget_scratch_3x') {
+    return buildCanonicalV23Groups();
+  }
   if (batchId === 'v21_locked_pk') {
     return buildCanonicalV21Groups();
   }
-  if (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
+  if (batchId === 'v22_codebook_cap_and_gate' || batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
     return buildCanonicalV18To20Groups(batchId);
   }
   if (batchId === 'v17_custom_formations') {
@@ -1161,6 +1587,15 @@ function fmtSecCompact(sec: number): string {
 }
 
 const ALL_DISTRIBUTED_BATCHES: readonly { id: DistributedBatchId; shortLabel: string }[] = [
+  { id: 'v29_ab_no_engage_full19', shortLabel: 'v29 no-E全19补齐' },
+  { id: 'v28_scheme2_pk', shortLabel: 'v28 方案2对称PK' },
+  { id: 'v27_v23r_anneal_tail', shortLabel: 'v27 3×退火补齐' },
+  { id: 'v26_baselines_fair_parity', shortLabel: 'v26 基准公平对齐' },
+  { id: 'v25_dyim_targeted_scale', shortLabel: 'v25 DyIM定向扩训' },
+  { id: 'v24_dyim_extra3seeds', shortLabel: 'v24 DyIM扩3种' },
+  { id: 'v23_underbudget_resume_3x', shortLabel: 'v23 欠训续训3×' },
+  { id: 'v23_underbudget_scratch_3x', shortLabel: 'v23 欠训重训3×' },
+  { id: 'v22_codebook_cap_and_gate', shortLabel: 'v22 上限与门控' },
   { id: 'v21_locked_pk', shortLabel: 'v21 双主线PK' },
   { id: 'v20_gentle_anneal', shortLabel: 'v20 温和退火' },
   { id: 'v19_fixed_capacity', shortLabel: 'v19 固定容量' },
@@ -1185,16 +1620,26 @@ function invalidateVersionSummaryCache(batchId?: DistributedBatchId): void {
 function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<DistributedBoardPayload, 'all_versions'> {
   const roots = resolveHubRoots();
   const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+  const isV29 = batchId === 'v29_ab_no_engage_full19';
+  const isV28 = batchId === 'v28_scheme2_pk';
+  const isV27 = batchId === 'v27_v23r_anneal_tail';
+  const isV26 = batchId === 'v26_baselines_fair_parity';
+  const isV25 = batchId === 'v25_dyim_targeted_scale';
+  const isV24 = batchId === 'v24_dyim_extra3seeds';
+  const isV23Resume = batchId === 'v23_underbudget_resume_3x';
+  const isV23Scratch = batchId === 'v23_underbudget_scratch_3x';
+  const isV23 = isV23Resume || isV23Scratch;
+  const isV22 = batchId === 'v22_codebook_cap_and_gate';
   const isV21 = batchId === 'v21_locked_pk';
   const isV20 = batchId === 'v20_gentle_anneal';
   const isV19 = batchId === 'v19_fixed_capacity';
   const isV18 = batchId === 'v18_codebook_ops_ablation';
-  const isMechBatch = isV20 || isV19 || isV18;
+  const isMechBatch = isV29 || isV28 || isV27 || isV26 || isV25 || isV24 || isV23 || isV22 || isV20 || isV19 || isV18;
   const isV17 = batchId === 'v17_custom_formations';
   const isV16 = batchId === 'v16_pymarl_baselines';
   const isV15 = batchId === 'v15_anneal_eval';
   const isV14 = batchId === 'v14_dyim_v3';
-  const isEpBatch = isMechBatch || isV17 || isV16 || isV15 || isV14;
+  const isEpBatch = (isMechBatch && !isV28) || isV17 || isV16 || isV15 || isV14;
   const isV13 = batchId === 'v13_dyim_scale';
   const isV12 = batchId === 'v12_dyim_v2';
   const isHrlV2 = isV21 || isMechBatch || isV17 || isV16 || isV15 || isV14 || isV13 || isV12;
@@ -1213,18 +1658,42 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
     seeds?: number[];
     methods?: string[];
     groups?: ManifestGroup[];
-    arms?: { key: string; method?: string; config?: { scenario?: string; regime?: string; seed?: number; train_episodes?: number; train_steps?: number } }[];
+    arms?: {
+      key: string;
+      track?: string;
+      scenario?: string;
+      regime?: string;
+      method?: string;
+      seed?: number;
+      train_episodes?: number;
+      target_matches?: number;
+      config?: { scenario?: string; regime?: string; seed?: number; train_episodes?: number; train_steps?: number };
+    }[];
   }>(manifestPath);
   const canonical = buildCanonicalGroups(batchId);
   const mechGroupsFromManifest: ManifestGroup[] = isMechBatch && Array.isArray(manifestRaw?.arms) && manifestRaw.arms.length > 0
     ? manifestRaw.arms.map((a, idx) => {
         const parts = String(a.key ?? '').split('/');
-        const sc = a.config?.scenario ?? parts[0] ?? 'unknown';
-        const reg = a.config?.regime ?? parts[1] ?? 'pool-all9';
+        const sc = a.scenario ?? a.config?.scenario ?? parts[0] ?? 'unknown';
+        const reg = a.regime ?? a.config?.regime ?? parts[1] ?? 'pool-all9';
         const met = a.method ?? parts[2] ?? 'dyim-v3';
-        const sd = Number(a.config?.seed ?? (parts[3]?.replace(/^seed_/, '') || 101));
-        const ep = Number(a.config?.train_episodes ?? a.config?.train_steps ?? canonical.trainSteps);
-        const trk = isV20 ? 'v20-GentleAnneal' : isV19 ? 'v19-FixedK' : 'v18-CodebookOps';
+        const sd = Number(a.seed ?? a.config?.seed ?? (parts[3]?.replace(/^seed_/, '') || 101));
+        const ep = Number(a.target_matches ?? a.train_episodes ?? a.config?.train_episodes ?? a.config?.train_steps ?? canonical.trainSteps);
+        const trk = isV28
+          ? String(a.track || (reg === 'pk-full14' || met === 'arena-pk-full14' ? 'v28-P1-Full14' : 'v28-P0-Core5'))
+          : isV27
+          ? String(a.track || 'v27-AnnealTail-4k')
+          : isV26
+          ? String(a.track || (met.endsWith('-scale') ? 'v26-ScaleParity-Scratch' : 'v26-ExtraSeeds-1x'))
+          : isV25
+          ? String(a.track || (met === 'dyim-v3-scale-resume' ? 'v25-Scale-Resume' : met === 'dyim-v3-scale-scratch' ? 'v25-Scale-Scratch' : 'v25-MoreSeeds-Scratch'))
+          : isV24
+          ? String(a.track || (['MM4', 'MM4dist', 'MM4distm', 'MM4m', 'MM8', 'MM8m'].includes(sc) ? 'v24-MM6' : (reg === 'pool-all9' ? 'v24-SC2BA-Pool' : 'v24-SC2BA-Bot')))
+          : isV23
+          ? String(a.track || (sc === '25m' ? 'v23-PoolAll9-Swarm' : sc === '3s5z_vs_3s6z' ? 'v23-FixedBot-Zero' : 'v23-PoolAll9-Hard'))
+          : isV22
+          ? (a.track === 'B_warmup_gate_ablation' || met === 'ab-no-warmup-gate' ? 'v22-NoWarmupGate' : 'v22-CapRelax')
+          : isV20 ? 'v20-GentleAnneal' : isV19 ? 'v19-FixedK' : 'v18-CodebookOps';
         return { index: idx, track: trk, scenario: sc, regime: reg, seed: sd, methods: [met], train_steps: ep };
       })
     : [];
@@ -1670,7 +2139,25 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
     : '';
 
   const totalEpArms = groups.reduce((s, g) => s + g.methods.length, 0);
-  const batchLabel = isV21
+  const batchLabel = isV29
+    ? `v29 Pillar-1 原生 no-E (ab-no-engage) 全19场景补齐（${totalEpArms} arms · Asym-6 全6图 + Sym-7 8m/25m × 种子 101/202/303 · v14 同口径 T=1.0）`
+    : isV28
+    ? `v28 方案2对称锁定冻结 PK（${totalEpArms} 擂台 · 更新 6 张 Sym-7 场景 [3m/8m/2s3z/3s5z/1c3s5z/MMM]：18 Core5 5×5 + 18 Full14 14×14 · 31,968 局 · CPU/GPU 自动调度）`
+    : isV27
+    ? `v27 v23r 欠训 3× 同规则 +4k 退火尾段补齐（${totalEpArms} arms · 5m_vs_6m/10m_vs_11m/MMM2 × 7 算法 × 种子 101/202/303 · 余弦退火 T:1.0→0.08 + 每500局冻结评估 · GPU 优先自动调度）`
+    : isV26
+    ? `v26 六基线同规模同种子公平对照批（${totalEpArms} arms · R-MAPPO/QMIX/VDN/IQL/QTRAN/COMA × 9 场景：72 扩规模2×/3× [707/808/909] + 108 增种子1× [404/505/606] · CPU 自动派发）`
+    : isV25
+    ? `v25 DyIM-v3 定向增种扩训批（${totalEpArms} arms · 零架构改动 · 10 场景：36 增种子1× [707/808/909] + 24 续训扩规模 [404/505/606→2×/3×/5×] + 24 重训扩规模 [707/808/909] · CPU主跑+GPU自动接力）`
+    : isV24
+    ? `v24 DyIM-v3 全机制扩增 3 种子批（${totalEpArms} arms · 19 场景 × 双体制 × 种子 404/505/606 · 两阶段同口径直并 Fig.12–14/Table III–V · 5 欠训场景对齐 v23 3× + 4k 退火）`
+    : isV23Resume
+    ? `v23 欠训场景 3× 续训批（${totalEpArms} arms · 5 欠训场景 × 7 满配算法 × 3 种子 · 从 1× 基准权重续训至 3× 局数）`
+    : isV23Scratch
+      ? `v23 欠训场景 3× 从头训练批（${totalEpArms} arms · 5 欠训场景 × 7 满配算法 × 3 种子 · 0 局从头训练至 3× 局数）`
+      : isV22
+    ? `v22 码本上限放宽与预热门控对照（${totalEpArms} arms · Track A K_max∈{64,96} [24] + Track B 无预热门控 [12]）`
+    : isV21
     ? `v21 双主线锁定冻结两两对抗 PK（${totalEpArms} 擂台 · SMAC Sym-7 [P0 5×5 + P1 14×14 · 42擂台] + MM-6 [P2 7×7 · 18擂台] · 44,856 局）`
     : isV20
       ? `v20 温和退火温度补测（${totalEpArms} arms · T=0.40 · 与 v14/v15/v17 构成四档温度倒U全谱）`
@@ -1699,6 +2186,41 @@ function readSingleDistributedBoard(batchId: DistributedBatchId): Omit<Distribut
     local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v21_locked_pk run --tracks v21-P0-Core5 --direction forward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
     server_backward: `tmux new-session -d -s v21_pk_gpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v21_locked_pk run --direction forward --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '4'} --host-id gpu-server-v21 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v21_pk_gpu.log"`,
     cpu_backward: `tmux new-session -d -s v21_pk_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v21_locked_pk run --direction backward --workers ${config.cpu_workers} --device cpu --host-id cpu-server-v21 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v21_pk_cpu.log"`,
+  } : isV29 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v29_distributed init"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v29_distributed run --direction forward --workers ${config.local_workers} --device cpu --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s v29_ab_no_engage_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -u -m hrl_v2.v29_distributed run --direction forward --workers 16 --device cpu --stagger-s 3.0 --host-id gpu-server-cpu --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v29_cpu.log"`,
+    cpu_backward: `tmux new-session -d -s v29_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v29_cpu/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v29_cpu/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -B ${remoteBase}/deployment/cpu_polite_dispatch.py exec --repo-root ${remoteBase} --out-root ${remoteBase}/hrl_v2/runs/${batchId} --session v29_cpu -- ${remoteBase}/.venv/bin/python -m hrl_v2.v29_distributed run --direction backward --workers ${config.cpu_workers} --device cpu --stagger-s 3.0 --host-id cpu-server-v29 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v29_cpu.log"`,
+  } : isV28 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v28_scheme2_pk init"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v28_scheme2_pk run --direction forward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s gpu_auto_dispatch "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/_runtime/gpu_auto_dispatch/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/_runtime/gpu_auto_dispatch/tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.gpu_auto_dispatcher daemon --poll-s 15 2>&1 | tee -a ${remoteBase}/deployment-logs/gpu_auto_dispatch.log"`,
+    cpu_backward: `tmux new-session -d -s cpu_auto_dispatch "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/_runtime/cpu_auto_dispatch/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/_runtime/cpu_auto_dispatch/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.cpu_auto_dispatcher daemon --poll-s 20 2>&1 | tee -a ${remoteBase}/deployment-logs/cpu_auto_dispatch.log"`,
+  } : isV27 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v27_distributed init"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v27_distributed run --direction forward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s gpu_auto_dispatch "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/_runtime/gpu_auto_dispatch/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/_runtime/gpu_auto_dispatch/tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.gpu_auto_dispatcher daemon --poll-s 15 2>&1 | tee -a ${remoteBase}/deployment-logs/gpu_auto_dispatch.log"`,
+    cpu_backward: `tmux new-session -d -s v27_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v27_cpu/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v27_cpu/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -B ${remoteBase}/deployment/cpu_polite_dispatch.py exec --repo-root ${remoteBase} --out-root ${remoteBase}/hrl_v2/runs/${batchId} --session v27_cpu -- ${remoteBase}/.venv/bin/python -m hrl_v2.v27_distributed run --direction backward --workers ${config.cpu_workers} --device cpu --stagger-s 2.0 --host-id cpu-server-v27 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v27_cpu.log"`,
+  } : isV26 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v26_distributed init"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v26_distributed run --direction forward --host-role all --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s v26_gpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v26_gpu/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v26_gpu/tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v26_gpu/tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v26_gpu/tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v26_distributed run --direction backward --host-role gpu --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '0,1,2,3,4,5,6,7'} --stagger-s 2.0 --host-id gpu-server-v26 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v26_gpu.log"`,
+    cpu_backward: `tmux new-session -d -s cpu_auto_dispatch "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/_runtime/cpu_auto_dispatch/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/_runtime/cpu_auto_dispatch/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.cpu_auto_dispatcher daemon --poll-s 20 2>&1 | tee -a ${remoteBase}/deployment-logs/cpu_auto_dispatch.log"`,
+  } : isV25 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v25_distributed init"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v25_distributed run --direction forward --host-role all --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s v25_gpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v25_gpu/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v25_gpu/tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v25_gpu/tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v25_gpu/tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v25_distributed run --direction backward --host-role gpu --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '0,1,2,3,4,5,6,7'} --stagger-s 2.0 --host-id gpu-server-v25 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v25_gpu.log"`,
+    cpu_backward: `tmux new-session -d -s v25_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v25_cpu/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v25_cpu/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -B ${remoteBase}/deployment/cpu_polite_dispatch.py exec --repo-root ${remoteBase} --out-root ${remoteBase}/hrl_v2/runs/${batchId} --session v25_cpu -- ${remoteBase}/.venv/bin/python -m hrl_v2.v25_distributed run --direction forward --host-role cpu --workers ${config.cpu_workers} --device cpu --stagger-s 2.0 --host-id cpu-server-v25 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v25_cpu.log"`,
+  } : isV24 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v24_distributed init"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v24_distributed run --direction forward --host-role all --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s v24_gpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v24_gpu/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v24_gpu/tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v24_gpu/tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v24_gpu/tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v24_distributed run --direction forward --host-role gpu --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '0,1,2,3,4,5,6,7'} --stagger-s 2.0 --host-id gpu-server-v24 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v24_gpu.log"`,
+    cpu_backward: `tmux new-session -d -s v24_cpu "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v24_cpu/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/v24_cpu/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -B ${remoteBase}/deployment/cpu_polite_dispatch.py exec --repo-root ${remoteBase} --out-root ${remoteBase}/hrl_v2/runs/${batchId} --session v24_cpu -- ${remoteBase}/.venv/bin/python -m hrl_v2.v24_distributed run --direction forward --host-role cpu --workers ${config.cpu_workers} --device cpu --stagger-s 2.0 --host-id cpu-server-v24 --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/v24_cpu.log"`,
+  } : isV23 ? {
+    init_manifest: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v23_distributed init --mode both"`,
+    local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v23_distributed run --direction forward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
+    server_backward: `tmux new-session -d -s ${isV23Resume ? 'v23_res_gpu' : 'v23_scr_gpu'} "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TEMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp TMP=${remoteBase}/hrl_v2/runs/${batchId}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m hrl_v2.v23_distributed run --direction forward --workers ${config.server_workers} --device cuda --gpus ${config.server_gpus.join(',') || '5,6,7'} --host-id gpu-server-${isV23Resume ? 'v23r' : 'v23s'} --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/${isV23Resume ? 'v23_res_gpu' : 'v23_scr_gpu'}.log"`,
+    cpu_backward: `tmux new-session -d -s ${isV23Resume ? 'v23_res_cpu' : 'v23_scr_cpu'} "cd ${remoteBase} && mkdir -p ${remoteBase}/hrl_v2/runs/${batchId}/_runtime/${isV23Resume ? 'v23_res_cpu' : 'v23_scr_cpu'}/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteBase}/hrl_v2/runs/${batchId}/_runtime/${isV23Resume ? 'v23_res_cpu' : 'v23_scr_cpu'}/tmp CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -B ${remoteBase}/deployment/cpu_polite_dispatch.py exec --repo-root ${remoteBase} --out-root ${remoteBase}/hrl_v2/runs/${batchId} --session ${isV23Resume ? 'v23_res_cpu' : 'v23_scr_cpu'} -- ${remoteBase}/.venv/bin/python -m hrl_v2.v23_distributed run --direction backward --workers ${config.cpu_workers} --device cpu --host-id cpu-server-${isV23Resume ? 'v23r' : 'v23s'} --out-root ${remoteBase}/hrl_v2/runs/${batchId} 2>&1 | tee ${remoteBase}/deployment-logs/${isV23Resume ? 'v23_res_cpu' : 'v23_scr_cpu'}.log"`,
   } : isMechBatch ? {
     init_manifest: `powershell -NoProfile -Command "Get-Content '${manifestPath}' | Select-Object -First 20"`,
     local_forward: `powershell -NoProfile -Command "$env:PYTHONUTF8='1'; $env:PYTHONPATH='${roots.sc2baLab}'; C:\\Users\\Binich\\.conda\\envs\\smacv2\\python.exe -m hrl_v2.v18_v20_runner run --direction forward --workers ${config.local_workers} --device cuda --gpus 0 --host-id local-win --out-root ${runsDir}"`,
@@ -2087,7 +2609,16 @@ type SyncableHrlBatchId =
   | 'v18_codebook_ops_ablation'
   | 'v19_fixed_capacity'
   | 'v20_gentle_anneal'
-  | 'v21_locked_pk';
+  | 'v21_locked_pk'
+  | 'v22_codebook_cap_and_gate'
+  | 'v23_underbudget_resume_3x'
+  | 'v23_underbudget_scratch_3x'
+  | 'v24_dyim_extra3seeds'
+  | 'v25_dyim_targeted_scale'
+  | 'v26_baselines_fair_parity'
+  | 'v27_v23r_anneal_tail'
+  | 'v28_scheme2_pk'
+  | 'v29_ab_no_engage_full19';
 
 async function syncFromSingleServer(
   serverId: 'cpu' | 'gpu',
@@ -2099,7 +2630,7 @@ async function syncFromSingleServer(
   const remoteDir = `/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/${batchId}`;
   const topGlobs = batchId === 'v21_locked_pk'
     ? ['v21_*manifest*.json', 'v21_summary.json', 'v21_checkpoint_audit.json']
-    : (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation')
+    : (batchId === 'v29_ab_no_engage_full19' || batchId === 'v28_scheme2_pk' || batchId === 'v27_v23r_anneal_tail' || batchId === 'v26_baselines_fair_parity' || batchId === 'v25_dyim_targeted_scale' || batchId === 'v24_dyim_extra3seeds' || batchId === 'v23_underbudget_resume_3x' || batchId === 'v23_underbudget_scratch_3x' || batchId === 'v22_codebook_cap_and_gate' || batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation')
       ? ['manifest.json', 'remote_status.json', 'placement.json']
       : batchId === 'v17_custom_formations'
     ? ['v17_*manifest*.json', 'v17_run_summary*.json', 'v17_dispatch_policy.json', 'v17_scheduler_decisions.jsonl']
@@ -2261,6 +2792,15 @@ export async function syncCpuBatchFromServer(
     || batchId === 'v19_fixed_capacity'
     || batchId === 'v20_gentle_anneal'
     || batchId === 'v21_locked_pk'
+    || batchId === 'v22_codebook_cap_and_gate'
+    || batchId === 'v23_underbudget_resume_3x'
+    || batchId === 'v23_underbudget_scratch_3x'
+    || batchId === 'v24_dyim_extra3seeds'
+    || batchId === 'v25_dyim_targeted_scale'
+    || batchId === 'v26_baselines_fair_parity'
+    || batchId === 'v27_v23r_anneal_tail'
+    || batchId === 'v28_scheme2_pk'
+    || batchId === 'v29_ab_no_engage_full19'
   ) {
     const candidateServers: ('gpu' | 'cpu')[] = ['gpu', 'cpu'];
     const activeServers = candidateServers.filter((srv) => {
@@ -2496,6 +3036,8 @@ export type V15DispatchMode = 'auto' | 'manual' | 'cpu_only' | 'paused';
 
 export interface V15DispatchPolicy {
   mode: V15DispatchMode;
+  active_batch?: DistributedBatchId;
+  fallback_batches?: DistributedBatchId[];
   allowed_gpus: number[];
   blocked_gpus: number[];
   shared_allow_gpus: number[];
@@ -2503,15 +3045,33 @@ export interface V15DispatchPolicy {
   prefer_own_cards: boolean;
   min_gpu_free_mib: number;
   max_gpu_util_pct: number;
+  util_window_minutes: number;
+  ramp_step_interval_s: number;
   vram_per_worker_mib: number;
   max_workers_per_gpu: number;
   max_total_gpu_workers: number;
+  relay_enabled: boolean;
+  relay_trigger_progress_pct: number;
+  max_relay_per_gpu: number;
   qmix_on_cpu: boolean;
   cpu_fallback_enabled: boolean;
   max_cpu_load_ratio: number;
   max_cpu_workers: number;
   updated_at?: string;
   updated_by?: string;
+}
+
+export interface GpuRelayJob {
+  id: string;
+  batch_id: string;
+  arm_key: string;
+  gpu_index: number;
+  state: 'standby' | 'launching' | 'handed_off';
+  source: 'auto' | 'manual';
+  trigger_progress_pct: number | null;
+  queued_at: string;
+  updated_at: string;
+  note: string;
 }
 
 export interface GpuProcessItem {
@@ -2536,9 +3096,16 @@ export interface GpuLiveCard {
   self_procs: number;
   other_procs: number;
   other_users: string[];
-  usability: 'idle' | 'own_usable' | 'shared_usable' | 'busy' | 'blocked';
+  usability: 'idle' | 'own_usable' | 'shared_usable' | 'relay_standby' | 'busy' | 'blocked';
   shared_approved: boolean;
   usability_reason: string;
+  util_5m_max?: number | null;
+  util_5m_avg?: number | null;
+  util_5m_samples?: number;
+  util_5m_all_under_80?: boolean;
+  max_arm_progress_pct?: number | null;
+  relay_ready?: boolean;
+  relay_jobs?: GpuRelayJob[];
   processes: GpuProcessItem[];
 }
 
@@ -2594,6 +3161,7 @@ export interface ServerLiveTelemetry {
     tmux_sessions: string[];
   };
   gpus: GpuLiveCard[];
+  relay_queue?: GpuRelayJob[];
 }
 
 export interface V15SchedulerDecision {
@@ -2606,6 +3174,8 @@ export interface V15SchedulerDecision {
 
 const DEFAULT_V15_POLICY: V15DispatchPolicy = {
   mode: 'auto',
+  active_batch: 'v24_dyim_extra3seeds',
+  fallback_batches: ['v25_dyim_targeted_scale'],
   allowed_gpus: [0, 1, 2, 3, 4, 5, 6, 7],
   blocked_gpus: [],
   shared_allow_gpus: [],
@@ -2613,16 +3183,27 @@ const DEFAULT_V15_POLICY: V15DispatchPolicy = {
   prefer_own_cards: false,
   min_gpu_free_mib: 4096,
   max_gpu_util_pct: 80,
+  util_window_minutes: 5,
+  ramp_step_interval_s: 25,
   vram_per_worker_mib: 900,
-  max_workers_per_gpu: 16,
-  max_total_gpu_workers: 36,
+  max_workers_per_gpu: 8,
+  max_total_gpu_workers: 64,
+  relay_enabled: true,
+  relay_trigger_progress_pct: 85,
+  max_relay_per_gpu: 2,
   qmix_on_cpu: true,
-  cpu_fallback_enabled: true,
+  cpu_fallback_enabled: false,
   max_cpu_load_ratio: 2.0,
   max_cpu_workers: 16,
 };
 
 function v15LocalPolicyPath(): string {
+  const roots = resolveHubRoots();
+  const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
+  return join(sc2baRoot, 'hrl_v2', 'runs', 'gpu_dispatch_policy.json');
+}
+
+function v15LegacyLocalPolicyPath(): string {
   const roots = resolveHubRoots();
   const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
   return join(sc2baRoot, 'hrl_v2', 'runs', 'v15_anneal_eval', 'v15_dispatch_policy.json');
@@ -2658,6 +3239,12 @@ export function normalizeV15Policy(raw: Record<string, unknown> | null | undefin
   };
   return {
     mode,
+    active_batch: typeof src.active_batch === 'string' && src.active_batch.trim()
+      ? normalizeDistributedBatchId(src.active_batch)
+      : (base.active_batch ?? 'v24_dyim_extra3seeds'),
+    fallback_batches: Array.isArray(src.fallback_batches)
+      ? [...new Set(src.fallback_batches.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => normalizeDistributedBatchId(x)))]
+      : (Array.isArray(base.fallback_batches) ? [...base.fallback_batches] : ['v25_dyim_targeted_scale']),
     allowed_gpus: normalizeGpuIndexList(src.allowed_gpus, base.allowed_gpus),
     blocked_gpus: normalizeGpuIndexList(src.blocked_gpus, base.blocked_gpus),
     shared_allow_gpus: normalizeGpuIndexList(src.shared_allow_gpus, base.shared_allow_gpus),
@@ -2665,9 +3252,14 @@ export function normalizeV15Policy(raw: Record<string, unknown> | null | undefin
     prefer_own_cards: typeof src.prefer_own_cards === 'boolean' ? src.prefer_own_cards : base.prefer_own_cards,
     min_gpu_free_mib: clampInt(src.min_gpu_free_mib, base.min_gpu_free_mib, 1500, 22000),
     max_gpu_util_pct: clampInt(src.max_gpu_util_pct, base.max_gpu_util_pct, 10, 100),
+    util_window_minutes: clampInt(src.util_window_minutes, base.util_window_minutes, 1, 30),
+    ramp_step_interval_s: clampInt(src.ramp_step_interval_s, base.ramp_step_interval_s, 5, 300),
     vram_per_worker_mib: clampInt(src.vram_per_worker_mib, base.vram_per_worker_mib, 400, 8000),
-    max_workers_per_gpu: clampInt(src.max_workers_per_gpu, base.max_workers_per_gpu, 1, 32),
+    max_workers_per_gpu: clampInt(src.max_workers_per_gpu, base.max_workers_per_gpu, 1, 8),
     max_total_gpu_workers: clampInt(src.max_total_gpu_workers, base.max_total_gpu_workers, 1, 64),
+    relay_enabled: typeof src.relay_enabled === 'boolean' ? src.relay_enabled : base.relay_enabled,
+    relay_trigger_progress_pct: clampInt(src.relay_trigger_progress_pct, base.relay_trigger_progress_pct, 50, 99),
+    max_relay_per_gpu: clampInt(src.max_relay_per_gpu, base.max_relay_per_gpu, 1, 4),
     qmix_on_cpu: typeof src.qmix_on_cpu === 'boolean' ? src.qmix_on_cpu : base.qmix_on_cpu,
     cpu_fallback_enabled: typeof src.cpu_fallback_enabled === 'boolean' ? src.cpu_fallback_enabled : base.cpu_fallback_enabled,
     max_cpu_load_ratio: clampFloat(src.max_cpu_load_ratio, base.max_cpu_load_ratio, 0.3, 4.0),
@@ -2678,7 +3270,8 @@ export function normalizeV15Policy(raw: Record<string, unknown> | null | undefin
 }
 
 export function readV15DispatchPolicy(): V15DispatchPolicy {
-  const raw = readJsonSafe<Record<string, unknown>>(v15LocalPolicyPath());
+  const raw = readJsonSafe<Record<string, unknown>>(v15LocalPolicyPath())
+    ?? readJsonSafe<Record<string, unknown>>(v15LegacyLocalPolicyPath());
   return normalizeV15Policy(raw);
 }
 
@@ -2710,16 +3303,56 @@ export function readV15RecentDecisions(limit = 16): V15SchedulerDecision[] {
   }
 }
 
-function classifyGpuUsability(
+export function classifyGpuUsability(
   gpu: Omit<GpuLiveCard, 'usability' | 'shared_approved' | 'usability_reason'>,
   policy: V15DispatchPolicy,
-): { usability: GpuLiveCard['usability']; shared_approved: boolean; usability_reason: string } {
+  hist5m?: { max_util_5m?: number | null; avg_util_5m?: number | null; samples?: number; max_arm_progress_pct?: number | null },
+  relayJobs: GpuRelayJob[] = [],
+): {
+  usability: GpuLiveCard['usability'];
+  shared_approved: boolean;
+  usability_reason: string;
+  util_5m_max: number | null;
+  util_5m_avg: number | null;
+  util_5m_samples: number;
+  util_5m_all_under_80: boolean;
+  max_arm_progress_pct: number | null;
+  relay_ready: boolean;
+  relay_jobs: GpuRelayJob[];
+} {
   const allowed = policy.allowed_gpus.includes(gpu.index);
   const blocked = policy.blocked_gpus.includes(gpu.index);
   const sharedApproved = policy.allow_shared_other_user_gpus || policy.shared_allow_gpus.includes(gpu.index);
+  const util5mMax = hist5m?.max_util_5m != null && Number.isFinite(hist5m.max_util_5m)
+    ? Math.round(hist5m.max_util_5m * 10) / 10
+    : Math.round(gpu.util_pct * 10) / 10;
+  const util5mAvg = hist5m?.avg_util_5m != null && Number.isFinite(hist5m.avg_util_5m)
+    ? Math.round(hist5m.avg_util_5m * 10) / 10
+    : Math.round(gpu.util_pct * 10) / 10;
+  const util5mSamples = Math.max(1, Number(hist5m?.samples ?? 1));
+  const util5mUnderLimit = util5mMax < policy.max_gpu_util_pct && gpu.util_pct < policy.max_gpu_util_pct;
+  const maxProg = hist5m?.max_arm_progress_pct != null && Number.isFinite(hist5m.max_arm_progress_pct)
+    ? Math.round(hist5m.max_arm_progress_pct * 10) / 10
+    : null;
+  const standbyRelays = relayJobs.filter((r) => r.state === 'standby');
+  const soleOwner = gpu.other_procs === 0 && gpu.self_procs > 0;
+  const relayReady = soleOwner && policy.relay_enabled && (
+    standbyRelays.length > 0
+    || (maxProg !== null && maxProg >= policy.relay_trigger_progress_pct)
+  );
+  const meta = {
+    util_5m_max: util5mMax,
+    util_5m_avg: util5mAvg,
+    util_5m_samples: util5mSamples,
+    util_5m_all_under_80: util5mUnderLimit,
+    max_arm_progress_pct: maxProg,
+    relay_ready: relayReady,
+    relay_jobs: relayJobs,
+  };
 
   if (!allowed || blocked) {
     return {
+      ...meta,
       usability: 'blocked',
       shared_approved: sharedApproved,
       usability_reason: '已从自动派发中禁用（仍可在下方人工指定派发）',
@@ -2727,43 +3360,73 @@ function classifyGpuUsability(
   }
   if (gpu.other_procs === 0 && gpu.used_mib < 500 && gpu.util_pct <= 10) {
     return {
+      ...meta,
       usability: 'idle',
       shared_approved: true,
-      usability_reason: `完全空闲 · 余 ${(gpu.free_mib / 1024).toFixed(1)} GiB · 自动优先均衡派发`,
+      usability_reason: `完全空闲 · 余 ${(gpu.free_mib / 1024).toFixed(1)} GiB · 支持逐个派发至上限 ${policy.max_workers_per_gpu} 路`,
     };
   }
   if (gpu.other_procs === 0) {
-    if (gpu.free_mib >= policy.min_gpu_free_mib) {
+    if (standbyRelays.length > 0) {
       return {
-        usability: 'own_usable',
+        ...meta,
+        usability: 'relay_standby',
         shared_approved: true,
-        usability_reason: `本人任务卡 (${gpu.self_procs} 进程) · 余 ${(gpu.free_mib / 1024).toFixed(1)} GiB · 无人工满载限制，按显存与算力均衡选卡`,
+        usability_reason: `本人独享卡 (${gpu.self_procs}/${policy.max_workers_per_gpu}) · 🟣 已预派发 ${standbyRelays.length} 路接力待命（0 算力占位 · 当前任务完结自动接棒）`,
       };
     }
+    const atCap = gpu.self_procs >= policy.max_workers_per_gpu;
+    const freeOk = gpu.free_mib >= policy.min_gpu_free_mib;
+    if (!atCap && freeOk && util5mUnderLimit) {
+      return {
+        ...meta,
+        usability: 'own_usable',
+        shared_approved: true,
+        usability_reason: `本人独享 (${gpu.self_procs}/${policy.max_workers_per_gpu}) · 近${policy.util_window_minutes}分算力峰值 ${util5mMax}% < ${policy.max_gpu_util_pct}% · 可逐个追加 +1`,
+      };
+    }
+    if (relayReady) {
+      return {
+        ...meta,
+        usability: 'relay_standby',
+        shared_approved: true,
+        usability_reason: `本人独享 (${gpu.self_procs}/${policy.max_workers_per_gpu}) · 最快收尾 ${maxProg}% ≥ ${policy.relay_trigger_progress_pct}% · 可零算力预派发接力`,
+      };
+    }
+    const whyOwn = atCap
+      ? `已达单卡上限 ${gpu.self_procs}/${policy.max_workers_per_gpu}`
+      : !freeOk
+        ? `显存余量 ${(gpu.free_mib / 1024).toFixed(1)} GiB < ${(policy.min_gpu_free_mib / 1024).toFixed(1)} GiB`
+        : `近${policy.util_window_minutes}分算力峰值 ${util5mMax}% ≥ ${policy.max_gpu_util_pct}%`;
     return {
+      ...meta,
       usability: 'busy',
       shared_approved: true,
-      usability_reason: `本人卡显存余量 ${(gpu.free_mib / 1024).toFixed(1)} GiB < 保护线 ${(policy.min_gpu_free_mib / 1024).toFixed(1)} GiB → 暂不自动追加`,
+      usability_reason: `本人独享 (${whyOwn}) · 暂不追加活跃进程（支持紫色接力预派发）`,
     };
   }
   // Other users are present on this GPU
   const freeOk = gpu.free_mib >= policy.min_gpu_free_mib;
-  const utilOk = gpu.util_pct <= policy.max_gpu_util_pct;
-  if (freeOk && utilOk) {
+  const capOk = gpu.self_procs < policy.max_workers_per_gpu;
+  if (freeOk && capOk && util5mUnderLimit) {
     return {
+      ...meta,
       usability: 'shared_usable',
       shared_approved: sharedApproved,
       usability_reason: sharedApproved
-        ? `共享可用 · 余 ${(gpu.free_mib / 1024).toFixed(1)} GiB · 算力 ${gpu.util_pct}% ≤ ${policy.max_gpu_util_pct}% (${gpu.other_users.join(', ')})`
-        : `余量充裕（余 ${(gpu.free_mib / 1024).toFixed(1)} GiB · 算力 ${gpu.util_pct}%），开启「允许共享他用户低算力卡」或直接人工派发即可使用`,
+        ? `共享可用 (${gpu.self_procs}/${policy.max_workers_per_gpu}) · 近${policy.util_window_minutes}分算力峰值 ${util5mMax}% < ${policy.max_gpu_util_pct}% · 可逐个追加 (${gpu.other_users.join(', ')})`
+        : `近${policy.util_window_minutes}分算力峰值 ${util5mMax}% < ${policy.max_gpu_util_pct}%，开启共享或人工派发可用`,
     };
   }
-  const why = !freeOk && !utilOk
-    ? `显存仅余 ${(gpu.free_mib / 1024).toFixed(1)} GiB 且算力 ${gpu.util_pct}%`
-    : !freeOk
-      ? `显存仅余 ${(gpu.free_mib / 1024).toFixed(1)} GiB < ${(policy.min_gpu_free_mib / 1024).toFixed(1)} GiB`
-      : `他用户算力 ${gpu.util_pct}% > 上限 ${policy.max_gpu_util_pct}%`;
+  const why = !capOk
+    ? `本卡已达上限 ${gpu.self_procs}/${policy.max_workers_per_gpu}`
+    : !freeOk && !util5mUnderLimit
+      ? `显存仅余 ${(gpu.free_mib / 1024).toFixed(1)} GiB 且近${policy.util_window_minutes}分峰值 ${util5mMax}%`
+      : !freeOk
+        ? `显存仅余 ${(gpu.free_mib / 1024).toFixed(1)} GiB < ${(policy.min_gpu_free_mib / 1024).toFixed(1)} GiB`
+        : `近${policy.util_window_minutes}分算力峰值 ${util5mMax}% ≥ ${policy.max_gpu_util_pct}%`;
   return {
+    ...meta,
     usability: 'busy',
     shared_approved: sharedApproved,
     usability_reason: `${why}（${gpu.other_users.join(', ')}）→ 自动避让`,
@@ -2807,6 +3470,15 @@ function execFileStdout(cmd: string, args: string[], timeoutMs = 6000): Promise<
 function tagLocalProcess(name: string, cmdline: string): string {
   const c = `${name} ${cmdline}`;
   if (/SC2_x64/i.test(name) || /SC2_x64/i.test(cmdline)) return 'SC2_x64 仿真器';
+  if (/v29_ab_no_engage_full19|v29_distributed/i.test(c)) return 'v29 no-E全19补齐';
+  if (/v28_scheme2_pk/i.test(c)) return 'v28 方案2对称PK';
+  if (/v27_v23r_anneal_tail|v27_distributed/i.test(c)) return 'v27 3×退火补齐';
+  if (/v26_baselines_fair_parity/i.test(c)) return 'v26 基准公平对齐';
+  if (/v25_dyim_targeted_scale/i.test(c)) return 'v25 DyIM定向扩训';
+  if (/v24_dyim_extra3seeds/i.test(c)) return 'v24 DyIM扩3种';
+  if (/v23_underbudget_resume_3x/i.test(c)) return 'v23 欠训续训3×';
+  if (/v23_underbudget_scratch_3x/i.test(c)) return 'v23 欠训重训3×';
+  if (/v22_codebook_cap_and_gate/i.test(c)) return 'v22 上限与门控';
   if (/v21_locked_pk/i.test(c)) return 'v21-PK 队列';
   if (/v20_gentle_anneal/i.test(c)) return 'v20 温和退火';
   if (/v19_fixed_capacity/i.test(c)) return 'v19 固定容量';
@@ -3012,6 +3684,15 @@ export async function probeLocalHostTelemetry(
 
   // Compute local batch queue summaries directly from local boards
   const localQueueBatches: DistributedBatchId[] = [
+    'v29_ab_no_engage_full19',
+    'v28_scheme2_pk',
+    'v27_v23r_anneal_tail',
+    'v26_baselines_fair_parity',
+    'v25_dyim_targeted_scale',
+    'v24_dyim_extra3seeds',
+    'v23_underbudget_resume_3x',
+    'v23_underbudget_scratch_3x',
+    'v22_codebook_cap_and_gate',
     'v21_locked_pk',
     'v20_gentle_anneal',
     'v19_fixed_capacity',
@@ -3156,6 +3837,36 @@ export async function probeServerLiveTelemetry(
     'except Exception:',
     '    pass',
     'def tag_cmd(cmd):',
+    '    if "cpu_auto_dispatcher" in cmd:',
+    '        return "CPU 自动调度守护 (SCHED_IDLE)"',
+    '    if "gpu_auto_dispatcher" in cmd:',
+    '        return "GPU 自动调度/接力守护"',
+    '    if "v29_ab_no_engage_full19" in cmd or "v29_distributed" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v29-noE补齐 " + (m.group(1) if m else "runner")',
+    '    if "v28_scheme2_pk" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v28对称PK " + (m.group(1) if m else "runner")',
+    '    if "v27_v23r_anneal_tail" in cmd or "v27_distributed" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v27退火补齐 " + (m.group(1) if m else "runner")',
+    '    if "v26_baselines_fair_parity" in cmd or "v26_distributed" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v26基线对齐 " + (m.group(1) if m else "runner")',
+    '    if "v25_dyim_targeted_scale" in cmd or "v25_distributed" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v25定向扩训 " + (m.group(1) if m else "runner")',
+    '    if "v24_dyim_extra3seeds" in cmd or "v24_distributed" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v24扩3种 " + (m.group(1) if m else "runner")',
+    '    if "v23_underbudget_resume_3x" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v23续训 " + (m.group(1) if m else "runner")',
+    '    if "v23_underbudget_scratch_3x" in cmd:',
+    '        m = re.search(r"arms/([^ ]+)", cmd)',
+    '        return "v23重训 " + (m.group(1) if m else "runner")',
+    '    if "v22_codebook_cap_and_gate" in cmd:',
+    '        return "v22 上限与门控"',
     '    if "v21_locked_pk" in cmd:',
     '        m = re.search(r"arms/([^ ]+)", cmd)',
     '        return "v21-PK " + (m.group(1) if m else "runner")',
@@ -3261,14 +3972,29 @@ export async function probeServerLiveTelemetry(
     'except Exception:',
     '    pass',
     'remote_policy = None',
-    'for pp in ("/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/v17_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v16_pymarl_baselines/v16_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v15_anneal_eval/v15_dispatch_policy.json"):',
+    'for pp in ("/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/gpu_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/v17_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v16_pymarl_baselines/v16_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v15_anneal_eval/v15_dispatch_policy.json"):',
     '    if os.path.isfile(pp):',
     '        try:',
     '            remote_policy = json.load(open(pp, encoding="utf-8"))',
     '            break',
     '        except Exception: pass',
+    'remote_hist_5m = {}',
+    'try:',
+    '    hp = "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/.gpu_util_history_5m.json"',
+    '    if os.path.isfile(hp):',
+    '        remote_hist_5m = json.load(open(hp, encoding="utf-8")).get("summary") or {}',
+    'except Exception:',
+    '    remote_hist_5m = {}',
+    'remote_relay = []',
+    'try:',
+    '    rp = "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/.gpu_relay_queue.json"',
+    '    if os.path.isfile(rp):',
+    '        rq = json.load(open(rp, encoding="utf-8"))',
+    '        remote_relay = rq.get("items") if isinstance(rq, dict) else (rq if isinstance(rq, list) else [])',
+    'except Exception:',
+    '    remote_relay = []',
     'remote_decisions = []',
-    'for dp in ("/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/v17_scheduler_decisions.jsonl", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v16_pymarl_baselines/v16_scheduler_decisions.jsonl", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v15_anneal_eval/v15_scheduler_decisions.jsonl"):',
+    'for dp in ("/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/gpu_scheduler_decisions.jsonl", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/v17_scheduler_decisions.jsonl", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v16_pymarl_baselines/v16_scheduler_decisions.jsonl", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v15_anneal_eval/v15_scheduler_decisions.jsonl"):',
     '    if os.path.isfile(dp):',
     '        try:',
     '            for ln in open(dp, encoding="utf-8").read().splitlines()[-12:]:',
@@ -3280,13 +4006,20 @@ export async function probeServerLiveTelemetry(
     'batch_queues = {}',
     'import time as _tm',
     'now_ts = _tm.time()',
-    'def scan_batch_queue(b_id, mf_name, parent_arms=None):',
+    'def scan_batch_queue(b_id, mf_name, parent_arms=None, allowed_methods=None, required_host=None):',
     '    b_root = f"/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/{b_id}"',
     '    mp_p = os.path.join(b_root, mf_name)',
     '    if not os.path.isfile(mp_p): return None',
     '    try:',
     '        mdata = json.load(open(mp_p, encoding="utf-8"))',
     '        groups = list(mdata.get("groups", []))',
+    '        if not groups and isinstance(mdata.get("arms"), list):',
+    '            for a in mdata["arms"]:',
+    '                if required_host and a.get("assigned_host") and a.get("assigned_host") not in (required_host, "any"):',
+    '                    continue',
+    '                parts = str(a.get("key", "")).split("/")',
+    '                if len(parts) >= 4:',
+    '                    groups.append({"scenario": parts[0], "regime": parts[1], "methods": [parts[2]], "seed": parts[3].replace("seed_", "")})',
     '        if b_id == "v14_dyim_v3":',
     '            ext_p = os.path.join(b_root, "v14_ext_queue_manifest.json")',
     '            if os.path.isfile(ext_p):',
@@ -3318,6 +4051,8 @@ export async function probeServerLiveTelemetry(
     '            rg = g.get("regime") or (g.get("spec") or {}).get("regime", "")',
     '            sd = g.get("seed") or (g.get("spec") or {}).get("seed", 101)',
     '            for m in methods:',
+    '                if allowed_methods is not None and m not in allowed_methods:',
+    '                    continue',
     '                q_tot += 1',
     '                rel = os.path.join(sc, rg, m, f"seed_{sd}")',
     '                ad = os.path.join(arms_d, rel)',
@@ -3345,6 +4080,23 @@ export async function probeServerLiveTelemetry(
     '        return {"ready_idle": q_ready, "running": q_run, "completed": q_done, "total": q_tot, "parent_done": q_parent}',
     '    except Exception:',
     '        return None',
+    `q29 = scan_batch_queue("v29_ab_no_engage_full19", "manifest.json", None, None, ${JSON.stringify(serverId)})`,
+    'if q29: batch_queues["v29_ab_no_engage_full19"] = {k: q29[k] for k in ("ready_idle", "running", "completed", "total")}',
+    `q28 = scan_batch_queue("v28_scheme2_pk", "manifest.json", None, None, ${JSON.stringify(serverId)})`,
+    'if q28: batch_queues["v28_scheme2_pk"] = {k: q28[k] for k in ("ready_idle", "running", "completed", "total")}',
+    `q27 = scan_batch_queue("v27_v23r_anneal_tail", "manifest.json", None, None, ${JSON.stringify(serverId)})`,
+    'if q27: batch_queues["v27_v23r_anneal_tail"] = {k: q27[k] for k in ("ready_idle", "running", "completed", "total")}',
+    `q26 = scan_batch_queue("v26_baselines_fair_parity", "manifest.json", None, None, ${JSON.stringify(serverId)})`,
+    'if q26: batch_queues["v26_baselines_fair_parity"] = {k: q26[k] for k in ("ready_idle", "running", "completed", "total")}',
+    `q25 = scan_batch_queue("v25_dyim_targeted_scale", "manifest.json", None, None, ${JSON.stringify(serverId)})`,
+    'if q25: batch_queues["v25_dyim_targeted_scale"] = {k: q25[k] for k in ("ready_idle", "running", "completed", "total")}',
+    `q24 = scan_batch_queue("v24_dyim_extra3seeds", "manifest.json", None, None, ${JSON.stringify(serverId)})`,
+    'if q24: batch_queues["v24_dyim_extra3seeds"] = {k: q24[k] for k in ("ready_idle", "running", "completed", "total")}',
+    `v23_allowed = ${serverId === 'gpu' ? '{"dyim-v3", "onpolicy-mappo"}' : '{"pymarl-qmix", "pymarl-vdn", "pymarl-iql", "pymarl-qtran", "pymarl-coma"}'}`,
+    'q23r = scan_batch_queue("v23_underbudget_resume_3x", "manifest.json", None, v23_allowed)',
+    'if q23r: batch_queues["v23_underbudget_resume_3x"] = {k: q23r[k] for k in ("ready_idle", "running", "completed", "total")}',
+    'q23s = scan_batch_queue("v23_underbudget_scratch_3x", "manifest.json", None, v23_allowed)',
+    'if q23s: batch_queues["v23_underbudget_scratch_3x"] = {k: q23s[k] for k in ("ready_idle", "running", "completed", "total")}',
     'q21 = scan_batch_queue("v21_locked_pk", "v21_queue_manifest.json", None)',
     'if q21: batch_queues["v21_locked_pk"] = {k: q21[k] for k in ("ready_idle", "running", "completed", "total")}',
     'q17 = scan_batch_queue("v17_custom_formations", "v17_queue_manifest.json", None)',
@@ -3357,7 +4109,7 @@ export async function probeServerLiveTelemetry(
     '    v15_queue = {"ready_idle": q15["ready_idle"], "running": q15["running"], "completed": q15["completed"], "v14_done": q15["parent_done"]}',
     'q14 = scan_batch_queue("v14_dyim_v3", "v14_queue_manifest.json", None)',
     'if q14: batch_queues["v14_dyim_v3"] = {k: q14[k] for k in ("ready_idle", "running", "completed", "total")}',
-    'print(json.dumps({"self_user": self_user, "checked_at": datetime.now(timezone.utc).isoformat(), "v15_queue": v15_queue, "batch_queues": batch_queues, "cpu": {"cores": cores, "load1": round(l1, 2), "load5": round(l5, 2), "load15": round(l15, 2), "load_ratio": round(l1 / cores, 3), "mem_free_gib": round(mem_free, 1), "mem_total_gib": round(mem_tot, 1), "by_user": by_user_list, "top_processes": top_procs, "tmux_sessions": tmux_list}, "gpus": gpus, "remote_policy": remote_policy, "remote_decisions": list(reversed(remote_decisions))}, ensure_ascii=False))',
+    'print(json.dumps({"self_user": self_user, "checked_at": datetime.now(timezone.utc).isoformat(), "v15_queue": v15_queue, "batch_queues": batch_queues, "cpu": {"cores": cores, "load1": round(l1, 2), "load5": round(l5, 2), "load15": round(l15, 2), "load_ratio": round(l1 / cores, 3), "mem_free_gib": round(mem_free, 1), "mem_total_gib": round(mem_tot, 1), "by_user": by_user_list, "top_processes": top_procs, "tmux_sessions": tmux_list}, "gpus": gpus, "remote_policy": remote_policy, "remote_hist_5m": remote_hist_5m, "remote_relay": remote_relay, "remote_decisions": list(reversed(remote_decisions))}, ensure_ascii=False))',
     '',
   ].join('\n');
 
@@ -3368,7 +4120,7 @@ export async function probeServerLiveTelemetry(
       : await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, serverId);
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
-    recordServerFailure(serverId, errMsg, { critical: isCriticalFaultMessage(errMsg) });
+    recordServerFailure(serverId, errMsg, { critical: isCriticalFaultMessage(errMsg), minGapMs: 15_000 });
     throw err;
   }
 
@@ -3382,6 +4134,8 @@ export async function probeServerLiveTelemetry(
     cpu?: ServerLiveTelemetry['cpu'];
     gpus?: Omit<GpuLiveCard, 'usability' | 'shared_approved' | 'usability_reason'>[];
     remote_policy?: Record<string, unknown> | null;
+    remote_hist_5m?: Record<string, { max_util_5m?: number | null; avg_util_5m?: number | null; samples?: number; max_arm_progress_pct?: number | null }>;
+    remote_relay?: GpuRelayJob[];
     remote_decisions?: V15SchedulerDecision[];
   };
 
@@ -3396,10 +4150,31 @@ export async function probeServerLiveTelemetry(
     }
   }
 
-  const gpus: GpuLiveCard[] = (parsed.gpus ?? []).map((g) => ({
-    ...g,
-    ...classifyGpuUsability(g, policy),
-  }));
+  // Fallback 5-minute window stats from local SQLite perf history if remote daemon has not populated yet
+  const localWinCutoff = Date.now() - policy.util_window_minutes * 60_000;
+  const localRecent = readServerPerfHistory(serverId, 0.5).samples.filter((s) => s.ts_ms >= localWinCutoff);
+  const relayQueue: GpuRelayJob[] = Array.isArray(parsed.remote_relay) ? parsed.remote_relay : [];
+
+  const gpus: GpuLiveCard[] = (parsed.gpus ?? []).map((g) => {
+    const rHist = parsed.remote_hist_5m?.[String(g.index)];
+    let h5 = rHist;
+    if (!h5 && localRecent.length > 0) {
+      const pts = localRecent.map((s) => s.gpus.find((p) => p.index === g.index)?.util_pct).filter((v): v is number => typeof v === 'number');
+      if (pts.length > 0) {
+        const all = [...pts, g.util_pct];
+        h5 = {
+          max_util_5m: Math.max(...all),
+          avg_util_5m: all.reduce((a, b) => a + b, 0) / all.length,
+          samples: all.length,
+        };
+      }
+    }
+    const cardRelays = relayQueue.filter((r) => Number(r.gpu_index) === g.index && r.state !== 'handed_off');
+    return {
+      ...g,
+      ...classifyGpuUsability(g, policy, h5, cardRelays),
+    };
+  });
 
   const telemetry: ServerLiveTelemetry = {
     server_id: serverId,
@@ -3412,6 +4187,7 @@ export async function probeServerLiveTelemetry(
       mem_free_gib: 0, mem_total_gib: 0, by_user: [], top_processes: [], tmux_sessions: [],
     },
     gpus,
+    relay_queue: relayQueue,
   };
   try {
     recordPerfFromTelemetry(telemetry, sampleSource);
@@ -3441,11 +4217,12 @@ export async function saveAndPushGlobalDispatchPolicy(
   mkdirSync(join(localPath, '..'), { recursive: true });
   writeFileSync(localPath, JSON.stringify(next, null, 2) + '\n', 'utf8');
 
-  // Also mirror to local v16 & v17 policy paths
+  // Also mirror to local v15, v16 & v17 policy paths
   try {
     const roots = resolveHubRoots();
     const sc2baRoot = process.env.WNC_SC2BA_ROOT || roots.sc2baLab;
     for (const [bDir, pName] of [
+      ['v15_anneal_eval', 'v15_dispatch_policy.json'],
       ['v16_pymarl_baselines', 'v16_dispatch_policy.json'],
       ['v17_custom_formations', 'v17_dispatch_policy.json'],
     ]) {
@@ -3476,7 +4253,7 @@ export async function saveAndPushGlobalDispatchPolicy(
   const script = [
     'import base64, os',
     `raw = base64.b64decode("${payloadB64}")`,
-    'for p in ("/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v15_anneal_eval/v15_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v16_pymarl_baselines/v16_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/v17_dispatch_policy.json"):',
+    'for p in ("/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/gpu_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v15_anneal_eval/v15_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v16_pymarl_baselines/v16_dispatch_policy.json", "/data/Share/Student/2020/BaiChunhui/SC2BA-Lab/hrl_v2/runs/v17_custom_formations/v17_dispatch_policy.json"):',
     '    os.makedirs(os.path.dirname(p), exist_ok=True)',
     '    tmp = p + ".tmp"',
     '    open(tmp, "wb").write(raw)',
@@ -3505,40 +4282,42 @@ export const saveAndPushV15DispatchPolicy = saveAndPushGlobalDispatchPolicy;
 
 export async function launchGlobalAutoScheduler(
   batchInput?: unknown,
-  workersInput?: unknown,
+  _workersInput?: unknown,
   serverInput?: unknown,
 ): Promise<{ ok: true; session: string; batch_id: DistributedBatchId; already_running: boolean }> {
-  const batchId = normalizeDistributedBatchId(batchInput ?? 'v16_pymarl_baselines');
+  const batchId = normalizeDistributedBatchId(batchInput ?? 'v24_dyim_extra3seeds');
   const targetSrv: 'gpu' | 'cpu' = serverInput === 'cpu' ? 'cpu' : 'gpu';
   if (isServerSkipped(targetSrv)) {
     throw new Error(`${targetSrv.toUpperCase()} 服务器已在 Web 端勾选屏蔽，已阻止启动远端自动调度。`);
   }
   const resolved = resolveSshTarget(targetSrv);
   if (!resolved) throw new Error(`未找到 ${targetSrv.toUpperCase()} 服务器 SSH 配置。`);
-  const policy = readV15DispatchPolicy();
-  const workers = Math.max(2, Math.min(48, Math.round(Number(workersInput ?? (policy.max_total_gpu_workers + policy.max_cpu_workers)))));
   const remoteBase = '/data/Share/Student/2020/BaiChunhui/SC2BA-Lab';
 
-  const isV17 = batchId === 'v17_custom_formations';
-  const isV16 = batchId === 'v16_pymarl_baselines';
-  const sess = isV17 ? 'v17_auto' : isV16 ? 'v16_auto' : 'v15_auto';
-  const resolvedBatch: DistributedBatchId = isV17 ? 'v17_custom_formations' : isV16 ? 'v16_pymarl_baselines' : 'v15_anneal_eval';
-  const remoteOut = `${remoteBase}/hrl_v2/runs/${resolvedBatch}`;
-  const modName = isV17 ? 'hrl_v2.v17_distributed' : isV16 ? 'hrl_v2.v16_distributed' : 'hrl_v2.v15_distributed';
-  const extraFlags = (isV17 || isV16)
-    ? (targetSrv === 'cpu' ? '--device cpu' : '--auto-schedule')
-    : `--auto-schedule --wait-v14 --v14-root ${remoteBase}/hrl_v2/runs/v14_dyim_v3`;
-  const dirFlag = targetSrv === 'cpu' ? 'backward' : 'forward';
-  const hostId = `${targetSrv}-server-${isV17 ? 'v17' : isV16 ? 'v16' : 'v15'}-auto`;
-
+  // GPU uses gpu_auto_dispatcher (5-min <80% + purple relay); CPU uses cpu_auto_dispatcher (SCHED_IDLE tiered rolling guard)
+  const sess = targetSrv === 'gpu' ? 'gpu_auto_dispatch' : 'cpu_auto_dispatch';
+  const daemonMod = targetSrv === 'gpu' ? 'hrl_v2.gpu_auto_dispatcher daemon --poll-s 15' : 'hrl_v2.cpu_auto_dispatcher daemon --poll-s 20';
+  const rt = `${remoteBase}/hrl_v2/runs/_runtime/${sess}`;
+  const cpuPolicyPatchLines = targetSrv === 'cpu'
+    ? [
+        'import json as _j, os as _os',
+        `cp_p = "${remoteBase}/hrl_v2/runs/cpu_dispatch_policy.json"`,
+        'cur_cp = _j.load(open(cp_p, encoding="utf-8")) if _os.path.isfile(cp_p) else {}',
+        `cur_cp["mode"] = "auto"; cur_cp["active_batch"] = ${JSON.stringify(batchId)}`,
+        '_os.makedirs(_os.path.dirname(cp_p), exist_ok=True)',
+        'open(cp_p + ".tmp", "w", encoding="utf-8").write(_j.dumps(cur_cp, ensure_ascii=False, indent=2) + "\\n")',
+        '_os.replace(cp_p + ".tmp", cp_p)',
+      ]
+    : [];
   const script = [
     'import subprocess',
+    ...cpuPolicyPatchLines,
     `sess = "${sess}"`,
     'exists = subprocess.run(["tmux", "has-session", "-t", sess], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0',
     'if exists:',
     '    print("ALREADY")',
     'else:',
-    `    cmd = "cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128 ${remoteBase}/.venv/bin/python -m ${modName} run --direction ${dirFlag} --workers ${workers} ${extraFlags} --host-id ${hostId} --out-root ${remoteOut} --wnc-url \'\' 2>&1 | tee -a ${remoteBase}/deployment-logs/${sess}.log"`,
+    `    cmd = "cd ${remoteBase} && mkdir -p ${rt}/home ${rt}/cache ${rt}/config ${rt}/data ${rt}/state ${rt}/mpl ${rt}/torch ${rt}/tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 HOME=${rt}/home XDG_CACHE_HOME=${rt}/cache XDG_CONFIG_HOME=${rt}/config XDG_DATA_HOME=${rt}/data XDG_STATE_HOME=${rt}/state MPLCONFIGDIR=${rt}/mpl TORCH_HOME=${rt}/torch TMPDIR=${rt}/tmp TEMP=${rt}/tmp TMP=${rt}/tmp ${targetSrv === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 ${remoteBase}/.venv/bin/python -m ${daemonMod} 2>&1 | tee -a ${remoteBase}/deployment-logs/${sess}.log"`,
     '    subprocess.run(["tmux", "new-session", "-d", "-s", sess, cmd], check=True)',
     '    print("STARTED")',
     '',
@@ -3547,7 +4326,47 @@ export async function launchGlobalAutoScheduler(
     ? await passwordSshBuffer(resolved.server, 'python3 -', script, { timeoutMs: 25_000, maxBytes: 1024 * 1024 })
     : await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, targetSrv);
   const txt = rawBuf.toString('utf8');
-  return { ok: true, session: sess, batch_id: resolvedBatch, already_running: txt.includes('ALREADY') };
+  return { ok: true, session: sess, batch_id: batchId, already_running: txt.includes('ALREADY') };
+}
+
+export async function stageGpuRelayJob(input: Record<string, unknown>): Promise<{ ok: true; staged: GpuRelayJob[] }> {
+  if (isServerSkipped('gpu')) {
+    throw new Error('GPU 服务器已在顶部屏蔽，无法预派发接力任务。');
+  }
+  const resolved = resolveSshTarget('gpu');
+  if (!resolved) throw new Error('未找到 GPU 服务器 SSH 配置。');
+  const batchId = normalizeDistributedBatchId(input.batch_id ?? 'v24_dyim_extra3seeds');
+  const gpuIdx = Math.round(Number(input.gpu_index));
+  if (!Number.isInteger(gpuIdx) || gpuIdx < 0 || gpuIdx > 15) throw new Error('请选择有效的 GPU 编号。');
+  const count = Math.max(1, Math.min(4, Math.round(Number(input.count ?? 1) || 1)));
+  const remoteBase = '/data/Share/Student/2020/BaiChunhui/SC2BA-Lab';
+  const rt = `${remoteBase}/hrl_v2/runs/_runtime/relay_cli`;
+  const cmd = `cd ${remoteBase} && mkdir -p ${rt}/tmp && PYTHONPATH=${remoteBase} TMPDIR=${rt}/tmp ${remoteBase}/.venv/bin/python -m hrl_v2.gpu_auto_dispatcher stage-relay --batch ${batchId} --gpu ${gpuIdx} --count ${count}`;
+  const rawBuf = resolved.kind === 'password'
+    ? await passwordSshBuffer(resolved.server, cmd, '', { timeoutMs: 25_000, maxBytes: 1024 * 1024 })
+    : await runCliSshBuffer(resolved.sshArgs, resolved.target, cmd, '', 'gpu');
+  const lastJson = rawBuf.toString('utf8').trim().split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{')) ?? '{}';
+  const parsed = JSON.parse(lastJson) as { ok?: boolean; staged?: GpuRelayJob[] };
+  return { ok: true, staged: parsed.staged ?? [] };
+}
+
+export async function cancelGpuRelayJob(input: Record<string, unknown>): Promise<{ ok: true; cancelled: boolean; id: string }> {
+  if (isServerSkipped('gpu')) {
+    throw new Error('GPU 服务器已在顶部屏蔽，无法取消接力任务。');
+  }
+  const resolved = resolveSshTarget('gpu');
+  if (!resolved) throw new Error('未找到 GPU 服务器 SSH 配置。');
+  const relayId = String(input.id ?? '').trim();
+  if (!/^relay_[0-9]+_[a-f0-9]+$/.test(relayId)) throw new Error('无效的接力任务 ID。');
+  const remoteBase = '/data/Share/Student/2020/BaiChunhui/SC2BA-Lab';
+  const rt = `${remoteBase}/hrl_v2/runs/_runtime/relay_cli`;
+  const cmd = `cd ${remoteBase} && mkdir -p ${rt}/tmp && PYTHONPATH=${remoteBase} TMPDIR=${rt}/tmp ${remoteBase}/.venv/bin/python -m hrl_v2.gpu_auto_dispatcher cancel-relay --id ${relayId}`;
+  const rawBuf = resolved.kind === 'password'
+    ? await passwordSshBuffer(resolved.server, cmd, '', { timeoutMs: 25_000, maxBytes: 1024 * 1024 })
+    : await runCliSshBuffer(resolved.sshArgs, resolved.target, cmd, '', 'gpu');
+  const lastJson = rawBuf.toString('utf8').trim().split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{')) ?? '{}';
+  const parsed = JSON.parse(lastJson) as { ok?: boolean };
+  return { ok: true, cancelled: Boolean(parsed.ok), id: relayId };
 }
 
 export async function launchV15AutoScheduler(workersInput?: unknown): Promise<{ ok: true; session: string; already_running: boolean }> {
@@ -3589,8 +4408,10 @@ export function buildManualDispatchCommand(opts: ManualDispatchCommandOptions): 
   const guardScript = `${remoteBase}/deployment/cpu_polite_dispatch.py`;
   const devFlagsBase = device === 'cuda' ? `--device cuda --gpus ${gpuIndices.join(',')}` : '--device cpu';
 
-  const makeDirectEnvPrefix = (remoteOut: string) =>
-    `cd ${remoteBase} && mkdir -p ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 TMPDIR=${remoteOut}/.tmp TEMP=${remoteOut}/.tmp TMP=${remoteOut}/.tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128`;
+  const makeDirectEnvPrefix = (remoteOut: string) => {
+    const rt = `${remoteOut}/_runtime/${session}`;
+    return `cd ${remoteBase} && mkdir -p ${rt}/home ${rt}/cache ${rt}/config ${rt}/data ${rt}/state ${rt}/mpl ${rt}/torch ${rt}/tmp ${remoteOut}/.tmp ${remoteBase}/deployment-logs && PYTHONPATH=${remoteBase} SC2PATH=${remoteBase}/.sc2 HOME=${rt}/home XDG_CACHE_HOME=${rt}/cache XDG_CONFIG_HOME=${rt}/config XDG_DATA_HOME=${rt}/data XDG_STATE_HOME=${rt}/state MPLCONFIGDIR=${rt}/mpl TORCH_HOME=${rt}/torch TMPDIR=${rt}/tmp TEMP=${rt}/tmp TMP=${rt}/tmp ${device === 'cpu' ? "CUDA_VISIBLE_DEVICES='' " : ''}OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:128`;
+  };
 
   const makePoliteEnvPrefix = (remoteOut: string) => {
     const rt = `${remoteOut}/_runtime/${session}`;
@@ -3604,7 +4425,60 @@ export function buildManualDispatchCommand(opts: ManualDispatchCommandOptions): 
     runnerCmd = politeGuard
       ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
       : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
-  } else if (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
+  } else if (batchId === 'v29_ab_no_engage_full19') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v29_ab_no_engage_full19`;
+    const v29Dir = serverId === 'gpu' ? 'forward' : 'backward';
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v29_distributed run --direction ${v29Dir} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --stagger-s 3.0 --host-id ${hostId} --out-root ${remoteOut}`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v28_scheme2_pk') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v28_scheme2_pk`;
+    const v28Dir = serverId === 'gpu' ? 'forward' : 'backward';
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v28_scheme2_pk run --direction ${v28Dir} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --stagger-s 2.0 --host-id ${hostId} --out-root ${remoteOut}`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v27_v23r_anneal_tail') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v27_v23r_anneal_tail`;
+    const v27Dir = serverId === 'gpu' ? 'forward' : 'backward';
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v27_distributed run --direction ${v27Dir} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --stagger-s 2.0 --host-id ${hostId} --out-root ${remoteOut}`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v26_baselines_fair_parity') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v26_baselines_fair_parity`;
+    const hostRole = serverId === 'gpu' ? 'gpu' : 'cpu';
+    const v26Dir = serverId === 'gpu' ? 'backward' : 'forward';
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v26_distributed run --direction ${v26Dir} --host-role ${hostRole} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --stagger-s 2.0 --host-id ${hostId} --out-root ${remoteOut}`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v25_dyim_targeted_scale') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v25_dyim_targeted_scale`;
+    const hostRole = serverId === 'gpu' ? 'gpu' : 'cpu';
+    const v25Dir = serverId === 'gpu' ? 'backward' : 'forward';
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v25_distributed run --direction ${v25Dir} --host-role ${hostRole} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --stagger-s 2.0 --host-id ${hostId} --out-root ${remoteOut}`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v24_dyim_extra3seeds') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/v24_dyim_extra3seeds`;
+    const hostRole = serverId === 'gpu' ? 'gpu' : 'cpu';
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v24_distributed run --direction forward --host-role ${hostRole} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --stagger-s 2.0 --host-id ${hostId} --out-root ${remoteOut}`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v23_underbudget_resume_3x' || batchId === 'v23_underbudget_scratch_3x') {
+    const remoteOut = `${remoteBase}/hrl_v2/runs/${batchId}`;
+    const v23Methods = serverId === 'gpu'
+      ? 'dyim-v3,onpolicy-mappo'
+      : 'pymarl-qmix,pymarl-vdn,pymarl-iql,pymarl-qtran,pymarl-coma';
+    const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v23_distributed run --direction forward --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --only-methods ${v23Methods} --host-id ${hostId} --out-root ${remoteOut}`;
+    runnerCmd = politeGuard
+      ? `${makePoliteEnvPrefix(remoteOut)} ${remoteBase}/.venv/bin/python -B ${guardScript} exec --repo-root ${remoteBase} --out-root ${remoteOut} --session ${session} -- ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`
+      : `${makeDirectEnvPrefix(remoteOut)} ${pyCmd} 2>&1 | tee ${remoteBase}/deployment-logs/${session}.log`;
+  } else if (batchId === 'v22_codebook_cap_and_gate' || batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
     const remoteOut = `${remoteBase}/hrl_v2/runs/${batchId}`;
     const pyCmd = `${remoteBase}/.venv/bin/python -m hrl_v2.v18_v20_runner run --direction ${dirFlag} --workers ${concurrency} --max-arms ${count} ${devFlagsBase} --host-id ${hostId} --out-root ${remoteOut}`;
     runnerCmd = politeGuard
@@ -3706,7 +4580,24 @@ export async function dispatchLocalManualBatch(input: Record<string, unknown>): 
   if (batchId === 'v21_locked_pk') {
     pyMod = 'hrl_v2.v21_locked_pk';
     extraArgs = ['--tracks', 'v21-P0-Core5', '--wnc-url', ''];
-  } else if (batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
+  } else if (batchId === 'v29_ab_no_engage_full19') {
+    pyMod = 'hrl_v2.v29_distributed';
+  } else if (batchId === 'v28_scheme2_pk') {
+    pyMod = 'hrl_v2.v28_scheme2_pk';
+  } else if (batchId === 'v27_v23r_anneal_tail') {
+    pyMod = 'hrl_v2.v27_distributed';
+  } else if (batchId === 'v26_baselines_fair_parity') {
+    pyMod = 'hrl_v2.v26_distributed';
+    extraArgs = ['--host-role', 'all'];
+  } else if (batchId === 'v25_dyim_targeted_scale') {
+    pyMod = 'hrl_v2.v25_distributed';
+    extraArgs = ['--host-role', 'all'];
+  } else if (batchId === 'v24_dyim_extra3seeds') {
+    pyMod = 'hrl_v2.v24_distributed';
+    extraArgs = ['--host-role', 'all'];
+  } else if (batchId === 'v23_underbudget_resume_3x' || batchId === 'v23_underbudget_scratch_3x') {
+    pyMod = 'hrl_v2.v23_distributed';
+  } else if (batchId === 'v22_codebook_cap_and_gate' || batchId === 'v20_gentle_anneal' || batchId === 'v19_fixed_capacity' || batchId === 'v18_codebook_ops_ablation') {
     pyMod = 'hrl_v2.v18_v20_runner';
   } else if (batchId === 'v17_custom_formations') {
     pyMod = 'hrl_v2.v17_distributed';
@@ -3928,9 +4819,49 @@ export async function dispatchGlobalManualBatch(input: Record<string, unknown>):
     }
   }
 
+  const v23PreflightLines: string[] = (batchId === 'v29_ab_no_engage_full19' || batchId === 'v28_scheme2_pk' || batchId === 'v27_v23r_anneal_tail' || batchId === 'v26_baselines_fair_parity' || batchId === 'v25_dyim_targeted_scale' || batchId === 'v24_dyim_extra3seeds' || batchId === 'v23_underbudget_resume_3x' || batchId === 'v23_underbudget_scratch_3x')
+    ? [
+        'import json as _j, os as _os',
+        `b_root = ${JSON.stringify(`${remoteBase}/hrl_v2/runs/${batchId}`)}`,
+        `is_v24_or_v25 = ${(batchId === 'v24_dyim_extra3seeds' || batchId === 'v25_dyim_targeted_scale' || batchId === 'v26_baselines_fair_parity' || batchId === 'v27_v23r_anneal_tail' || batchId === 'v28_scheme2_pk' || batchId === 'v29_ab_no_engage_full19') ? 'True' : 'False'}`,
+        `req_host = ${JSON.stringify(serverId)}`,
+        `allowed = ${serverId === 'gpu' ? '{"dyim-v3", "onpolicy-mappo"}' : '{"pymarl-qmix", "pymarl-vdn", "pymarl-iql", "pymarl-qtran", "pymarl-coma"}'}`,
+        'm_p = _os.path.join(b_root, "manifest.json")',
+        'claimable = 0',
+        'scope_tot = 0',
+        'if _os.path.isfile(m_p):',
+        '    now_t = time.time()',
+        '    for a in _j.load(open(m_p, encoding="utf-8")).get("arms", []):',
+        '        parts = str(a.get("key", "")).split("/")',
+        '        if len(parts) < 4: continue',
+        '        if is_v24_or_v25:',
+        '            if a.get("assigned_host") and a.get("assigned_host") not in (req_host, "any"): continue',
+        '        else:',
+        '            if parts[2] not in allowed: continue',
+        '        scope_tot += 1',
+        '        ad = _os.path.join(b_root, "arms", *parts)',
+        '        if _os.path.isfile(_os.path.join(ad, "done.json")): continue',
+        '        st_p = _os.path.join(ad, "status.json")',
+        '        busy = False',
+        '        if _os.path.isfile(st_p):',
+        '            try:',
+        '                if _j.load(open(st_p, encoding="utf-8")).get("state") == "running" and (now_t - _os.path.getmtime(st_p)) < 1200:',
+        '                    busy = True',
+        '            except Exception: pass',
+        '        lk_p = _os.path.join(ad, ".claim.lock")',
+        '        if not busy and _os.path.isfile(lk_p) and (now_t - _os.path.getmtime(lk_p)) < 1200:',
+        '            busy = True',
+        '        if not busy: claimable += 1',
+        'if scope_tot > 0 and claimable == 0:',
+        '    print(f"EMPTY_QUEUE:{scope_tot}")',
+        '    raise SystemExit(0)',
+      ]
+    : [];
+
   const script = [
     'import subprocess, time',
     ...guardBootstrapLines,
+    ...v23PreflightLines,
     `sess = "${session}"`,
     `cmd = ${JSON.stringify(runnerCmd)}`,
     'subprocess.run(["tmux", "new-session", "-d", "-s", sess, cmd], check=True)',
@@ -3939,10 +4870,13 @@ export async function dispatchGlobalManualBatch(input: Record<string, unknown>):
     '',
   ].join('\n');
 
-  if (resolved.kind === 'password') {
-    await passwordSshBuffer(resolved.server, 'python3 -', script, { timeoutMs: 25_000, maxBytes: 1024 * 1024 });
-  } else {
-    await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, serverId);
+  const rawDispatchOut = (resolved.kind === 'password'
+    ? await passwordSshBuffer(resolved.server, 'python3 -', script, { timeoutMs: 25_000, maxBytes: 1024 * 1024 })
+    : await runCliSshBuffer(resolved.sshArgs, resolved.target, 'python3 -', script, serverId)
+  ).toString('utf8');
+  const emptyMatch = /EMPTY_QUEUE:(\d+)/.exec(rawDispatchOut);
+  if (emptyMatch) {
+    throw new Error(`${batchId} 在 ${serverId.toUpperCase()} 服务器上已无待认领臂（本服务器负责的 ${emptyMatch[1]} 臂已全部在跑或完结；看板中剩余排队臂归属另一服务器或另一批次）。`);
   }
   invalidateVersionSummaryCache(batchId);
 

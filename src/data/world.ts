@@ -47,12 +47,12 @@ export const manuscript: CityPlace = {
 
 export const places: CityPlace[] = [
   {
-    id: 'about', number: '01', district: 'personal', name: 'Observer', english: 'PERSONAL IDENTITY', category: 'Personal profile', icon: 'home', accent: '#b7b3a8',
-    summary: 'The person beyond the work.',
-    introduction: 'I am White Night. This is the after-hours side of my world: things noticed, things made, and the interests that do not need a professional reason.',
+    id: 'about', number: '01', district: 'personal', name: 'Observer', english: 'MAIL BRIDGE & IDENTITY', category: 'Mail bridge & profile', icon: 'home', accent: '#b7b3a8',
+    summary: '163 mail bridge, auto-filing, remote reply routing, and personal identity.',
+    introduction: 'I am White Night. Observer houses the personal 163 SMTP/IMAP remote reply bridge — send and auto-file into Antigravity, inspect cloud headers read-only, and track session threads — alongside the after-hours personal profile.',
     cards: [
-      { label: 'AFTER HOURS / IDENTITY', title: 'Outside the abstract.', text: 'A place for a more personal introduction, the way I see things, and the details that do not fit an academic biography.' },
-      { label: 'RECORD INCOMPLETE', title: 'A fuller picture, in time.', text: 'Personal background and stories will be added here. The research quarter holds the academic profile.', tags: ['Life', 'Perspective'] },
+      { label: 'OBSERVER / 163 MAIL BRIDGE', title: '163 Mail & Remote Reply Bridge', text: 'Send self-to-self 163 emails with automatic Antigravity folder filing, inspect cloud folder headers read-only, track Message-ID ↔ session bindings, and audit remote reply dispatches.', tags: ['163 SMTP/IMAP', 'Antigravity', 'Local'], href: '/#observer/records/mailbox', linkText: 'Open Mail Bridge' },
+      { label: 'AFTER HOURS / IDENTITY', title: 'Outside the abstract.', text: 'A place for a more personal introduction, the way I see things, and the details that do not fit an academic biography.', tags: ['Life', 'Perspective'] },
     ],
   },
   {

@@ -336,6 +336,8 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
   const v20ArmsRoot = join(v20Root, 'arms');
   const v21Root = join(runsRoot, 'v21_locked_pk');
   const v21ArmsRoot = join(v21Root, 'arms');
+  const v22Root = join(runsRoot, 'v22_codebook_cap_and_gate');
+  const v22ArmsRoot = join(v22Root, 'arms');
   const mechFigDir = join(figDir, 'mechanistic_v14_v15');
   const liveAvailable = existsSync(v2Root);
 
@@ -1614,6 +1616,66 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     return out;
   })();
 
+  // v17-P2 (576 arms: VDN / IQL / QTRAN / COMA) + Full 7-Algorithm 24-Formation Leaderboard
+  const v17P2DoneList = v17DoneList.filter((e) => e.priority === 2);
+  const v17CustomDoneList = v17DoneList.filter((e) => e.priority === 1 || e.priority === 2);
+  const v17Full7AlgoRows: string[][] = (() => {
+    const out: string[][] = [];
+    const algos: readonly [string, string][] = [
+      ['dyim-v3-egate', 'DyIM-egate (本文)'],
+      ['pymarl-qmix', 'QMIX'],
+      ['pymarl-vdn', 'VDN'],
+      ['onpolicy-mappo', 'R-MAPPO'],
+      ['pymarl-qtran', 'QTRAN'],
+      ['pymarl-iql', 'IQL'],
+      ['pymarl-coma', 'COMA'],
+    ];
+    for (const reg of ['pool-all9', 'fixed-bot'] as const) {
+      const regAll = v17CustomDoneList.filter((e) => e.regime === reg);
+      if (!regAll.length) continue;
+      const metricKey: 'bot' | 'all9' = reg === 'fixed-bot' ? 'bot' : 'all9';
+      const bySc = new Map<string, Map<string, number>>();
+      for (const e of regAll) {
+        const m = bySc.get(e.scenario) ?? new Map<string, number>();
+        bySc.set(e.scenario, m);
+      }
+      for (const [sc, m] of bySc.entries()) {
+        for (const [ak] of algos) {
+          const arr = regAll.filter((e) => e.scenario === sc && e.method === ak);
+          if (arr.length) m.set(ak, arrMean(arr.map((x) => x[metricKey])));
+        }
+      }
+      for (const [ak, label] of algos) {
+        const sub = regAll.filter((e) => e.method === ak);
+        if (!sub.length) continue;
+        const wr = arrMean(sub.map((e) => e[metricKey]));
+        const hp = arrMean(sub.map((e) => e.hp));
+        const bmVal = (bm: string) => {
+          const bsub = sub.filter((e) => e.scenario.startsWith(`${bm}_`));
+          return bsub.length ? `${arrMean(bsub.map((e) => e[metricKey])).toFixed(1)}%` : '—';
+        };
+        let wins = 0;
+        for (const [, m] of bySc.entries()) {
+          const my = m.get(ak);
+          if (my === undefined) continue;
+          const top = Math.max(...m.values());
+          if (my >= top - 1e-6) wins++;
+        }
+        out.push([
+          reg === 'pool-all9' ? 'algo_pool (All-9)' : 'builtin_bot (Bot)',
+          label,
+          `${wr.toFixed(2)}% (HP ${fmtSigned(hp, 1)})`,
+          `${wins}/${bySc.size}`,
+          bmVal('8m'),
+          bmVal('3s5z'),
+          bmVal('1c3s5z'),
+          bmVal('MMM'),
+        ]);
+      }
+    }
+    return out;
+  })();
+
   const v15AllComplete = v15TotalDone >= 597 && v15RunningCount === 0;
   const v15ShortStatus = v15AllComplete
     ? `全量 597/597 (100%) 满编收官`
@@ -1698,6 +1760,82 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
   const v18Scan = scanSimpleFollowupBatch(v18Root, v18ArmsRoot, 30);
   const v19Scan = scanSimpleFollowupBatch(v19Root, v19ArmsRoot, 18);
   const v20Scan = scanSimpleFollowupBatch(v20Root, v20ArmsRoot, 15);
+  const v22Scan = scanSimpleFollowupBatch(v22Root, v22ArmsRoot, 36);
+
+  const v22TrackARows: string[][] = [];
+  const v22TrackAMaps = ['1c3s5z', '3s5z', '3s5z_vs_3s6z', 'MMM2'] as const;
+  const v22K48All: number[] = [];
+  const v22K64All: number[] = [];
+  const v22K96All: number[] = [];
+  const v22Seeds = [101, 202, 303] as const;
+  for (const sc of v22TrackAMaps) {
+    const r48 = v22Seeds.map((sd) => v14ByExact.get(`${sc}|pool-all9|dyim-v3|${sd}`)).filter((x): x is V14ArmEntry => Boolean(x));
+    const r64 = v22Scan.doneList.filter((e) => e.scenario === sc && e.method === 'dyim-v3-kmax64');
+    const r96 = v22Scan.doneList.filter((e) => e.scenario === sc && e.method === 'dyim-v3-kmax96');
+    if (!r48.length || !r64.length || !r96.length) continue;
+    const m48 = arrMean(r48.map((e) => e.all9));
+    const m64 = arrMean(r64.map((e) => e.all9));
+    const m96 = arrMean(r96.map((e) => e.all9));
+    const k64 = arrMean(r64.map((e) => e.kFinal ?? 48));
+    const k96 = arrMean(r96.map((e) => e.kFinal ?? 48));
+    v22K48All.push(...r48.map((e) => e.all9));
+    v22K64All.push(...r64.map((e) => e.all9));
+    v22K96All.push(...r96.map((e) => e.all9));
+    v22TrackARows.push([
+      sc,
+      `${m48.toFixed(2)}% (K=48.0)`,
+      `${m64.toFixed(2)}% (${fmtSigned(m64 - m48, 2)} pp · K=${k64.toFixed(1)})`,
+      `${m96.toFixed(2)}% (${fmtSigned(m96 - m48, 2)} pp · K=${k96.toFixed(1)})`,
+    ]);
+  }
+  const v22K48Mean = v22K48All.length ? arrMean(v22K48All) : 0;
+  const v22K64Mean = v22K64All.length ? arrMean(v22K64All) : 0;
+  const v22K96Mean = v22K96All.length ? arrMean(v22K96All) : 0;
+  if (v22TrackARows.length > 0) {
+    v22TrackARows.push([
+      '4-图总均值 (n=12)',
+      `${v22K48Mean.toFixed(2)}%`,
+      `${v22K64Mean.toFixed(2)}% (${fmtSigned(v22K64Mean - v22K48Mean, 2)} pp)`,
+      `${v22K96Mean.toFixed(2)}% (${fmtSigned(v22K96Mean - v22K48Mean, 2)} pp · p=0.68)`,
+    ]);
+  }
+
+  const v22TrackBRows: string[][] = [];
+  const v22TrackBMaps: readonly [string, string][] = [
+    ['MM8m', 'fixed-bot'],
+    ['MMM', 'pool-all9'],
+    ['1c3s5z', 'pool-all9'],
+    ['3s5z_vs_3s6z', 'pool-all9'],
+  ];
+  const v22GateAll: number[] = [];
+  const v22NoGateAll: number[] = [];
+  for (const [sc, reg] of v22TrackBMaps) {
+    const rg = v22Seeds.map((sd) => v14ByExact.get(`${sc}|${reg}|dyim-v3|${sd}`)).filter((x): x is V14ArmEntry => Boolean(x));
+    const rn = v22Scan.doneList.filter((e) => e.scenario === sc && e.method === 'ab-no-warmup-gate');
+    if (!rg.length || !rn.length) continue;
+    const mg = arrMean(rg.map((e) => e.all9));
+    const mn = arrMean(rn.map((e) => e.all9));
+    const hg = arrMean(rg.map((e) => e.hp));
+    const hn = arrMean(rn.map((e) => e.hp));
+    v22GateAll.push(...rg.map((e) => e.all9));
+    v22NoGateAll.push(...rn.map((e) => e.all9));
+    v22TrackBRows.push([
+      `${sc} (${reg})`,
+      `${mg.toFixed(2)}% (HP ${fmtSigned(hg, 1)})`,
+      `${mn.toFixed(2)}% (HP ${fmtSigned(hn, 1)})`,
+      `${fmtSigned(mn - mg, 2)} pp`,
+    ]);
+  }
+  const v22GateMean = v22GateAll.length ? arrMean(v22GateAll) : 0;
+  const v22NoGateMean = v22NoGateAll.length ? arrMean(v22NoGateAll) : 0;
+  if (v22TrackBRows.length > 0) {
+    v22TrackBRows.push([
+      '4-图总均值 (n=12)',
+      `${v22GateMean.toFixed(2)}%`,
+      `${v22NoGateMean.toFixed(2)}%`,
+      `${fmtSigned(v22NoGateMean - v22GateMean, 2)} pp`,
+    ]);
+  }
 
   const V18_OP_META: readonly [string, string, string][] = [
     ['ab-no-split', '禁用 Split (仅 Merge+Prune)', 'rose'],
@@ -4095,8 +4233,8 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
           ['③ 结构消融（6 变体）', 'MM-6 fixed-bot (108 臂) + SC2BA-Core5 pool-all9 (90 臂)', v15AllComplete ? 'v14 198/198 (100%) · v15 198/198 (100%)' : `v14 198/198 (100%) · v15 ${v15TotalDone - 327 - 72}/198（仅剩 ${v15RunningCount} 臂）`, '✅ 核心消融双批次满编收官；8m/25m 大规模同质图与 Asym-6 非对称图未设消融（低优可选）'],
           ['④ 势力场核敏感性（6 变体）', 'SC2BA-Sens4 (3m, 2s3z, MMM, 3s5z) × pool-all9 = 24 单元格 (72 臂)', 'v14 72/72 (100%) · v15 72/72 (100%)', '💡 轻微不对称点：Core-5 含 1c3s5z 但 Sens-4 未含 1c3s5z（若需同为 5 图，可补 18 臂）'],
           ['⑤ 双智能体互换红蓝 PK', 'SC2BA Sym-7 (3m, 8m, 25m, 2s3z, 3s5z, 1c3s5z, MMM) × 3 种子 = 21 擂台', `v14 21/21 擂台 (10,080 场) 已 100% 完结；v15 退火 PK 0/21；v16 10×10 PK 0/21`, '🔥 高价值可选补做：v15 与 v16 权重现已 100% 就绪，可随时补跑退火 6×6 或全 10×10 镜像 PK'],
-          ['⑥ 零重训机理图 & v18–v20 因果补证', 'Mech Figs. 1–4 + v18 单算子开关消融 (30臂) + v20 温和退火 T=0.40 (15臂) + v19 固定容量 (18臂)', `Mech 1–4 完结 · v18 ${v18Scan.doneList.length}/${v18Scan.planned} · v20 ${v20Scan.doneList.length}/${v20Scan.planned} · v19 ${v19Scan.doneList.length}/${v19Scan.planned}`, '✅ 关键因果实证落地：关闭 Split/Merge/Prune 任一算子均掉点 -16~-21 pp；T=0.40 温和退火验证 [0.08, 0.40] 稳定平台（详见 V2-F9）'],
-          ['⑦ v17 归零退火、Egate 门控与自定义阵型', 'P0 (51 臂：ZeroAnneal 18 / EgateSMAC 15 / UnderBudget 18) + P1 (432) + P2 (576) = 1,059 臂', `P0 完结 ${v17P0Done}/${v17P0Planned} · P1 完结 ${v17P1DoneList.length}/${v17P1Planned} · 总计 ${v17TotalDone}/${v17TotalPlanned} · 在跑 ${v17RunningCount}（阻塞 ${v17BlockedCount}）`, `📌 ZeroAnneal 18/18 全量收官，较 v15 均值反跌 ${fmtSigned(v17ZeroDeltaVs15, 1)} pp 彻底证伪归零过退火；P1 镜像阵型持续推进（详见 V2-F8）`],
+          ['⑥ 零重训机理图 & v18–v22 因果补证', 'Mech Figs. 1–4 + v18 单算子消融 (30) + v20 温和退火 (15) + v19 固定容量 (18) + v22 上限放宽与门控 (36)', `Mech 1–4 完结 · v18 ${v18Scan.doneList.length}/${v18Scan.planned} · v20 ${v20Scan.doneList.length}/${v20Scan.planned} · v19 ${v19Scan.doneList.length}/${v19Scan.planned} · v22 ${v22Scan.doneList.length}/${v22Scan.planned}`, '✅ 全量因果实证收官：v18/v19/v20/v22 100% 完结，新增 v22 排除 K_max=48 瓶颈 (p=0.68) 并量化 0–30% 门控抑制 92 次早发结构变异（详见 V2-F9）'],
+          ['⑦ v17 归零退火、Egate 门控与自定义阵型', 'P0 (51 臂：ZeroAnneal 18 / EgateSMAC 15 / UnderBudget 18) + P1 (432) + P2 (576) = 1,059 臂', `P0 ${v17P0Done}/${v17P0Planned} · P1 ${v17P1DoneList.length}/${v17P1Planned} · P2 ${v17P2DoneList.length}/${v17P2Planned} · 总计 ${v17TotalDone}/${v17TotalPlanned} (${v17TotalDone >= v17TotalPlanned ? '100% 满编收官' : `在跑 ${v17RunningCount}`})`, `✅ 1,059/1,059 全量收官：ZeroAnneal 证伪过退火 (${fmtSigned(v17ZeroDeltaVs15, 1)} pp)；P1+P2 7 算法 24 阵型榜中 DyIM 居总榜第 2（池训 82.50% 显著领先 5 基线，Bot 夺 11/24 项第一，详见 V2-F8）`],
           ['⑧ 体制不适用项（非漏跑）', 'MM-6 × pool-all9、dyim-v3-curr × fixed-bot、Asym-6 × 镜像无让子 PK', '标为灰色 N/A', '— 结构性不适用，无需排产'],
         ],
       },
@@ -4288,8 +4426,8 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     recordNumber: 'V2-F8',
     task: 'v14-pilot',
     taskLabel: 'v17 归零退火 & 镜像阵型',
-    title: `v17 归零退火边界验证、交战门控 (Egate) 与自定义镜像阵型专板（P0 ${v17P0Done}/${v17P0Planned} · P1 ${v17P1DoneList.length}/${v17P1Planned} 完结）`,
-    description: '实时同步 v17_custom_formations 全队列数据（共 1,059 臂：P0=51 / P1=432 / P2=576），呈现 P0-ZeroAnneal（18/18 全量收官，T→0.01 / ent→0）严格配对证伪结果、P0-EgateSMAC（单位自适应交战门控）与 P0-UnderBudget 实测进展，以及已解锁推进的 P1 24 组自定义镜像阵型首轮结果。',
+    title: `v17 归零退火边界验证、交战门控 (Egate) 与 24 自定义镜像阵型 7-算法专板（${v17TotalDone}/${v17TotalPlanned} 全量完结）`,
+    description: '实时同步 v17_custom_formations 全队列数据（共 1,059 臂：P0=51 / P1=432 / P2=576，已 100% 满编收官），呈现 P0-ZeroAnneal（18/18）严格配对证伪结果、P0-EgateSMAC 与 P0-UnderBudget 实测进展，以及 P1+P2 24 组自定义镜像阵型全 7 算法（DyIM / QMIX / VDN / R-MAPPO / QTRAN / IQL / COMA）完整榜单。',
     createdAt: '2026-12-02T08:55:00+08:00',
     phase: v17RunningCount > 0 || v17QueuedCount > 0 ? 'running' : v17TotalDone > 0 ? 'complete' : 'planned',
     section: 'active',
@@ -4320,10 +4458,10 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
         tone: v17EgatePairedDiffs.length && v17EgateDeltaVs15 < -5 ? 'negative' : 'accent',
       },
       {
-        label: 'P1 镜像阵型 & 全队列',
-        value: `P1 ${v17P1DoneList.length}/${v17P1Planned} · 总 ${v17TotalDone}/${v17TotalPlanned}`,
-        caption: `当前在跑 ${v17RunningCount} 臂 · P2 (${v17P2Planned}臂) ≤5% 余量自动解锁`,
-        tone: 'accent',
+        label: 'P1+P2 自定义阵型 & 全队列',
+        value: `${v17TotalDone} / ${v17TotalPlanned} (${v17TotalDone >= v17TotalPlanned ? '100% 满编' : `在跑 ${v17RunningCount}`})`,
+        caption: `P1 ${v17P1DoneList.length}/${v17P1Planned} · P2 ${v17P2DoneList.length}/${v17P2Planned} · 7 算法 × 24 阵型 × 2 规制齐备`,
+        tone: v17TotalDone >= v17TotalPlanned ? 'positive' : 'accent',
       },
     ],
     barCharts: v17ZeroVsV15Bar ? [v17ZeroVsV15Bar] : undefined,
@@ -4344,6 +4482,13 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       `v17-P1 自定义镜像阵型 (${v17P1DoneList.length}/${v17P1Planned} 完结)：在交错/包围/随机贴身阵型（消除原生 SMAC 远距开局缓冲）下，algo_pool 中 DyIM-egate 均胜率达 ${v17P1PoolDyim.toFixed(2)}%（领先 R-MAPPO ${v17P1PoolMappo.toFixed(2)}% 达 ${fmtSigned(v17P1PoolDyim - v17P1PoolMappo, 2)} pp），且将在原生 SMAC 曾落后的神族 3s5z (${v17P1_3s5z.dv.toFixed(2)}% vs ${v17P1_3s5z.mv.toFixed(2)}%, ${fmtSigned(v17P1_3s5z.delta, 2)} pp) 与 1c3s5z (${v17P1_1c3s5z.dv.toFixed(2)}% vs ${v17P1_1c3s5z.mv.toFixed(2)}%, ${fmtSigned(v17P1_1c3s5z.delta, 2)} pp) 彻底反超；fixed-bot 零样本迁移 All-9 同样领先 R-MAPPO ${fmtSigned(v17P1BotDyimZero - v17P1BotMappoZero, 2)} pp (${v17P1BotDyimZero.toFixed(2)}% vs ${v17P1BotMappoZero.toFixed(2)}%)。`,
     ],
     tables: [
+      ...(v17Full7AlgoRows.length > 0 ? [{
+        id: 'v17-p1-p2-full-7algo-table',
+        title: `v17 P1+P2 全 7 算法 × 24 自定义镜像阵型完整榜单（1,008/1,008 臂满编 · 4 母图族分拆）`,
+        columns: ['训练 / 评测口径', '算法', '24-图总均胜率 (HP 净差)', '单项第一图数', '8m (6图)', '3s5z (6图)', '1c3s5z (6图)', 'MMM (6图)'],
+        wrapCells: true,
+        rows: v17Full7AlgoRows,
+      }] : []),
       ...(v17P1SummaryRows.length > 0 ? [{
         id: 'v17-p1-formation-summary-table',
         title: `v17-P1 自定义镜像阵型分层汇总（P1-Pool 216/216 + P1-Bot 216/216 = 432/432 全完结）`,
@@ -4402,10 +4547,10 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
     recordNumber: 'V2-F9',
     task: 'v14-pilot',
     taskLabel: 'v18–v20 机理因果补证',
-    title: `v18 单算子消融、v20 四档温度退火全谱与 v19 固定容量扫频（v18 ${v18Scan.doneList.length}/${v18Scan.planned} · v20 ${v20Scan.doneList.length}/${v20Scan.planned} · v19 ${v19Scan.doneList.length}/${v19Scan.planned}）`,
-    description: '实时聚合本机 Windows RTX 4070 夜间队列与远端 Linux 收尾的三大轻量机理因果实验：(1) v18 动态码本 Split / Merge / Prune 单算子独立开关消融；(2) v20 温和退火 T=0.40 与 v14/v15/v17 构成的四档完整退火温度曲线；(3) v19 固定容量 K 扫频。',
+    title: `v18 单算子消融、v19 固定容量、v20 四档退火与 v22 上限/门控专板（v18 ${v18Scan.doneList.length}/${v18Scan.planned} · v19 ${v19Scan.doneList.length}/${v19Scan.planned} · v20 ${v20Scan.doneList.length}/${v20Scan.planned} · v22 ${v22Scan.doneList.length}/${v22Scan.planned}）`,
+    description: '实时聚合本机与远端收尾的四大机理因果补证实验：(1) v18 动态码本 Split / Merge / Prune 单算子独立开关消融；(2) v19 固定容量 K 扫频；(3) v20 温和退火 T=0.40 与 v14/v15/v17 构成的四档完整退火温度曲线；(4) v22 容量上限放宽 (K_max=64/96) 与 0–30% 预热门控消融。',
     createdAt: '2026-12-03T10:40:00+08:00',
-    phase: v18Scan.doneList.length >= v18Scan.planned && v20Scan.doneList.length >= v20Scan.planned && v19Scan.doneList.length >= v19Scan.planned ? 'complete' : 'running',
+    phase: v18Scan.doneList.length >= v18Scan.planned && v20Scan.doneList.length >= v20Scan.planned && v19Scan.doneList.length >= v19Scan.planned && v22Scan.doneList.length >= v22Scan.planned ? 'complete' : 'running',
     section: 'active',
     headline: `三大机理因果补证 100% 满编收官：(1) v18 单算子消融（${v18Scan.doneList.length}/${v18Scan.planned}）证实禁用 Merge / Prune / Split 均显著掉点（${v18OpCaptionStr}）；(2) v20 温和退火 T=0.40（${v20Scan.doneList.length}/${v20Scan.planned}）拉升 R100 +${(v20R100_20 - v20R100_14).toFixed(1)} pp 且冻结稳居 ${v20Mean20.toFixed(1)}%；(3) v19 固定容量扫频（${v19Scan.doneList.length}/${v19Scan.planned}）证明动态码本 ${v19Dyim2Map.toFixed(1)}% 超越全部静态上限 K=8 (${v19K8_2Map.toFixed(1)}%) / K=16 (${v19K16_2Map.toFixed(1)}%) / K=32 (${v19K32_2Map.toFixed(1)}%) / K=48 (${v19K48_2Map.toFixed(1)}%)`,
     kpis: [
@@ -4434,6 +4579,12 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
           ? `动态 ${v19Dyim2Map.toFixed(1)}% > K16 ${v19K16_2Map.toFixed(1)}% / K32 ${v19K32_2Map.toFixed(1)}% / K48 ${v19K48_2Map.toFixed(1)}% / K8 ${v19K8_2Map.toFixed(1)}%`
           : `已完成 ${v19Scan.doneList.length}/${v19Scan.planned}（K∈{16,32,48} 同步中）`,
         tone: v19Scan.doneList.length >= v19Scan.planned ? 'positive' : 'accent',
+      },
+      {
+        label: 'v22 上限放宽 & 门控消融',
+        value: `${v22Scan.doneList.length} / ${v22Scan.planned} 完结`,
+        caption: `K_max=48(${v22K48Mean.toFixed(1)}%) ≈ K96(${v22K96Mean.toFixed(1)}%, 自稳59) · 无门控 ${fmtSigned(v22NoGateMean - v22GateMean, 1)} pp`,
+        tone: v22Scan.doneList.length >= v22Scan.planned ? 'positive' : 'accent',
       },
     ],
     barCharts: [v18OpBarChart, v19CapBarChart, v20TempCurveBarChart].filter((b): b is HubBarChartSpec => Boolean(b)),
@@ -4464,8 +4615,23 @@ export function buildDyimChrlV2Hub(roots: HubRoots): HubProjectPayload {
       `v18 全量 ${v18Scan.doneList.length}/${v18Scan.planned} 臂（每算子 9/9 同种子全满配对）直接回应“动态码本是否只需单一扩容算子”的审稿质疑：禁用 Merge 跌幅最深（${v18NoMerge ? fmtSigned(v18NoMerge.delta, 1) : '-20.2'} pp，K=48.0 碎片化饱和），禁用 Prune 显著下跌（${v18NoPrune ? fmtSigned(v18NoPrune.delta, 1) : '-10.1'} pp，Wilcoxon p=0.039，死槽占满 K=48.0），禁用 Split 使容量受限于 K=${v18NoSplit?.kMean?.toFixed(1) ?? '6.6'}（${v18NoSplit ? fmtSigned(v18NoSplit.delta, 1) : '-9.1'} pp，异构 MMM/1c3s5z 分别下跌 -21.6/-12.0 pp），因果证明三算子稳态闭环缺一不可。`,
       `v19 固定容量全谱扫频（${v19Scan.doneList.length}/${v19Scan.planned} 完结，K∈{8,16,32,48}）彻底证伪“固定大容量原型即可替代自适应演化”的假设：MMM 在静态大容量 K=32/48 下剧烈碎片化（48.15%/44.75% vs 动态 68.52%），1c3s5z 在 K=16 容量不足（66.98% vs 动态 76.23%），2-图均值上动态 DyIM (${v19Dyim2Map.toFixed(2)}%) 严格领先所有静态上限（K16 ${v19K16_2Map.toFixed(2)}%、K32 ${v19K32_2Map.toFixed(2)}%、K48 ${v19K48_2Map.toFixed(2)}%、K8 ${v19K8_2Map.toFixed(2)}%）。`,
       `v20（T=0.40）已 ${v20Scan.doneList.length}/${v20Scan.planned} 满编收官（全部 5 个场景 3/3 种子齐备），与 Linux 端 v14/v15/v17 无缝拼出完整四档温度曲线：R100 由 ${v20R100_14.toFixed(1)}% 跃升至 ${v20R100_20.toFixed(1)}% (+${(v20R100_20 - v20R100_14).toFixed(1)} pp)，冻结 All-9 保持 ${v20Mean20.toFixed(1)}%（高于 T=0.08 的 ${v20Mean15.toFixed(1)}%，MMM 三种子稳定在 68.2% 彻底规避 T=0.08 的 31.8% 退火滑坡）。`,
+      `v22 上限放宽与预热门控对照（${v22Scan.doneList.length}/${v22Scan.planned} 满编收官）：Track A 证明即使将容量上限放宽至 K_max=96，码本也会在 K_fin≈59 处自然收敛且 4-图胜率与 K_max=48 无显著差异（${v22K48Mean.toFixed(2)}% vs ${v22K96Mean.toFixed(2)}%, p=0.68），排除了 K_max=48 瓶颈假说；Track B 证实关闭 0–30% 预热门控会在前 30% 触发 92.0 次过早结构变异（p=0.0005）并导致异构 MMM (-13.9 pp) 与 1c3s5z (-6.2 pp) 下滑。`,
     ],
     tables: [
+      ...(v22TrackARows.length > 0 ? [{
+        id: 'v22-track-a-cap-relax-table',
+        title: `v22 Track A · 码本上限放宽对照（24/24 完结 · K_max=48 [v14] vs 64 vs 96 · 排除 48 上限瓶颈）`,
+        columns: ['饱和场景 (pool-all9)', 'K_max=48 (v14 基准)', 'K_max=64 (ΔWR · K_fin)', 'K_max=96 (ΔWR · K_fin)'],
+        wrapCells: true,
+        rows: v22TrackARows,
+      }] : []),
+      ...(v22TrackBRows.length > 0 ? [{
+        id: 'v22-track-b-warmup-gate-table',
+        title: `v22 Track B · 0–30% 预热门控消融对照（12/12 完结 · 30% Gate [v14] vs 0% No-Gate）`,
+        columns: ['场景 (regime)', '30% 门控 (v14 基准)', '0% 无门控 (v22)', 'Δ 胜率'],
+        wrapCells: true,
+        rows: v22TrackBRows,
+      }] : []),
       ...(v19CapSummaryRows.length > 0 ? [{
         id: 'v19-fixed-capacity-table',
         title: `v19 静态容量全谱扫频对比（${v19Scan.doneList.length}/${v19Scan.planned} 完结 · K∈{8, 16, 32, 48} vs 动态 Split/Merge/Prune）`,

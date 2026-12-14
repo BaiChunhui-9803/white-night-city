@@ -9,7 +9,7 @@ export const refreshServices = {
   'antigravity-skills': { title: 'Antigravity skill activity', seconds: 30, shortest: 30, enabled: true, scope: 'While the local preview or collector is running' },
   'experiment-servers': { title: 'Experiment server status', seconds: 3600, shortest: 3600, activeSeconds: 60, enabled: true,
     scope: 'Resources and queue · SSH snapshot' },
-  'experiment-recovery-probe': { title: 'Server fault recovery probe', seconds: 900, shortest: 300, enabled: true,
+  'experiment-recovery-probe': { title: 'Server fault recovery probe', seconds: 1800, shortest: 300, enabled: true,
     scope: 'Excluded servers · Layer-1 light check → Layer-2 card read → auto-restore' },
 } as const;
 

@@ -249,8 +249,9 @@ export function saveSkippedServerIds(
 }
 
 /**
- * Dynamic health tracking: record a healthy observation for an active server
- * (clears consecutive failure streak).
+ * Dynamic health tracking: record a healthy observation for a server
+ * (clears consecutive failure streak and auto-heals stale 'auto-fault' exclusions
+ * caused by brief concurrent network blips, while strictly preserving 'manual' exclusions).
  */
 export function recordServerHealthy(serverId: string): ExperimentServerFilterState {
   const id = normalizeServerId(serverId);
@@ -258,9 +259,13 @@ export function recordServerHealthy(serverId: string): ExperimentServerFilterSta
   const current = readServerFilter();
   const prev = current.health[id];
   const nowIso = new Date().toISOString();
+  const isSkipped = current.skippedServers.includes(id);
+  const shouldAutoHeal = isSkipped && prev?.excludeSource === 'auto-fault';
+
   // Avoid unnecessary disk churn if already clean and recently updated
   if (
-    prev
+    !shouldAutoHeal
+    && prev
     && prev.state === 'active'
     && prev.consecutiveFailures === 0
     && prev.lastSuccessAt
@@ -269,21 +274,28 @@ export function recordServerHealthy(serverId: string): ExperimentServerFilterSta
     return current;
   }
   const skippedSet = new Set(current.skippedServers);
+  const nextReasons = { ...current.reasons };
+  if (shouldAutoHeal) {
+    skippedSet.delete(id);
+    delete nextReasons[id];
+  }
+  const stillSkipped = skippedSet.has(id);
   const nextHealth: Record<string, ServerHealthRecord> = {
     ...current.health,
     [id]: {
       ...(prev ?? { serverId: id, state: 'active', consecutiveFailures: 0, lastProbe: null }),
       serverId: id,
-      state: skippedSet.has(id) ? 'excluded' : 'active',
-      excludeSource: skippedSet.has(id) ? (prev?.excludeSource ?? 'manual') : undefined,
+      state: stillSkipped ? 'excluded' : 'active',
+      excludeSource: stillSkipped ? (prev?.excludeSource ?? 'manual') : undefined,
       consecutiveFailures: 0,
       lastSuccessAt: nowIso,
     },
   };
+  const skippedServers = [...skippedSet].sort();
   return writeFilterAtomic({
-    skippedServers: current.skippedServers,
-    reasons: current.reasons,
-    health: nextHealth,
+    skippedServers,
+    reasons: normalizeReasons(nextReasons, skippedSet),
+    health: normalizeHealth(nextHealth, skippedSet, nextReasons),
     updatedAt: nowIso,
   });
 }
@@ -293,17 +305,23 @@ export function recordServerHealthy(serverId: string): ExperimentServerFilterSta
  * Tracks consecutive probe/refresh failures on an active server.
  * Auto-excludes the server into skippedServers when a critical fault occurs
  * or consecutiveFailures reaches the threshold (default 2).
+ *
+ * When `minGapMs > 0` is supplied for non-critical transient errors, simultaneous
+ * failures arriving within the same burst window are coalesced into a single count
+ * so one brief campus network blip across parallel UI requests cannot trigger an
+ * immediate false-positive lockout.
  */
 export function recordServerFailure(
   serverId: string,
   reason: string,
-  options: { critical?: boolean; threshold?: number } = {},
-): { autoExcluded: boolean; consecutiveFailures: number; state: ExperimentServerFilterState } {
+  options: { critical?: boolean; threshold?: number; minGapMs?: number } = {},
+): { autoExcluded: boolean; consecutiveFailures: number; coalesced?: boolean; state: ExperimentServerFilterState } {
   const id = normalizeServerId(serverId);
   const current = readServerFilter();
   if (!id) return { autoExcluded: false, consecutiveFailures: 0, state: current };
 
   const threshold = Math.max(1, Math.round(options.threshold ?? DEFAULT_AUTO_EXCLUDE_THRESHOLD));
+  const minGapMs = Math.max(0, Math.round(options.minGapMs ?? 0));
   const cleanReason = (reason || '服务器探针失败').trim().slice(0, 220);
   const critical = options.critical ?? isCriticalFaultMessage(cleanReason);
   const prev = current.health[id] ?? {
@@ -315,8 +333,17 @@ export function recordServerFailure(
     lastSuccessAt: null,
     lastProbe: null,
   };
-  const nextFailures = prev.consecutiveFailures + 1;
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const prevFailMs = prev.lastFailureAt ? Date.parse(prev.lastFailureAt) : NaN;
+  const coalesced = !critical
+    && minGapMs > 0
+    && prev.consecutiveFailures >= 1
+    && Number.isFinite(prevFailMs)
+    && (nowMs - prevFailMs) >= 0
+    && (nowMs - prevFailMs) < minGapMs;
+
+  const nextFailures = coalesced ? prev.consecutiveFailures : prev.consecutiveFailures + 1;
   const alreadySkipped = current.skippedServers.includes(id);
   const shouldAutoExclude = !alreadySkipped && (critical || nextFailures >= threshold);
 
@@ -342,7 +369,7 @@ export function recordServerFailure(
           ? (prev.excludeSource ?? 'manual')
           : undefined,
       consecutiveFailures: nextFailures,
-      lastFailureAt: nowIso,
+      lastFailureAt: coalesced ? (prev.lastFailureAt ?? nowIso) : nowIso,
       lastFailureReason: cleanReason,
     },
   };
@@ -358,6 +385,7 @@ export function recordServerFailure(
   return {
     autoExcluded: shouldAutoExclude,
     consecutiveFailures: nextFailures,
+    ...(coalesced ? { coalesced: true } : {}),
     state: saved,
   };
 }

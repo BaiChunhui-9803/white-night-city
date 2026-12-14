@@ -315,7 +315,9 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
     sub: string;
     spark: string;
     verdict: ReturnType<typeof crowdingVerdict>;
+    relayCount: number;
   }
+  const allStandbyRelays = (telemetry?.relay_queue ?? []).filter((r) => r.state === 'standby');
   const railItems: RailItem[] = [];
   if (hasGpus) {
     const utilSeries = samples.map((s) => s.gpu_avg_util_pct);
@@ -326,9 +328,10 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
     railItems.push({
       id: 'overview',
       title: '集群总览',
-      sub: `算力 ${curUtil !== null ? `${Math.round(curUtil)}%` : '—'} · 拥挤 ${curCrowd !== null ? `${Math.round(curCrowd)}%` : '—'}`,
+      sub: `算力 ${curUtil !== null ? `${Math.round(curUtil)}%` : '—'} · 拥挤 ${curCrowd !== null ? `${Math.round(curCrowd)}%` : '—'}${allStandbyRelays.length ? ` · 接力×${allStandbyRelays.length}` : ''}`,
       spark: renderMiniSparkline(utilSeries, '#38c172', crowdSeries),
       verdict: v,
+      relayCount: allStandbyRelays.length,
     });
   }
   {
@@ -346,6 +349,7 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
         : `CPU ${latest?.cpu_util_pct != null ? `${Math.round(latest.cpu_util_pct)}%` : '—'} · 内存 ${curMem !== null ? `${Math.round(curMem)}%` : '—'}`,
       spark: renderMiniSparkline(cpuPSeries, '#4da3ff'),
       verdict: crowdingVerdict(curCpuP),
+      relayCount: 0,
     });
   }
   for (const gIdx of gpuIndices) {
@@ -357,12 +361,14 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
     const curFreeG = liveGpu ? (liveGpu.free_mib / 1024).toFixed(1) : latestGpu ? (latestGpu.free_mib / 1024).toFixed(1) : '?';
     const curCrowd = latestGpu?.crowding_pct ?? null;
     const v = crowdingVerdict(curCrowd);
+    const gRelays = (liveGpu?.relay_jobs ?? []).filter((r) => r.state === 'standby').length;
     railItems.push({
       id: `gpu:${gIdx}`,
       title: `GPU ${gIdx}`,
-      sub: `${curUtil !== null ? `${Math.round(curUtil)}%` : '—'} · 余 ${curFreeG}G`,
-      spark: renderMiniSparkline(utilVals, v.color, crowdVals),
+      sub: `${curUtil !== null ? `${Math.round(curUtil)}%` : '—'} · 余 ${curFreeG}G${gRelays > 0 ? ` · 接力×${gRelays}` : ''}`,
+      spark: renderMiniSparkline(utilVals, gRelays > 0 ? '#a87cff' : v.color, crowdVals),
       verdict: v,
+      relayCount: gRelays,
     });
   }
 
@@ -374,8 +380,8 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
   let thresholds: PerfThresholdLine[] = [];
   let statCells: { label: string; value: string; sub: string; accent?: string }[] = [];
 
-  const minFreeMib = policy?.min_gpu_free_mib ?? 5000;
-  const maxSharedUtil = policy?.max_gpu_util_pct ?? 75;
+  const minFreeMib = policy?.min_gpu_free_mib ?? 4096;
+  const maxSharedUtil = policy?.max_gpu_util_pct ?? 80;
   const maxCpuRatio = policy?.max_cpu_load_ratio ?? 1.75;
 
   if (channel === 'overview') {
@@ -463,13 +469,16 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
     ];
     thresholds = [
       { yPct: vramLimitPct, label: `显存保护线 (${vramLimitPct}%)`, color: '#e06b6b' },
-      { yPct: maxSharedUtil, label: `共享算力上限 (${maxSharedUtil}%)`, color: '#d9b563' },
+      { yPct: maxSharedUtil, label: `${policy?.util_window_minutes ?? 5}分钟准入线 (${maxSharedUtil}%)`, color: '#d9b563' },
     ];
+    const capPerGpu = policy?.max_workers_per_gpu ?? 8;
+    const max5m = liveGpu?.util_5m_max;
+    const gRelays = (liveGpu?.relay_jobs ?? []).filter((r) => r.state === 'standby');
     statCells = [
-      { label: '当前算力', value: fmtPct(liveGpu?.util_pct ?? latestGpu?.util_pct), sub: `窗均值 ${fmtPct(avgOf(utilVals))} · 峰值 ${fmtPct(maxOf(utilVals))}`, accent: '#38c172' },
+      { label: '当前算力', value: fmtPct(liveGpu?.util_pct ?? latestGpu?.util_pct), sub: max5m != null ? `近${policy?.util_window_minutes ?? 5}分峰值 ${max5m}% / ${maxSharedUtil}%` : `窗均值 ${fmtPct(avgOf(utilVals))} · 峰值 ${fmtPct(maxOf(utilVals))}`, accent: max5m != null && max5m < maxSharedUtil ? '#38c172' : '#d9b563' },
       { label: '显存占用', value: fmtPct(latestGpu?.vram_pct ?? (liveGpu ? (liveGpu.used_mib / liveGpu.total_mib) * 100 : null)), sub: liveGpu ? `余 ${(liveGpu.free_mib / 1024).toFixed(1)} / ${(liveGpu.total_mib / 1024).toFixed(1)} GiB` : '—', accent: '#4da3ff' },
       { label: '单卡拥挤度', value: fmtPct(currentCrowding), sub: `窗均值 ${fmtPct(avgOf(crowdVals))} · 峰值 ${fmtPct(maxOf(crowdVals))}`, accent: crowdingVerdict(currentCrowding).color },
-      { label: '进程竞争', value: `本人 ${liveGpu?.self_procs ?? latestGpu?.self_procs ?? 0} / 他 ${liveGpu?.other_procs ?? latestGpu?.other_procs ?? 0}`, sub: liveGpu?.other_users.length ? `他用户：${liveGpu.other_users.slice(0, 2).join(', ')}` : '无他用户竞争' },
+      { label: '进程 / 上限', value: `本人 ${liveGpu?.self_procs ?? latestGpu?.self_procs ?? 0}/${capPerGpu} · 他 ${liveGpu?.other_procs ?? latestGpu?.other_procs ?? 0}`, sub: gRelays.length > 0 ? `接力预发待命 ${gRelays.length} 路 (0 算力)` : (liveGpu?.other_users.length ? `他用户：${liveGpu.other_users.slice(0, 2).join(', ')}` : '本人独享 · 支持接力预发'), accent: gRelays.length > 0 ? '#c3a4ff' : undefined },
     ];
   }
 
@@ -502,6 +511,11 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
   const coldCount = samples.filter((s) => s.source === 'cold').length;
   const hotCount = samples.length - coldCount;
   const agencyHref = '/' + sceneHash(agencyScene);
+  const channelRelays = channel === 'overview'
+    ? allStandbyRelays
+    : channel.startsWith('gpu:')
+      ? allStandbyRelays.filter((r) => Number(r.gpu_index) === Number(channel.slice(4)))
+      : [];
 
   return `
     <details class="perf-monitor" id="perf-monitor-panel" ${open ? 'open' : ''}>
@@ -510,6 +524,7 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
           <strong>性能趋势监视器（利用率 &amp; 拥挤度）</strong>
           <span class="perf-verdict-pill" data-tone="${verdict.tone}">${verdict.label}${currentCrowding !== null ? ` · ${currentCrowding.toFixed(0)}%` : ''}</span>
           <span class="perf-verdict-pill" data-tone="${rollingGuard.tone}" title="${esc(rollingGuard.reason)}">动态守卫：${esc(rollingGuard.label)}</span>
+          ${allStandbyRelays.length > 0 ? `<span class="perf-verdict-pill" data-tone="relay">接力预发：${allStandbyRelays.length} 路待命（0 算力）</span>` : ''}
         </div>
         <span class="perf-cadence-note">
           ${autoOn ? `热频 ${esc(refreshLabel(hotSec))}（页面开启） · 冷频 ${esc(refreshLabel(coldSec))}（后台留档）` : '自动采样已关闭（仅手动采样）'} · 样本 ${samples.length} 点（热 ${hotCount} / 冷 ${coldCount}）
@@ -519,12 +534,14 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
       <div class="perf-layout">
         <aside class="perf-rail" aria-label="选择性能曲线设备">
           ${railItems.map((item) => `
-            <button type="button" class="perf-rail-item" data-perf-channel="${esc(item.id)}" aria-current="${String(channel === item.id)}">
+            <button type="button" class="perf-rail-item" data-perf-channel="${esc(item.id)}" data-relay="${String(item.relayCount > 0)}" aria-current="${String(channel === item.id)}">
               <div class="perf-rail-spark">${item.spark}</div>
               <div class="perf-rail-meta">
                 <div class="perf-rail-top">
                   <strong>${esc(item.title)}</strong>
-                  <i class="perf-rail-dot" data-tone="${item.verdict.tone}" title="拥挤等级：${esc(item.verdict.label)}">${item.verdict.short}</i>
+                  ${item.relayCount > 0
+                    ? `<i class="perf-rail-dot" data-tone="relay" title="已有 ${item.relayCount} 路接力预发任务待命（0 算力占位）">接力${item.relayCount}</i>`
+                    : `<i class="perf-rail-dot" data-tone="${item.verdict.tone}" title="拥挤等级：${esc(item.verdict.label)}">${item.verdict.short}</i>`}
                 </div>
                 <small>${esc(item.sub)}</small>
               </div>
@@ -563,6 +580,22 @@ export function renderPerfMonitorSection(input: PerfMonitorRenderInput): string 
           <div class="perf-svg-wrap">
             ${chart.svg}
           </div>
+
+          ${channelRelays.length > 0 ? `
+            <div class="perf-relay-box" role="status">
+              <div class="perf-relay-head">
+                <strong>接力预派发待命队列（${channelRelays.length} 路 · 0 算力 / 0 显存占位）</strong>
+                <small>单人独享卡当前进程完结后立即自动接棒启动</small>
+              </div>
+              <ul class="perf-relay-list">
+                ${channelRelays.map((r) => `
+                  <li class="perf-relay-item">
+                    <span class="tele-relay-pill">GPU ${r.gpu_index} · ${r.source === 'auto' ? '自动接力' : '手动预发'}</span>
+                    <strong>${esc(r.batch_id.split('_')[0])} / ${esc(r.arm_key)}</strong>
+                    <small>${esc(r.note)}</small>
+                  </li>`).join('')}
+              </ul>
+            </div>` : ''}
 
           <div class="perf-stats-row">
             ${statCells.map((c) => `

@@ -98,9 +98,10 @@ try {
   assert.deepEqual([...net].sort(), ['calendar', 'catalogue', 'commits', 'training']);
   assert.equal(agencyControls().length, 9);
   assert.ok(agencyControls().every(({ lastRun }) => lastRun?.outcome === 'success'));
+  assert.equal(refreshControl('experiment-recovery-probe').seconds, 1800);
+  assert.equal(saveRefreshControl('experiment-recovery-probe', true, 900), true);
   assert.equal(refreshControl('experiment-recovery-probe').seconds, 900);
   assert.equal(saveRefreshControl('experiment-recovery-probe', true, 1800), true);
-  assert.equal(refreshControl('experiment-recovery-probe').seconds, 1800);
   assert.equal(saveRefreshControl('experiment-recovery-probe', true, 60), false);
   assert.ok(readRefreshSnapshot('github-calendar', 'BaiChunhui-9803').days[today]);
   assert.equal(readRefreshSnapshot('github-commits', slug.toLowerCase()).commits.length, 1);

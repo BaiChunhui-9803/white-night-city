@@ -24,7 +24,7 @@ export interface Room {
   slug: string;
   title: string;
   description: string;
-  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'authorization' | 'biweekly' | 'module-catalog' | 'network' | 'camera' | 'companion' | 'experiment-console' | 'roadmaps' | 'report-builder' | 'draft-workbench' | 'polish-workbench' | 'reserved';
+  kind: 'record' | 'timeline' | 'skills' | 'agency' | 'authorization' | 'biweekly' | 'module-catalog' | 'network' | 'camera' | 'mail-bridge' | 'companion' | 'experiment-console' | 'roadmaps' | 'report-builder' | 'draft-workbench' | 'polish-workbench' | 'reserved';
   entries: TimelineEntry[];
   stage: ConstructionStage;
 }
@@ -48,6 +48,7 @@ export interface ScenePath {
   room?: string;
 }
 
+export const mailBridgeScene = { building: 'about', floor: 'records', room: 'mailbox' } as const;
 export const networkScene = { building: 'creations', floor: 'network', room: 'monitor' } as const;
 export const cameraScene = { building: 'creations', floor: 'network', room: 'camera' } as const;
 export const agencyScene = { building: 'creations', floor: 'services', room: 'agency' } as const;
@@ -60,7 +61,11 @@ export const roadmapScene = { building: 'writing', floor: 'planning', room: 'roa
 export const reportBuilderScene = { ...roadmapScene, room: 'reports' } as const;
 export const draftWorkbenchScene = { building: 'writing', floor: 'polishing', room: 'drafting' } as const;
 export const polishWorkbenchScene = { building: 'writing', floor: 'polishing', room: 'workbench' } as const;
-export const entryScene = (building: PlaceId): ScenePath => building === companionScene.building ? companionScene : { building };
+export const entryScene = (building: PlaceId): ScenePath => building === companionScene.building
+  ? companionScene
+  : building === mailBridgeScene.building
+    ? mailBridgeScene
+    : { building };
 export const sceneHash = (path: ScenePath) => '#' + [buildingSlug(path.building), path.floor, path.room].filter(Boolean).join('/');
 
 export function parseSceneHash(hash: string): ScenePath | null {
@@ -68,6 +73,7 @@ export function parseSceneHash(hash: string): ScenePath | null {
   const building = buildingIdForSlug(slug);
   if (!building || extra !== undefined || (!floor && room)) return null;
   if (!floor) return entryScene(building);
+  if (building === mailBridgeScene.building && !room && (floor === 'mail' || floor === mailBridgeScene.room)) return mailBridgeScene;
   if (building === networkScene.building && (floor === 'records' || floor === networkScene.floor)) {
     if (!room) return { building, floor: networkScene.floor };
     if (room === 'archive' || room === 'network' || room === networkScene.room) return networkScene;

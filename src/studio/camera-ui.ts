@@ -379,7 +379,10 @@ export function mountCameraService(root: HTMLElement): () => void {
       statusLabel.textContent = '后台自动唤醒中…';
     } else if (runtime.state === 'missing') {
       statusBadge.dataset.tone = 'error';
-      statusLabel.textContent = '未检测到 Yawcam Ai';
+      statusLabel.textContent = 'Yawcam Ai 安装不完整';
+    } else if (runtime.lastError) {
+      statusBadge.dataset.tone = 'error';
+      statusLabel.textContent = 'Yawcam Ai 启动失败';
     } else {
       statusBadge.dataset.tone = 'muted';
       statusLabel.textContent = runtime.manuallyStopped ? '已手动暂停' : '后台待唤醒';
@@ -461,9 +464,10 @@ export function mountCameraService(root: HTMLElement): () => void {
     });
     head.append(resumeBtn);
     panel.append(head);
-    panel.append(element('p', 'cam-message', install.ready
-      ? '提示：可在「服务管理 · 扫码与直通」开启「Windows 登录自动后台常驻」，重启电脑后无需打开本页也能一直在后台保持运行与录像。'
-      : `请前往「服务管理 · 扫码与直通」检查 Yawcam Ai 安装目录（当前：${install.installDir}）。`));
+    const issue = install.installationError ?? runtime.lastError;
+    const detail = element('p', 'cam-message', issue ?? '可在「服务管理」查看自动启动设置。');
+    if (issue) detail.dataset.tone = 'error';
+    panel.append(detail);
     mainBody.append(panel);
   }
 
@@ -733,12 +737,13 @@ export function mountCameraService(root: HTMLElement): () => void {
     dGrid.append(winCard, wncCard);
     daemonCard.append(dGrid);
 
-    const fb = element('p', 'cam-message', feedbackText || (runtime.state === 'running'
+    const issue = install.installationError ?? (runtime.state === 'stopped' ? runtime.lastError : null);
+    const fb = element('p', 'cam-message', issue || feedbackText || (runtime.state === 'running'
       ? `Yawcam Ai 正在后台持续运行于 http://127.0.0.1:${runtime.port}${runtime.pid ? ` (PID ${runtime.pid})` : ''}；若需后台自动录像，请在「实时监控画面 → Settings → Devices → Lab308」中开启 Detector 或将 Recorder 设为 Continuous。`
       : '服务配置已就绪。'));
     fb.setAttribute('data-cam-feedback', '1');
     fb.setAttribute('role', 'status');
-    fb.dataset.tone = feedbackTone;
+    fb.dataset.tone = issue ? 'error' : feedbackTone;
     daemonCard.append(fb);
 
     if (showSettings) {

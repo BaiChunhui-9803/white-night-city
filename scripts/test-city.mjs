@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { places } from '../src/data/world.ts';
 import { buildingSlug } from '../src/data/building-addresses.ts';
-import { agencyScene, authorizationScene, cameraScene, draftWorkbenchScene, networkScene, panelScene, parseSceneHash, polishWorkbenchScene, roadmapScene, sceneHash } from '../src/data/interiors.ts';
+import { agencyScene, authorizationScene, cameraScene, draftWorkbenchScene, mailBridgeScene, networkScene, panelScene, parseSceneHash, polishWorkbenchScene, roadmapScene, sceneHash } from '../src/data/interiors.ts';
 import { canWalk, nearestWalkable, streetEntrance, streetSites, streetSpawn, walkRoute } from '../src/lib/street-map.ts';
 import { RecordStore } from '../src/scripts/record-store.ts';
 
@@ -16,6 +16,11 @@ for (const place of places) {
 }
 assert.deepEqual(parseSceneHash('#projects/records/panel/'), panelScene);
 assert.equal(sceneHash(panelScene), '#laboratory/records/archive');
+assert.deepEqual(parseSceneHash('#observer'), mailBridgeScene);
+assert.deepEqual(parseSceneHash('#observer/mail'), mailBridgeScene);
+assert.deepEqual(parseSceneHash('#observer/mailbox'), mailBridgeScene);
+assert.deepEqual(parseSceneHash('#observer/records/mailbox'), mailBridgeScene);
+assert.equal(sceneHash(mailBridgeScene), '#observer/records/mailbox');
 assert.deepEqual(parseSceneHash('#creations/skills/agency'), agencyScene);
 assert.equal(sceneHash(agencyScene), '#studio/services/agency');
 assert.deepEqual(parseSceneHash('#studio/services/authorization'), authorizationScene);

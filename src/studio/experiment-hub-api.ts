@@ -2,20 +2,27 @@ import type { APIContext, APIRoute } from 'astro';
 import { buildExperimentHub, normalizeHubProjectId } from './experiment-hub';
 import {
   compilePolishLocalPdf,
+  computeSkillAnalytics,
   createPolishProject,
   ingestPolishAnnotations,
   ingestPolishSlots,
   ingestPolishVariant,
   listPolishProjects,
   loadPolishWorkbench,
+  normalizePolishDocType,
   normalizeWorkbenchStage,
   promoteDraftToPolish,
   readPolishOutputFile,
   readPolishPlatformCatalog,
+  readPolishProjectAsset,
   restorePolishRevision,
+  runWritingSkillScout,
   savePolishSelections,
   syncPolishFromLocalTex,
+  togglePolishSkillVote,
+  updateDiscoveredSkillStatus,
   updatePolishProjectAttachments,
+  updatePolishProjectDocType,
 } from './report-polish-store';
 
 export const prerender = false;
@@ -69,6 +76,33 @@ export const GET: APIRoute = async (context) => {
       return json({ error: error instanceof Error ? error.message : 'Could not read platform resources.' }, 500);
     }
   }
+  if (action === 'polish-skill-analytics') {
+    try {
+      const pid = context.url.searchParams.get('project');
+      return json(computeSkillAnalytics(pid));
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'Could not compute skill analytics.' }, 500);
+    }
+  }
+  if (action === 'polish-asset') {
+    try {
+      const pid = context.url.searchParams.get('project') ?? '';
+      const relPath = context.url.searchParams.get('path') ?? '';
+      const asset = readPolishProjectAsset(pid, relPath);
+      if (!asset) return json({ error: 'Asset file not found.' }, 404);
+      return new Response(new Uint8Array(asset.bytes), {
+        status: 200,
+        headers: {
+          'Content-Type': asset.contentType,
+          'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(asset.filename)}`,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'Could not read project asset.' }, 400);
+    }
+  }
   if (action === 'polish-file') {
     try {
       const pid = context.url.searchParams.get('project') ?? '';
@@ -110,6 +144,7 @@ export const POST: APIRoute = async (context) => {
       const payload = createPolishProject({
         id: typeof body.id === 'string' ? body.id : undefined,
         stage: normalizeWorkbenchStage(body.stage),
+        doc_type: normalizePolishDocType(body.doc_type) ?? undefined,
         title: typeof body.title === 'string' ? body.title : undefined,
         description: typeof body.description === 'string' ? body.description : undefined,
         report_dir: typeof body.report_dir === 'string' ? body.report_dir : undefined,
@@ -117,6 +152,26 @@ export const POST: APIRoute = async (context) => {
         attachments: body.attachments,
       });
       return json({ ok: true, payload });
+    }
+    if (action === 'update-doc-type') {
+      const payload = updatePolishProjectDocType(projectId ?? '', body.docType ?? body.doc_type);
+      return json({ ok: true, payload });
+    }
+    if (action === 'toggle-skill-vote') {
+      const slotId = typeof body.slotId === 'string' ? body.slotId : '';
+      const skillId = typeof body.skillId === 'string' ? body.skillId : '';
+      const res = togglePolishSkillVote(projectId ?? '', slotId, skillId);
+      return json({ ok: true, ...res });
+    }
+    if (action === 'scout-writing-skills') {
+      const res = await runWritingSkillScout();
+      return json(res, res.ok ? 200 : 500);
+    }
+    if (action === 'update-discovered-skill') {
+      const itemId = typeof body.itemId === 'string' ? body.itemId : '';
+      const nextStatus = body.status === 'dismissed' ? 'dismissed' : 'pending';
+      const discovery = updateDiscoveredSkillStatus(itemId, nextStatus);
+      return json({ ok: true, discovery });
     }
     if (action === 'promote-to-polish') {
       const payload = promoteDraftToPolish(projectId ?? '', {
@@ -157,26 +212,70 @@ export const POST: APIRoute = async (context) => {
       return json({ ok: true, ...res });
     }
     if (action === 'save-draft') {
+      const baseUpdatedAt = body.baseUpdatedAt && typeof body.baseUpdatedAt === 'object' && !Array.isArray(body.baseUpdatedAt)
+        ? (body.baseUpdatedAt as Record<string, string | null>)
+        : undefined;
+      const forceOverwriteSlots = Array.isArray(body.forceOverwriteSlots)
+        ? (body.forceOverwriteSlots as string[]).filter((s) => typeof s === 'string')
+        : undefined;
       const res = savePolishSelections(
         (body.slots as Record<string, { selected_source?: string; custom_edited?: boolean; review_status?: string; final_tex?: string }>) ?? {},
         typeof body.revisionName === 'string' ? body.revisionName : undefined,
         false,
         projectId,
+        { baseUpdatedAt, forceOverwriteSlots },
       );
-      return json({ ok: true, ...res });
+      if (!res.ok) {
+        return json({
+          ok: false,
+          conflict: true,
+          error: `检测到另一窗口已修改段落（${res.conflicts.map((c) => c.slot_id).join(', ')}），已拦截覆盖并保留双方版本。`,
+          conflicts: res.conflicts,
+          payload: res.payload,
+        }, 409);
+      }
+      return json(res);
     }
     if (action === 'compile-pdf') {
       const slots = body.slots as Record<string, { selected_source?: string; custom_edited?: boolean; review_status?: string; final_tex?: string }> | undefined;
+      let savedSlotIds: string[] = [];
       if (slots && Object.keys(slots).length > 0) {
-        savePolishSelections(slots, typeof body.revisionName === 'string' ? body.revisionName : undefined, true, projectId);
+        const baseUpdatedAt = body.baseUpdatedAt && typeof body.baseUpdatedAt === 'object' && !Array.isArray(body.baseUpdatedAt)
+          ? (body.baseUpdatedAt as Record<string, string | null>)
+          : undefined;
+        const forceOverwriteSlots = Array.isArray(body.forceOverwriteSlots)
+          ? (body.forceOverwriteSlots as string[]).filter((s) => typeof s === 'string')
+          : undefined;
+        const saved = savePolishSelections(slots, typeof body.revisionName === 'string' ? body.revisionName : undefined, true, projectId, {
+          baseUpdatedAt,
+          forceOverwriteSlots,
+        });
+        if (!saved.ok) {
+          return json({
+            ok: false,
+            conflict: true,
+            error: `检测到另一窗口已修改段落（${saved.conflicts.map((c) => c.slot_id).join(', ')}），已拦截覆盖与编译，请先在差异面板决定保留版本。`,
+            conflicts: saved.conflicts,
+            payload: saved.payload,
+          }, 409);
+        }
+        savedSlotIds = saved.savedSlotIds;
       }
       const res = await compilePolishLocalPdf(projectId);
-      return json(res, res.ok ? 200 : 422);
+      return json({ ...res, savedSlotIds }, res.ok ? 200 : 422);
+    }
+    if (action === 'preview-revision') {
+      const id = Number(body.revisionId);
+      if (!Number.isFinite(id) || id <= 0) return json({ error: 'Invalid revisionId' }, 400);
+      const res = restorePolishRevision(id, projectId, { previewOnly: true });
+      return json(res);
     }
     if (action === 'restore-revision') {
       const id = Number(body.revisionId);
       if (!Number.isFinite(id) || id <= 0) return json({ error: 'Invalid revisionId' }, 400);
-      return json({ ok: true, payload: restorePolishRevision(id, projectId) });
+      const res = restorePolishRevision(id, projectId);
+      if (!res.ok) return json(res, 409);
+      return json(res);
     }
     if (action === 'sync-from-tex') {
       const res = syncPolishFromLocalTex(projectId);

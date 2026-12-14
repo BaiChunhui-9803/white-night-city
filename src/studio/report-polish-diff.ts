@@ -3,6 +3,50 @@
 // and each skill variant, runs localized LCS diff with phrase smoothing, and emits semantic
 // color-coded highlights (replace / insert / delete / full-sentence rewrite / original hotspots).
 
+export type PolishDocType = 'en-paper-main' | 'en-paper-exp' | 'zh-report' | 'zh-paper' | 'review-rebuttal';
+export type SkillUsageTier = 'primary' | 'keep' | 'explore' | 'replace';
+
+export const POLISH_DOC_TYPE_META: Record<PolishDocType, { label: string; shortLabel: string; hint: string; lang: 'en' | 'zh' | 'mixed' }> = {
+  'en-paper-main': {
+    label: '英文论文正文',
+    shortLabel: '英文论文正文',
+    hint: 'Abstract / Intro / Method / Related Work / Conclusion 等英文本体章节',
+    lang: 'en',
+  },
+  'en-paper-exp': {
+    label: '英文论文实验',
+    shortLabel: '英文论文实验',
+    hint: '实验结果、消融对比与逐图逐表分析段落',
+    lang: 'en',
+  },
+  'zh-report': {
+    label: '中文汇报与小结',
+    shortLabel: '中文汇报小结',
+    hint: '两周小结、阶段进展汇报与项目内部技术总结',
+    lang: 'zh',
+  },
+  'zh-paper': {
+    label: '中文论文与学位论文',
+    shortLabel: '中文/学位论文',
+    hint: '中文期刊稿、硕博学位论文、开题与答辩报告',
+    lang: 'zh',
+  },
+  'review-rebuttal': {
+    label: '审稿与 Rebuttal',
+    shortLabel: '审稿/Rebuttal',
+    hint: '同行评审意见拆解、Rebuttal 回应信与修改说明',
+    lang: 'mixed',
+  },
+};
+
+export const ALL_POLISH_DOC_TYPES: PolishDocType[] = [
+  'en-paper-main',
+  'en-paper-exp',
+  'zh-report',
+  'zh-paper',
+  'review-rebuttal',
+];
+
 export const REF_MAP: Record<string, string> = {
   'fig:arch': '1',
   'fig:six_scenes': '2',
@@ -220,7 +264,12 @@ function pushProseTokens(out: DisplayToken[], raw: string, style: TextStyle) {
   }
 }
 
-function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle = {}) {
+function parseLatexIntoTokens(
+  src: string,
+  out: DisplayToken[],
+  style: TextStyle = {},
+  refMap: Record<string, string> = REF_MAP,
+) {
   let i = 0;
   let buf = '';
   const flush = () => {
@@ -268,7 +317,7 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
               };
               inner = inner.slice(colorMatch[0].length);
             }
-            parseLatexIntoTokens(inner, out, nextStyle);
+            parseLatexIntoTokens(inner, out, nextStyle, refMap);
             i = grp.end;
             continue;
           }
@@ -277,7 +326,7 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
           const grp = readBalancedGroup(src, afterCmd);
           if (grp) {
             flush();
-            parseLatexIntoTokens(grp.content, out, { ...style, color: 'var(--pw-rev-blue, #3b82f6)' });
+            parseLatexIntoTokens(grp.content, out, { ...style, color: 'var(--pw-rev-blue, #3b82f6)' }, refMap);
             i = grp.end;
             continue;
           }
@@ -286,7 +335,7 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
           const grp = readBalancedGroup(src, afterCmd);
           if (grp) {
             flush();
-            parseLatexIntoTokens(grp.content, out, { ...style, color: 'var(--pw-warn, #ef4444)' });
+            parseLatexIntoTokens(grp.content, out, { ...style, color: 'var(--pw-warn, #ef4444)' }, refMap);
             i = grp.end;
             continue;
           }
@@ -305,7 +354,7 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
                   : cname === 'cRed' || cname === 'red'
                     ? 'var(--pw-warn, #ef4444)'
                     : style.color;
-              parseLatexIntoTokens(tGrp.content, out, { ...style, color: col });
+              parseLatexIntoTokens(tGrp.content, out, { ...style, color: col }, refMap);
               i = tGrp.end;
               continue;
             }
@@ -317,7 +366,7 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
             const second = readBalancedGroup(src, first.end);
             if (second) {
               flush();
-              parseLatexIntoTokens(first.content + second.content, out, style);
+              parseLatexIntoTokens(first.content + second.content, out, style, refMap);
               i = second.end;
               continue;
             }
@@ -328,11 +377,12 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
           if (grp) {
             flush();
             const clean = grp.content.trim();
-            const disp = cmd === 'cite' ? `[${clean}]` : `(${REF_MAP[clean] ?? clean})`;
+            const rawCmd = `\\${cmd}{${grp.content}}`;
+            const disp = cmd === 'cite' ? `[${clean}]` : `(${refMap[clean] ?? REF_MAP[clean] ?? clean})`;
             out.push({
               key: `${cmd}:${clean}`,
               text: disp,
-              html: wrapStyle(`<span class="pw-cite-chip">${escapeHtml(disp)}</span>`, style),
+              html: wrapStyle(`<span class="pw-cite-chip" data-tex="${escapeAttr(rawCmd)}" data-disp="${escapeAttr(disp)}">${escapeHtml(disp)}</span>`, style),
               isSpace: false,
               isPunct: false,
               isGlue: false,
@@ -345,11 +395,12 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
           const grp = readBalancedGroup(src, afterCmd);
           if (grp) {
             flush();
-            const clean = grp.content.replace(/\\%/g, '%').replace(/\\_/g, '_').replace(/\\#/g, '#');
+            const clean = grp.content.replace(/\\%/g, '%').replace(/\\_/g, '_').replace(/\\#/g, '#').replace(/~/g, ' ');
+            const rawCmd = `\\${cmd}{${grp.content}}`;
             out.push({
               key: `code:${clean}`,
               text: clean,
-              html: wrapStyle(`<code>${escapeHtml(clean)}</code>`, style),
+              html: wrapStyle(`<code data-tex="${escapeAttr(rawCmd)}" data-disp="${escapeAttr(clean)}">${escapeHtml(clean)}</code>`, style),
               isSpace: false,
               isPunct: false,
               isGlue: false,
@@ -362,11 +413,12 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
           const grp = readBalancedGroup(src, afterCmd);
           if (grp) {
             flush();
-            const val = REF_MAP[grp.content] ?? grp.content;
+            const val = refMap[grp.content] ?? REF_MAP[grp.content] ?? grp.content;
+            const rawCmd = `\\ref{${grp.content}}`;
             out.push({
               key: `ref:${val}`,
               text: val,
-              html: wrapStyle(escapeHtml(val), style),
+              html: wrapStyle(`<span data-tex="${escapeAttr(rawCmd)}" data-disp="${escapeAttr(val)}">${escapeHtml(val)}</span>`, style),
               isSpace: false,
               isPunct: false,
               isGlue: false,
@@ -393,6 +445,7 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
       if (end > i + 1) {
         flush();
         const inner = src.slice(i + 1, end);
+        const rawMath = `$${inner}$`;
         const symMap: Record<string, string> = {
           '\\times': '×',
           '\\to': '→',
@@ -406,7 +459,7 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
           out.push({
             key: sym,
             text: sym,
-            html: wrapStyle(escapeHtml(sym), style),
+            html: wrapStyle(`<span data-tex="${escapeAttr(rawMath)}" data-disp="${escapeAttr(sym)}">${escapeHtml(sym)}</span>`, style),
             isSpace: false,
             isPunct: true,
             isGlue: true,
@@ -414,27 +467,32 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
         } else {
           const formattedMath = inner
             .replace(/\\%/g, '%')
-            .replace(/\\text\{([^{}]*)\}/g, '$1')
-            .replace(/\\mathrm\{([^{}]*)\}/g, '$1')
-            .replace(/\\mathbf\{([^{}]*)\}/g, '$1')
+            .replace(/\{,\}/g, ',')
+            .replace(/\\(?:text|mathrm|mathbf|mathcal)\{([^{}]*)\}/g, '$1')
             .replace(/\\tilde\{([^{}]*)\}/g, '$1̃')
+            .replace(/\\pm\b/g, '±')
+            .replace(/\\mp\b/g, '∓')
+            .replace(/\\nabla\b/g, '∇')
             .replace(/\\to\b/g, '→')
             .replace(/\\mapsto\b/g, '↦')
             .replace(/\\cup\b/g, '∪')
             .replace(/\\in\b/g, '∈')
             .replace(/\\le\b/g, '≤')
             .replace(/\\ge\b/g, '≥')
+            .replace(/\\gg\b/g, '≫')
             .replace(/\\equiv\b/g, '≡')
             .replace(/\\approx\b/g, '≈')
             .replace(/\\times\b/g, '×')
             .replace(/\\cdot\b/g, '·')
             .replace(/\^\\circ/g, '°')
             .replace(/\\,/g, ' ')
-            .replace(/\\!/g, '');
+            .replace(/\\!/g, '')
+            .replace(/_\{([^{}]+)\}/g, '_$1')
+            .replace(/\^\{([^{}]+)\}/g, '^$1');
           out.push({
             key: `math:${formattedMath}`,
             text: formattedMath,
-            html: wrapStyle(`<code>${escapeHtml(formattedMath)}</code>`, style),
+            html: wrapStyle(`<code data-tex="${escapeAttr(rawMath)}" data-disp="${escapeAttr(formattedMath)}">${escapeHtml(formattedMath)}</code>`, style),
             isSpace: false,
             isPunct: false,
             isGlue: false,
@@ -451,9 +509,10 @@ function parseLatexIntoTokens(src: string, out: DisplayToken[], style: TextStyle
   flush();
 }
 
-export function tokenizeLatexForDisplay(tex: string): DisplayToken[] {
+export function tokenizeLatexForDisplay(tex: string, refMapOverride?: Record<string, string>): DisplayToken[] {
   const tokens: DisplayToken[] = [];
-  parseLatexIntoTokens(tex ?? '', tokens);
+  const merged = refMapOverride ? { ...REF_MAP, ...refMapOverride } : REF_MAP;
+  parseLatexIntoTokens(tex ?? '', tokens, {}, merged);
   while (tokens.length > 0 && tokens[0].isSpace) tokens.shift();
   while (tokens.length > 0 && tokens[tokens.length - 1].isSpace) tokens.pop();
   return tokens;
@@ -761,8 +820,12 @@ function sentenceBadge(indices: number[], showBadges: boolean): string {
   return `<span class="pw-sent-num" aria-hidden="true">${label}${suffix}</span>`;
 }
 
-export function buildSlotMultiSkillDiff(originalTex: string, variants: VariantDiffInput[]): SlotDiffBundle {
-  const origTokens = tokenizeLatexForDisplay(originalTex);
+export function buildSlotMultiSkillDiff(
+  originalTex: string,
+  variants: VariantDiffInput[],
+  refMapOverride?: Record<string, string>,
+): SlotDiffBundle {
+  const origTokens = tokenizeLatexForDisplay(originalTex, refMapOverride);
   const origSents = splitSentences(origTokens);
   const showBadges = origSents.length >= 2;
 
@@ -777,7 +840,7 @@ export function buildSlotMultiSkillDiff(originalTex: string, variants: VariantDi
       stats[variant.id] = { replaces: 0, inserts: 0, deletes: 0, rewrites: 0 };
       continue;
     }
-    const varTokens = tokenizeLatexForDisplay(variant.tex);
+    const varTokens = tokenizeLatexForDisplay(variant.tex, refMapOverride);
     const varSents = splitSentences(varTokens);
     const aligned = alignSentences(origSents, varSents);
 
@@ -937,8 +1000,12 @@ function normalizeMatchText(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-export function renderKeywordHighlightsHtml(tex: string, highlights: KeywordHighlightSpec[]): string {
-  const tokens = tokenizeLatexForDisplay(tex);
+function renderSingleParaKeywordHighlightsHtml(
+  tex: string,
+  highlights: KeywordHighlightSpec[],
+  refMapOverride?: Record<string, string>,
+): string {
+  const tokens = tokenizeLatexForDisplay(tex, refMapOverride);
   if (tokens.length === 0) return '';
   if (!highlights || highlights.length === 0) {
     return tokens.map((t) => t.html).join('');
@@ -1033,4 +1100,117 @@ export function renderKeywordHighlightsHtml(tex: string, highlights: KeywordHigh
     }
   }
   return out.join('');
+}
+
+export function renderKeywordHighlightsHtml(
+  tex: string,
+  highlights: KeywordHighlightSpec[],
+  refMapOverride?: Record<string, string>,
+): string {
+  const norm = (tex ?? '').replace(/\r\n/g, '\n').trim();
+  if (!norm) return '';
+  if (norm.includes('\n\n')) {
+    return norm
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => `<p class="pw-para">${renderSingleParaKeywordHighlightsHtml(p, highlights, refMapOverride)}</p>`)
+      .join('');
+  }
+  return renderSingleParaKeywordHighlightsHtml(norm, highlights, refMapOverride);
+}
+
+const SENTENCE_ABBREV_RE = /\b(?:fig|figs|eq|eqs|sec|secs|tab|table|tables|al|vs|e\.g|i\.e|eg|ie|cf|wrt|no|vol|dr|prof|etc|st)$/i;
+const SENTENCE_INITIAL_RE = /\b[A-Z]$/;
+
+function unwrapOuterMacro(tex: string, cmd: string): string {
+  const s = (tex ?? '').trim();
+  const needle = `\\${cmd}{`;
+  if (!s.startsWith(needle) || !s.endsWith('}')) return s;
+  let depth = 0;
+  for (let i = needle.length - 1; i < s.length; i++) {
+    if (s[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (s[i] === '{') depth++;
+    else if (s[i] === '}') {
+      depth--;
+      if (depth === 0) {
+        return i === s.length - 1 ? s.slice(needle.length, i).trim() : s;
+      }
+    }
+  }
+  return s;
+}
+
+export function splitLatexSentences(tex: string): string[] {
+  const body = unwrapOuterMacro(tex, 'rev');
+  if (!body) return [];
+  const sentences: string[] = [];
+  let start = 0;
+  let inMath = false;
+  let braceDepth = 0;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '$') {
+      inMath = !inMath;
+      continue;
+    }
+    if (inMath) continue;
+    if (ch === '{') {
+      braceDepth++;
+      continue;
+    }
+    if (ch === '}') {
+      if (braceDepth > 0) braceDepth--;
+      continue;
+    }
+    if (braceDepth !== 0) continue;
+
+    if (ch === '。' || ch === '！' || ch === '？') {
+      let end = i + 1;
+      while (end < body.length && /[”’"')\]]/.test(body[end])) end++;
+      const piece = body.slice(start, end).trim();
+      if (piece) sentences.push(piece);
+      start = end;
+      while (start < body.length && /\s/.test(body[start])) start++;
+      i = start - 1;
+      continue;
+    }
+
+    if (ch === '.' || ch === '?' || ch === '!') {
+      let end = i + 1;
+      while (end < body.length && /["'”’)\]]/.test(body[end])) end++;
+      const next = body[end] ?? '';
+      const afterDot = body[i + 1] ?? '';
+      const prevChar = i > 0 ? body[i - 1] : '';
+      if (ch === '.') {
+        if (afterDot === '.' || prevChar === '.') continue;
+        if (afterDot === '~' || (afterDot === '\\' && body[i + 2] === ' ')) continue;
+        if (/\d/.test(prevChar) && /\d/.test(afterDot)) continue;
+        if (next && !/\s/.test(next)) continue;
+        const prefix = body.slice(Math.max(start, i - 18), i);
+        if (SENTENCE_ABBREV_RE.test(prefix) || SENTENCE_INITIAL_RE.test(prefix)) continue;
+        // Disambiguate "pp." (pages: "pp. 12--14") vs percentage points ("$10.1$~pp. Conversely, ...")
+        if (/\bpp$/i.test(prefix) && /^\s*(?:\d|[ivxlcdm]+\b|[A-Z]\d)/i.test(body.slice(end))) {
+          if (/^\s*(?:\d|[ivxlcdm]+\b|[A-Z]\d)/.test(body.slice(end))) continue;
+        }
+      } else if (next && !/\s/.test(next)) {
+        continue;
+      }
+      const piece = body.slice(start, end).trim();
+      if (piece) sentences.push(piece);
+      start = end;
+      while (start < body.length && /\s/.test(body[start])) start++;
+      i = start - 1;
+    }
+  }
+  const tail = body.slice(start).trim();
+  if (tail) sentences.push(tail);
+  return sentences.length > 0 ? sentences : [body];
 }

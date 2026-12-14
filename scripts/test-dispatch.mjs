@@ -277,7 +277,7 @@ try {
     WHERE workspace = 'agency';
     DELETE FROM floors WHERE building_id = 'creations' AND slug = 'services';
     UPDATE floors SET slug = 'records', title = 'Personal projects' WHERE building_id = 'creations' AND slug = 'network';
-    DELETE FROM rooms WHERE workspace = 'camera';
+    DELETE FROM rooms WHERE workspace IN ('camera', 'mail-bridge');
     UPDATE rooms SET slug = 'archive', title = 'Personal creations', workspace = NULL WHERE workspace = 'network';
     DELETE FROM rooms WHERE workspace IN ('companion', 'experiment-console');
     DELETE FROM buildings WHERE id = 'writing';
@@ -287,6 +287,8 @@ try {
   const moved = city.prepare("SELECT r.id, f.slug FROM rooms r JOIN floors f ON f.id = r.floor_id WHERE r.workspace = 'agency'").get();
   assert.equal(moved.id, agencyId, 'The upgrade preserves the existing Agency room.');
   assert.equal(moved.slug, 'services');
+  assert.equal(city.prepare("SELECT COUNT(*) AS n FROM rooms WHERE workspace = 'mail-bridge' AND slug = 'mailbox'").get().n,
+    1, 'An upgrade from v5 adds the collaboration room once.');
 } finally { city.close(); }
 
 const attendanceKeys = ['WNC_ATTENDANCE_TOKEN', 'WNC_ATTENDANCE_SECRET'];

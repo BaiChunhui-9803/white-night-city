@@ -1,6 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { companionRewards, defaultCompanionName, type CompanionSource, type CompanionState, type Growth, type GrowthEvent } from '../data/companion.ts';
-import { portalDay, type Dates } from '../data/dispatch.ts';
+import {
+  companionRewards,
+  defaultCompanionName,
+  defaultPetConfig,
+  validatePetConfig,
+  type CompanionSource,
+  type CompanionState,
+  type Growth,
+  type GrowthEvent,
+  type PetConfig,
+} from '../data/companion.ts';
+import { portalDay, type AgendaItem, type Dates } from '../data/dispatch.ts';
 
 export interface CompletedPlan { id: number | bigint; day: string; important: number; urgent: number; }
 
@@ -67,6 +77,70 @@ export function companionGrowthIn(db: DatabaseSync, dates: Dates) {
     .get(dates.from, dates.to) as unknown as Growth;
 }
 
+export function readPetConfig(db: DatabaseSync): PetConfig {
+  try {
+    const row = db.prepare('SELECT config_json FROM companion_settings WHERE id = 1').get() as { config_json?: string } | undefined;
+    if (!row?.config_json) return { ...defaultPetConfig, lines: [...defaultPetConfig.lines], reminder: { ...defaultPetConfig.reminder }, customAssets: { ...defaultPetConfig.customAssets } };
+    return validatePetConfig(JSON.parse(row.config_json));
+  } catch {
+    return validatePetConfig(defaultPetConfig);
+  }
+}
+
+export function savePetConfig(db: DatabaseSync, patch: unknown): PetConfig {
+  const current = readPetConfig(db);
+  const patchObj = patch && typeof patch === 'object' ? (patch as Record<string, unknown>) : {};
+  const merged = validatePetConfig(
+    {
+      ...current,
+      ...patchObj,
+      reminder: {
+        ...current.reminder,
+        ...(patchObj.reminder && typeof patchObj.reminder === 'object' ? (patchObj.reminder as Record<string, unknown>) : {}),
+      },
+      customAssets: {
+        ...current.customAssets,
+        ...(patchObj.customAssets && typeof patchObj.customAssets === 'object' ? (patchObj.customAssets as Record<string, unknown>) : {}),
+      },
+    },
+    current,
+  );
+  db.prepare(`INSERT INTO companion_settings (id, config_json) VALUES (1, ?)
+    ON CONFLICT(id) DO UPDATE SET config_json = excluded.config_json`).run(JSON.stringify(merged));
+  return merged;
+}
+
+export function readPendingAgenda(db: DatabaseSync): AgendaItem[] {
+  const rows = db.prepare(`
+    SELECT id, title, day, start_time AS start, end_time AS end, notes, important, urgent, done
+    FROM agenda_items
+    WHERE removed = 0 AND done = 0
+    ORDER BY urgent DESC, important DESC, CASE WHEN day = '' THEN '9999-99-99' ELSE day END ASC, start_time ASC, id ASC
+    LIMIT 24
+  `).all() as Array<{
+    id: number;
+    title: string;
+    day: string;
+    start: string;
+    end: string;
+    notes: string;
+    important: number;
+    urgent: number;
+    done: number;
+  }>;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    title: String(row.title),
+    day: String(row.day ?? ''),
+    start: String(row.start ?? ''),
+    end: String(row.end ?? ''),
+    notes: String(row.notes ?? ''),
+    important: row.important === 1,
+    urgent: row.urgent === 1,
+    done: row.done === 1,
+  }));
+}
+
 export function readCompanion(db: DatabaseSync, now = Date.now()): CompanionState {
   const today = portalDay(new Date(now));
   const profile = db.prepare('SELECT name FROM companion_profile WHERE id = 1').get();
@@ -78,5 +152,15 @@ export function readCompanion(db: DatabaseSync, now = Date.now()): CompanionStat
     FROM companion_growth g LEFT JOIN agenda_items a ON g.source = 'plan' AND a.id = CAST(g.source_key AS INTEGER)
     ORDER BY g.earned_ms DESC, g.id DESC LIMIT 8
   `).all() as unknown as GrowthEvent[];
-  return { name: String(profile?.name ?? defaultCompanionName), today, visited, totals, todayGrowth, plans: plansOn(db, today), events };
+  return {
+    name: String(profile?.name ?? defaultCompanionName),
+    today,
+    visited,
+    totals,
+    todayGrowth,
+    plans: plansOn(db, today),
+    events,
+    pendingAgenda: readPendingAgenda(db),
+    petConfig: readPetConfig(db),
+  };
 }

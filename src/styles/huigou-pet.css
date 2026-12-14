@@ -1,0 +1,280 @@
+/* Floating Huigou Desktop Pet & Shared Alpha-WebM Stage */
+
+.huigou-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  background: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+
+.huigou-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 0.26s ease;
+  pointer-events: none;
+  background: transparent;
+}
+
+.huigou-media[data-active='true'] {
+  opacity: 1;
+}
+
+/* Gentle breathing animation only when falling back to static transparent image */
+.huigou-stage[data-mode='static'] .huigou-static-img[data-active='true'] {
+  animation: huigou-float 3.4s ease-in-out infinite;
+}
+
+.huigou-stage[data-mode='static'][data-state='working'] .huigou-static-img[data-active='true'],
+.huigou-stage[data-mode='static'][data-state='making'] .huigou-static-img[data-active='true'] {
+  animation: huigou-bob 0.9s ease-in-out infinite;
+}
+
+.huigou-stage[data-mode='static'][data-state='celebrate'] .huigou-static-img[data-active='true'] {
+  animation: huigou-hop 0.65s ease-in-out infinite;
+}
+
+@keyframes huigou-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes huigou-bob {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-3px) scale(1.02); }
+}
+
+@keyframes huigou-hop {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-9px) scale(1.04); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .huigou-media {
+    transition: none;
+  }
+  .huigou-stage[data-mode] .huigou-static-img[data-active='true'] {
+    animation: none;
+  }
+}
+
+/* Global Floating Widget */
+.huigou-pet-root {
+  --pet-size: 156px;
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 44;
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.huigou-pet-root[hidden] {
+  display: none;
+}
+
+.huigou-pet-actor-wrap {
+  position: relative;
+  width: var(--pet-size);
+  height: var(--pet-size);
+  pointer-events: auto;
+}
+
+.huigou-pet-trigger {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  border-radius: 12px;
+}
+
+.huigou-pet-trigger:focus-visible {
+  outline: 2px solid #9dd2c0;
+  outline-offset: 2px;
+}
+
+.huigou-pet-controls {
+  position: absolute;
+  top: -8px;
+  right: 0;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  pointer-events: none;
+}
+
+.huigou-pet-actor-wrap:is(:hover, :focus-within) .huigou-pet-controls,
+.huigou-pet-root[data-has-reminder='true'] .huigou-pet-controls {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.huigou-pet-ctrl-btn {
+  position: relative;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid #486b72;
+  background: rgba(11, 22, 28, 0.94);
+  color: #e3f1ed;
+  font: 11px/1 var(--font-button);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(3, 9, 14, 0.5);
+}
+
+.huigou-pet-ctrl-btn:is(:hover, :focus-visible) {
+  border-color: #9dd2c0;
+  background: #173038;
+  color: #f4fbf8;
+}
+
+.huigou-pet-badge {
+  margin-left: 4px;
+  padding: 1px 4px;
+  background: #d99f45;
+  color: #0b1419;
+  font: 600 9.5px/1.2 var(--font-label);
+  border-radius: 2px;
+}
+
+/* Speech & Agenda Reminder Bubble */
+.huigou-pet-bubble {
+  width: min(312px, calc(100vw - 36px));
+  padding: 10px 12px;
+  border: 1px solid #486b72;
+  background: rgba(12, 24, 30, 0.96);
+  backdrop-filter: blur(8px);
+  color: #e5f1ed;
+  box-shadow: 0 12px 28px rgba(2, 8, 14, 0.62);
+  pointer-events: auto;
+  display: grid;
+  gap: 7px;
+  animation: huigou-bubble-in 0.2s ease-out;
+}
+
+.huigou-pet-bubble[hidden] {
+  display: none;
+}
+
+.huigou-pet-bubble[data-kind='reminder'] {
+  border-color: #c59b57;
+  box-shadow: 0 14px 32px rgba(2, 8, 14, 0.68), 0 0 0 1px rgba(197, 155, 87, 0.22);
+}
+
+@keyframes huigou-bubble-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.huigou-pet-bubble-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.huigou-pet-bubble-tag {
+  padding: 2px 6px;
+  border: 1px solid #3f6066;
+  background: #112229;
+  color: #9dd2c0;
+  font: 10px/1.3 var(--font-label);
+}
+
+.huigou-pet-bubble[data-urgency='overdue'] .huigou-pet-bubble-tag {
+  border-color: #b45a52;
+  background: #2c1718;
+  color: #f4b7ae;
+}
+
+.huigou-pet-bubble[data-urgency='today'] .huigou-pet-bubble-tag {
+  border-color: #b78d4a;
+  background: #282012;
+  color: #f2d599;
+}
+
+.huigou-pet-bubble-close {
+  border: 0;
+  background: transparent;
+  color: #94adb0;
+  font: 13px/1 var(--font-button);
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.huigou-pet-bubble-close:hover {
+  color: #f2f8f5;
+}
+
+.huigou-pet-bubble-text {
+  margin: 0;
+  color: #e3efea;
+  font: 12px/1.55 var(--font-feedback);
+  overflow-wrap: anywhere;
+}
+
+.huigou-pet-bubble-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.huigou-pet-act {
+  border: 1px solid #44646b;
+  background: #14262d;
+  color: #dfeee9;
+  padding: 4px 8px;
+  font: 10.5px/1.3 var(--font-button);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.huigou-pet-act:hover:not(:disabled) {
+  border-color: #8cc2b5;
+  background: #1c343d;
+}
+
+.huigou-pet-act-primary {
+  border-color: #5b8e7e;
+  background: #18362e;
+  color: #e5f7ef;
+}
+
+.huigou-pet-act-primary:hover:not(:disabled) {
+  border-color: #93cfbd;
+  background: #224a40;
+}
+
+@media (max-width: 640px) {
+  .huigou-pet-root {
+    --pet-size: 112px;
+    right: 12px;
+    bottom: 12px;
+  }
+  .huigou-pet-controls {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}

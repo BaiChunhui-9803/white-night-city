@@ -16,7 +16,7 @@ import {
   readSkippedServerIds,
   recordRecoveryProbeResult,
 } from './experiment-server-filter.ts';
-import { noteRefresh } from './refresh-control.ts';
+import { noteRefresh, refreshControl, watchBackgroundRefresh } from './refresh-control.ts';
 
 export interface ProbeCommandResult {
   ok: boolean;
@@ -327,6 +327,7 @@ export async function runTwoLayerRecoveryProbe(
  * 'experiment-recovery-probe' timer for all currently excluded servers.
  */
 export async function probeExcludedServersScheduled(options: {
+  trigger?: 'manual' | 'scheduled';
   runner?: ProbeCommandRunner;
   onRestored?: (serverIds: string[]) => Promise<unknown> | unknown;
 } = {}): Promise<{
@@ -335,6 +336,7 @@ export async function probeExcludedServersScheduled(options: {
   stillExcluded: string[];
   reports: ServerRecoveryProbeReport[];
 }> {
+  const trigger = options.trigger ?? 'scheduled';
   const skippedIds = readSkippedServerIds();
   const configs = experimentConsoleConfigs().filter((cfg) => skippedIds.includes(cfg.id));
   if (!configs.length) {
@@ -349,7 +351,7 @@ export async function probeExcludedServersScheduled(options: {
   // Probe sequentially so faulted servers receive minimal small-scale load
   for (const cfg of configs) {
     const rep = await runTwoLayerRecoveryProbe(cfg.id, {
-      trigger: 'scheduled',
+      trigger,
       config: cfg,
       runner: options.runner,
       persist: true,
@@ -374,4 +376,108 @@ export async function probeExcludedServersScheduled(options: {
       : 'failed';
   noteRefresh('experiment-recovery-probe', outcome);
   return { probed: configs.length, restored, stillExcluded, reports };
+}
+
+interface RecoveryWatcherHandle {
+  version: number;
+  startedAt: number;
+  lastTickAt: number | null;
+  stop: () => void;
+  onRestored?: (serverIds: string[]) => Promise<unknown> | unknown;
+  onError?: () => void;
+}
+
+const WATCHER_GLOBAL_KEY = '__wncExperimentRecoveryProbeWatcher';
+const WATCHER_VERSION = 2;
+
+function getWatcherHandle(): RecoveryWatcherHandle | undefined {
+  return (globalThis as Record<string, unknown>)[WATCHER_GLOBAL_KEY] as RecoveryWatcherHandle | undefined;
+}
+
+function setWatcherHandle(handle: RecoveryWatcherHandle | undefined): void {
+  if (handle) (globalThis as Record<string, unknown>)[WATCHER_GLOBAL_KEY] = handle;
+  else delete (globalThis as Record<string, unknown>)[WATCHER_GLOBAL_KEY];
+}
+
+/**
+ * Self-healing, HMR-safe singleton watcher for long-running automatic two-layer recovery.
+ * Anchored on globalThis so even long-lived dev servers that hot-reload SSR routes
+ * without restarting astro:server:setup always keep the periodic recovery guard alive.
+ */
+export function ensureRecoveryProbeWatcher(options: {
+  onRestored?: (serverIds: string[]) => Promise<unknown> | unknown;
+  onError?: () => void;
+  keepAlive?: boolean;
+} = {}): () => void {
+  const existing = getWatcherHandle();
+  if (existing && existing.version === WATCHER_VERSION) {
+    if (options.onRestored) existing.onRestored = options.onRestored;
+    if (options.onError) existing.onError = options.onError;
+    return () => stopRecoveryProbeWatcher();
+  }
+  if (existing) {
+    try { existing.stop(); } catch { /* ignore stale stop error */ }
+    setWatcherHandle(undefined);
+  }
+
+  const handle: RecoveryWatcherHandle = {
+    version: WATCHER_VERSION,
+    startedAt: Date.now(),
+    lastTickAt: null,
+    stop: () => {},
+    onRestored: options.onRestored,
+    onError: options.onError,
+  };
+  handle.stop = watchBackgroundRefresh(
+    'experiment-recovery-probe',
+    async () => {
+      handle.lastTickAt = Date.now();
+      await probeExcludedServersScheduled({
+        trigger: 'scheduled',
+        onRestored: (ids) => handle.onRestored?.(ids),
+      });
+    },
+    {
+      keepAlive: options.keepAlive,
+      onError: () => handle.onError?.(),
+    },
+  );
+  setWatcherHandle(handle);
+  return () => stopRecoveryProbeWatcher();
+}
+
+export function stopRecoveryProbeWatcher(): void {
+  const existing = getWatcherHandle();
+  if (!existing) return;
+  try { existing.stop(); } catch { /* ignore stop error */ }
+  setWatcherHandle(undefined);
+}
+
+export function recoveryProbeRuntimeStatus(): {
+  watcherActive: boolean;
+  startedAt: number | null;
+  lastTickAt: number | null;
+  nextCheckAt: number | null;
+} {
+  const handle = getWatcherHandle();
+  const policy = refreshControl('experiment-recovery-probe');
+  const watcherActive = Boolean(handle && handle.version === WATCHER_VERSION);
+  if (!policy.enabled) {
+    return {
+      watcherActive,
+      startedAt: handle?.startedAt ?? null,
+      lastTickAt: handle?.lastTickAt ?? null,
+      nextCheckAt: null,
+    };
+  }
+  const anchor = Math.max(policy.lastRun?.at ?? 0, handle?.lastTickAt ?? 0);
+  const nextCheckAt = anchor > 0
+    ? anchor + policy.seconds * 1000
+    : Date.now() + 15_000;
+  return {
+    watcherActive,
+    startedAt: handle?.startedAt ?? null,
+    lastTickAt: handle?.lastTickAt ?? null,
+    nextCheckAt,
+  };
 }

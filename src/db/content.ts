@@ -4,13 +4,13 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dispatch, laboratoryPlaceholder, manuscript, places, type CityPlace } from '../data/world.ts';
 import { researchProjects } from '../data/research-projects.ts';
-import { authorizationScene, cameraScene, companionScene, constructionLabels, draftWorkbenchScene, MAX_BASEMENT_FLOORS, moduleCatalogScene, networkScene, parseSceneHash, polishWorkbenchScene, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
+import { authorizationScene, cameraScene, companionScene, constructionLabels, draftWorkbenchScene, mailBridgeScene, MAX_BASEMENT_FLOORS, moduleCatalogScene, networkScene, parseSceneHash, polishWorkbenchScene, reportBuilderScene, roadmapScene, sceneHash, type CityRecord, type Floor, type Room, type TimelineEntry } from '../data/interiors.ts';
 import { schema } from './schema.ts';
 
 export const contentDirectory = () => resolve(process.env.WNC_CONTENT_DIR ?? 'local-content');
 const mediaDirectory = () => join(contentDirectory(), 'photos');
 const mediaName = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
-const citySchemaVersion = 27;
+const citySchemaVersion = 28;
 
 type RoomSeed = Omit<Room, 'entries' | 'stage'>;
 type FloorSeed = Omit<Floor, 'rooms' | 'stage'> & { rooms: RoomSeed[] };
@@ -610,6 +610,56 @@ function mergeDraftingAndPolishingFloor(db: DatabaseSync) {
     .run(buildingId, buildingId, JSON.stringify(manuscript.cards), buildingId);
 }
 
+function addObserverMailBridgeRoom(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE rooms_v28 (
+      id INTEGER PRIMARY KEY,
+      floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'timeline')),
+      workspace TEXT CHECK (workspace IN ('skills', 'agency', 'authorization', 'panels', 'companion', 'biweekly', 'experiment-console', 'roadmaps', 'module-catalog', 'report-builder', 'draft-workbench', 'polish-workbench', 'network', 'camera', 'mail-bridge')),
+      stage TEXT NOT NULL DEFAULT 'planned' CHECK (stage IN ('planned', 'construction', 'complete')),
+      UNIQUE (floor_id, slug), UNIQUE (floor_id, position)
+    ) STRICT;
+    INSERT INTO rooms_v28 SELECT id, floor_id, slug, position, title, description, kind, workspace, stage FROM rooms;
+    DROP TABLE rooms;
+    ALTER TABLE rooms_v28 RENAME TO rooms;
+  `);
+
+  const buildingId = mailBridgeScene.building;
+  const floorTitle = 'Mail & profile';
+  const floorDescription = 'Send 163 emails with automatic Antigravity folder filing, inspect cloud headers read-only, and audit remote reply session routing.';
+  const roomTitle = 'Mail Bridge';
+  const roomDescription = 'Send self-to-self 163 emails with automatic Antigravity filing, inspect cloud folder headers without changing unread flags, track Message-ID ↔ session bindings, and audit remote reply dispatches.';
+
+  const floor = db.prepare('SELECT id FROM floors WHERE building_id = ? AND slug = ?')
+    .get(buildingId, mailBridgeScene.floor) as { id?: number } | undefined;
+
+  if (typeof floor?.id === 'number') {
+    db.prepare(`UPDATE floors SET title = ?, description = ?, stage = 'construction' WHERE id = ?`)
+      .run(floorTitle, floorDescription, floor.id);
+
+    const existing = db.prepare('SELECT id FROM rooms WHERE floor_id = ? AND slug = ?')
+      .get(floor.id, mailBridgeScene.room) as { id?: number } | undefined;
+
+    if (typeof existing?.id === 'number') {
+      db.prepare(`UPDATE rooms SET title = ?, description = ?, workspace = 'mail-bridge', stage = 'construction' WHERE id = ?`)
+        .run(roomTitle, roomDescription, existing.id);
+    } else {
+      db.prepare(`INSERT OR IGNORE INTO rooms (floor_id, slug, position, title, description, kind, workspace, stage)
+        SELECT ?, ?, COALESCE(MAX(position), -1) + 1, ?, ?, 'record', 'mail-bridge', 'construction'
+        FROM rooms WHERE floor_id = ?`)
+        .run(floor.id, mailBridgeScene.room, roomTitle, roomDescription, floor.id);
+    }
+  }
+
+  const observer = places.find((item) => item.id === buildingId);
+  if (observer) {
+    db.prepare(`UPDATE buildings SET category = ?, label = ?, summary = ?, introduction = ?, cards = ?, stage = 'construction' WHERE id = ?`)
+      .run(observer.category, observer.english, observer.summary, observer.introduction, JSON.stringify(observer.cards), observer.id);
+  }
+}
+
 function database() {
   const directory = contentDirectory();
   mkdirSync(directory, { recursive: true });
@@ -655,6 +705,7 @@ function database() {
       if (version < 24) addStudioCameraRoomAndRenameNetworkFloor(db);
       if (version < 26) addDraftWorkbenchFloor(db);
       if (version < 27) mergeDraftingAndPolishingFloor(db);
+      if (version < 28) addObserverMailBridgeRoom(db);
       if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The city migration would break an existing room reference.');
       db.exec(`PRAGMA user_version = ${citySchemaVersion}`);
       db.exec('COMMIT; PRAGMA foreign_keys = ON');

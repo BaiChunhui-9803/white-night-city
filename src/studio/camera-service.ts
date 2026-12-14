@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, openSync, readFileSync, readSync, closeSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { homedir, networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
@@ -37,6 +38,7 @@ const LOGON_REG_PATH = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run
 const LOGON_REG_NAME = 'YawcamAiBackground';
 
 let lastLaunchRequestedAt = 0;
+let launchFailure: { installDir: string; message: string; at: number } | null = null;
 let lastAutoEnsureAt = 0;
 let manuallyStopped = false;
 let cachedHardware: {
@@ -186,6 +188,15 @@ export function parseYawcamConfigPort(configContent: string): number | null {
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null;
 }
 
+function usableFile(path: string): boolean {
+  try {
+    const file = statSync(path);
+    return file.isFile() && file.size > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function inspectYawcamInstall(installDir: string, dataDir = resolveYawcamDataDir()): YawcamInstallStatus {
   const resolvedDir = resolve(installDir || DEFAULT_YAWCAM_DIR);
   const dirExists = existsSync(resolvedDir);
@@ -198,10 +209,20 @@ export function inspectYawcamInstall(installDir: string, dataDir = resolveYawcam
   const serviceInstallBatPath = join(resolvedDir, 'service', 'service-install.bat');
   const changePortBatPath = join(resolvedDir, 'script', 'change-port-number.bat');
 
-  const jarExists = dirExists && existsSync(jarPath);
-  const javaExists = dirExists && existsSync(javaPath);
-  const javawExists = dirExists && existsSync(javawPath);
+  const jarExists = dirExists && usableFile(jarPath);
+  const javaExists = dirExists && usableFile(javaPath);
+  const javawExists = dirExists && usableFile(javawPath);
   const serviceScriptsExist = dirExists && existsSync(serviceInstallBatPath);
+  // A partial JRE can still contain the executable and DLLs that Windows had locked.
+  const runtimeFiles = ['jre/lib/jvm.cfg', 'jre/lib/modules', 'jre/bin/server/jvm.dll', 'jre/bin/java.dll', 'jre/bin/jli.dll'];
+  const missing = runtimeFiles.filter((file) => !usableFile(join(resolvedDir, file)));
+  if (!javawExists && !javaExists) missing.push('jre/bin/java.exe 或 javaw.exe');
+  let installationError: string | null = null;
+  if (!dirExists || !jarExists) {
+    installationError = `在 ${resolvedDir} 找不到有效的 yawcam-ai.jar，请检查安装目录。`;
+  } else if (missing.length) {
+    installationError = `Yawcam Ai 的 Java 运行环境缺少或无法读取 ${missing.join('、')}。请从同版本 Windows 安装包恢复完整的 jre 目录。`;
+  }
 
   let version: string | null = null;
   if (dirExists && existsSync(versionPath)) {
@@ -233,7 +254,8 @@ export function inspectYawcamInstall(installDir: string, dataDir = resolveYawcam
     javaExists,
     javawExists,
     serviceScriptsExist,
-    ready: dirExists && jarExists && (javawExists || javaExists),
+    ready: !installationError,
+    installationError,
     version,
     dataDir,
     dataInitialized,
@@ -641,9 +663,7 @@ export async function setWindowsLogonAutostart(enabled: boolean): Promise<{ ok: 
   }
   const settings = readStoredCameraSettings();
   const install = inspectYawcamInstall(settings.installDir);
-  if (enabled && !install.ready) {
-    throw new CameraInputError(`未在 ${install.installDir} 找到完整的 Yawcam Ai 程序，无法设置开机自启。`, 400);
-  }
+  if (enabled && install.installationError) throw new CameraInputError(install.installationError);
 
   const vbsPath = join(install.dataDir, 'yawcam-autostart.vbs');
   if (enabled) {
@@ -702,9 +722,7 @@ export async function setWindowsLogonAutostart(enabled: boolean): Promise<{ ok: 
 export async function startYawcamService(): Promise<{ ok: boolean; alreadyRunning: boolean; pid: number | null; message: string }> {
   const settings = readStoredCameraSettings();
   const install = inspectYawcamInstall(settings.installDir);
-  if (!install.ready) {
-    throw new CameraInputError(`未在 ${install.installDir} 找到完整的 Yawcam Ai 程序（需要 yawcam-ai.jar 与 jre\\bin\\javaw.exe）。`, 400);
-  }
+  if (install.installationError) throw new CameraInputError(install.installationError);
 
   manuallyStopped = false;
   const effectivePort = install.configPort ?? settings.port;
@@ -733,6 +751,18 @@ export async function startYawcamService(): Promise<{ ok: boolean; alreadyRunnin
     : join(install.installDir, 'jre', 'bin', 'java.exe');
   const springConfigLocation = `optional:file:${install.dataDir.replace(/\\/g, '/')}/application-config.yml`;
 
+  if (install.javaExists) {
+    try {
+      await execFileAsync(join(install.installDir, 'jre', 'bin', 'java.exe'), ['--version'], {
+        cwd: install.installDir, windowsHide: true, timeout: 8000,
+      });
+    } catch {
+      const message = 'Yawcam Ai 自带的 Java 无法启动，请从同版本 Windows 安装包恢复完整的 jre 目录。';
+      launchFailure = { installDir: install.installDir, message, at: Date.now() };
+      throw new CameraInputError(message, 500);
+    }
+  }
+
   const child = spawn(
     javaBin,
     [
@@ -750,9 +780,26 @@ export async function startYawcamService(): Promise<{ ok: boolean; alreadyRunnin
       stdio: 'ignore',
     },
   );
+  try {
+    await once(child, 'spawn');
+  } catch {
+    const message = 'Windows 无法启动 Yawcam Ai，请检查 Java 程序和安装目录的访问权限。';
+    launchFailure = { installDir: install.installDir, message, at: Date.now() };
+    throw new CameraInputError(message, 500);
+  }
   child.unref();
-
-  lastLaunchRequestedAt = Date.now();
+  launchFailure = null;
+  const requestedAt = Date.now();
+  lastLaunchRequestedAt = requestedAt;
+  child.once('exit', (code) => {
+    if (cachedProcess?.pid === child.pid) cachedProcess = null;
+    if (manuallyStopped || lastLaunchRequestedAt !== requestedAt) return;
+    lastLaunchRequestedAt = 0;
+    if (Date.now() - requestedAt < 90_000) {
+      const message = `Yawcam Ai 在启动时退出（退出码 ${code ?? '未知'}），请查看 ${install.logFilePath}。`;
+      launchFailure = { installDir: install.installDir, message, at: Date.now() };
+    }
+  });
   cachedProcess = { at: Date.now(), pid: child.pid ?? null, memoryBytes: null, startedAt: new Date().toISOString() };
   writeStoredCameraSettings({ ...settings, lastActionAt: lastLaunchRequestedAt });
 
@@ -817,7 +864,19 @@ export async function stopYawcamService(): Promise<{ ok: boolean; stoppedPids: n
   }
 
   try {
-    process.kill(procRes.pid);
+    if (process.platform === 'win32') {
+      // Tree-kill ensures wedged child ffmpeg grabbers holding the USB camera are released cleanly too.
+      try {
+        await execFileAsync('taskkill.exe', ['/PID', String(procRes.pid), '/T', '/F'], {
+          timeout: 8000,
+          windowsHide: true,
+        });
+      } catch {
+        process.kill(procRes.pid);
+      }
+    } else {
+      process.kill(procRes.pid);
+    }
   } catch (err) {
     throw new CameraInputError(`无法停止 Yawcam Ai 进程 (PID ${procRes.pid})：${err instanceof Error ? err.message : '未知错误'}`, 500);
   }
@@ -829,6 +888,8 @@ export async function stopYawcamService(): Promise<{ ok: boolean; stoppedPids: n
 }
 
 export async function restartYawcamService(): Promise<{ ok: boolean; pid: number | null; message: string }> {
+  const install = inspectYawcamInstall(readStoredCameraSettings().installDir);
+  if (install.installationError) throw new CameraInputError(install.installationError);
   await stopYawcamService();
   // Wait briefly for port & lock release (up to 4s)
   const deadline = Date.now() + 4000;
@@ -864,11 +925,12 @@ export async function buildCameraServiceSnapshot(options: { forceProbe?: boolean
     }
   }
 
+  if (httpProbe.reachable || manuallyStopped || launchFailure?.installDir !== install.installDir) launchFailure = null;
   let state: CameraServiceState = 'stopped';
-  if (!install.ready) {
-    state = 'missing';
-  } else if (httpProbe.reachable) {
+  if (httpProbe.reachable) {
     state = 'running';
+  } else if (!install.ready) {
+    state = 'missing';
   } else if (procProbe.pid !== null || (Date.now() - lastLaunchRequestedAt < 90_000 && lastLaunchRequestedAt > 0)) {
     state = 'starting';
   } else {
@@ -881,6 +943,7 @@ export async function buildCameraServiceSnapshot(options: { forceProbe?: boolean
     && settings.autoStart
     && !manuallyStopped
     && install.ready
+    && (!launchFailure || Date.now() - launchFailure.at >= 60_000)
     && process.env.WNC_DISABLE_CAMERA_PROBE !== '1'
     && process.platform === 'win32'
   ) {
@@ -904,7 +967,7 @@ export async function buildCameraServiceSnapshot(options: { forceProbe?: boolean
     windowsServiceStatus: hwProbe.svcStatus,
     windowsLogonAutostart: hwProbe.logonAutostart,
     manuallyStopped,
-    lastError: state === 'stopped' ? null : httpProbe.error,
+    lastError: install.installationError ?? launchFailure?.message ?? (state === 'stopped' ? null : httpProbe.error),
   };
 
   const { endpoints, ignoredVirtualInterfaces } = classifyNetworkEndpoints(

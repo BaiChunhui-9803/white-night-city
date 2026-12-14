@@ -38,7 +38,16 @@ import {
   serverHealthRecord,
   serverSkipReason,
 } from './experiment-server-filter.ts';
-import { runTwoLayerRecoveryProbe } from './experiment-recovery-probe.ts';
+import {
+  probeServerLiveTelemetry,
+  readV15DispatchPolicy,
+  syncCpuBatchFromServer,
+} from './experiment-distributed-store.ts';
+import {
+  probeExcludedServersScheduled,
+  recoveryProbeRuntimeStatus,
+  runTwoLayerRecoveryProbe,
+} from './experiment-recovery-probe.ts';
 
 const service = 'experiment-servers';
 const { activeSeconds } = refreshServices[service];
@@ -208,14 +217,14 @@ async function loadServer(config: ExperimentServerConfig, refresh: boolean, sour
       } else {
         const faultMsg = snapshot.issue
           || (gpuMissingCards ? 'GPU 节点未读取到可用显卡（第二层读卡异常）' : '服务器状态采样离线');
-        recordServerFailure(config.id, faultMsg, { critical: criticalIssue || gpuMissingCards });
+        recordServerFailure(config.id, faultMsg, { critical: criticalIssue || gpuMissingCards, minGapMs: 15_000 });
       }
     }
     return serverView(config, snapshot);
   } catch (error) {
     const issue = error instanceof ExperimentConsoleError ? error.message : 'The server check failed.';
     if (refresh) {
-      recordServerFailure(config.id, issue, { critical: isCriticalFaultMessage(issue) });
+      recordServerFailure(config.id, issue, { critical: isCriticalFaultMessage(issue), minGapMs: 15_000 });
     }
     if (saved) {
       const snapshot = stale(saved, 'offline', issue);
@@ -441,6 +450,7 @@ export async function readExperimentBoard(mode: RefreshMode = 'saved', serverId?
   const servers = current.map((server) => ({ ...decorate(server, requests), refresh: settings.get(server.id) }));
   const global = refreshControl(service);
   const recoveryPolicy = refreshControl('experiment-recovery-probe');
+  const recoveryRuntime = recoveryProbeRuntimeStatus();
   const { groups, groupMembership } = readExperimentGroups();
   const ids = groups.flatMap(({ conversationId }) => conversationId ? [conversationId] : []);
   const savedConversations = new Map(codexExperimentConversations(ids).map((item) => [item.id, item]));
@@ -448,7 +458,13 @@ export async function readExperimentBoard(mode: RefreshMode = 'saved', serverId?
   const localTitles = missingTitles ? readTaskIndex().titles : null;
   const antigravityTitles = missingTitles ? readAntigravityIndex().titles : null;
   const board: ExperimentBoard = { configured: servers.length > 0, servers, skippedServers, requests, projects: experimentProjects(),
-    recoveryProbe: { enabled: recoveryPolicy.enabled, seconds: recoveryPolicy.seconds, lastRun: recoveryPolicy.lastRun },
+    recoveryProbe: {
+      enabled: recoveryPolicy.enabled,
+      seconds: recoveryPolicy.seconds,
+      lastRun: recoveryPolicy.lastRun,
+      watcherActive: recoveryRuntime.watcherActive,
+      nextCheckAt: recoveryRuntime.nextCheckAt,
+    },
     taskTypes: experimentTaskTypes(servers), snapshot: servers[0]?.snapshot ?? null, serverOrder: configuredDispatchOrder(),
     passwordStorage: experimentPasswordSupported, openSshIdentities: localExperimentIdentities(),
     groups: groups.map((group) => {
@@ -600,13 +616,66 @@ export async function restoreExperiment(id: string, serverId?: string) {
   return { id: record.id };
 }
 
+const SYNCABLE_RECOVERY_BATCHES = new Set([
+  'v29_ab_no_engage_full19',
+  'v28_scheme2_pk',
+  'v27_v23r_anneal_tail',
+  'v26_baselines_fair_parity',
+  'v25_dyim_targeted_scale',
+  'v24_dyim_extra3seeds',
+  'v23_underbudget_resume_3x',
+  'v23_underbudget_scratch_3x',
+  'v22_codebook_cap_and_gate',
+  'v21_locked_pk',
+  'v20_gentle_anneal',
+  'v19_fixed_capacity',
+  'v18_codebook_ops_ablation',
+  'v17_custom_formations',
+  'v16_pymarl_baselines',
+  'v15_anneal_eval',
+  'v14_dyim_v3',
+]);
+
+/**
+ * Full post-recovery wakeup whenever a fault-excluded server passes Layer 1 + Layer 2:
+ * 1. Refreshes Experiment Console snapshots & pending dispatch routing
+ * 2. Probes live GPU/CPU telemetry so performance history charts immediately resume
+ * 3. Triggers non-blocking sync of active + fallback distributed experiment batches
+ */
+export async function handleRestoredServers(ids: string[], source: PerfSampleSource = 'cold') {
+  if (!ids.length) return;
+  await refreshExperimentConsole(ids, source).catch(() => undefined);
+  await Promise.allSettled(
+    ids
+      .filter((id): id is 'gpu' | 'cpu' => id === 'gpu' || id === 'cpu')
+      .map((srv) => probeServerLiveTelemetry(srv, undefined, source)),
+  );
+  try {
+    const policy = readV15DispatchPolicy();
+    const batches = [policy.active_batch, ...(policy.fallback_batches ?? [])]
+      .filter((b): b is NonNullable<typeof b> => Boolean(b && SYNCABLE_RECOVERY_BATCHES.has(b)));
+    for (const batch of [...new Set(batches)]) {
+      void syncCpuBatchFromServer(batch as Parameters<typeof syncCpuBatchFromServer>[0]).catch(() => undefined);
+    }
+  } catch {
+    // Non-blocking distributed batch sync after recovery
+  }
+}
+
 export async function probeServerRecovery(serverId: string) {
   const config = configured(serverId);
   const report = await runTwoLayerRecoveryProbe(config.id, { trigger: 'manual', config });
   if (report.restored) {
-    await refreshExperimentConsole([config.id], 'manual').catch(() => undefined);
+    await handleRestoredServers([config.id], 'manual');
   }
   return report;
+}
+
+export async function probeAllExcludedServersRecovery() {
+  return probeExcludedServersScheduled({
+    trigger: 'manual',
+    onRestored: (ids) => handleRestoredServers(ids, 'manual'),
+  });
 }
 
 export async function linkExperiment(serverId: string, provider: string, id: string, project: ExperimentProject | null) {

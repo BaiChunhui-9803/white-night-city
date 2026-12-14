@@ -14,7 +14,7 @@ import type { GpuHoldRecord } from './experiment-distributed-store';
 import { jobTaskType, jobTitle, supportsTaskType } from '../data/experiment-task-types';
 import { experimentTimeline } from './experiment-timeline-ui';
 import { agencyScene, sceneHash } from '../data/interiors';
-import { refreshLabel, refreshServices } from '../data/refresh';
+import { refreshIntervals, refreshLabel, refreshServices } from '../data/refresh';
 import { element } from '../scripts/render-record';
 import { onRefreshSettingsChange } from './refresh-client';
 
@@ -624,6 +624,72 @@ export function mountExperimentConsole(room: HTMLElement) {
       if (board) renderCompactServers();
     }
   }
+  async function saveRecoveryProbeConfig(enabled: boolean, seconds: number) {
+    if (busy || lifetime.signal.aborted) return;
+    busy = true;
+    controls();
+    try {
+      const res = await request<{ ok: boolean; board?: ExperimentBoard }>({
+        action: 'recovery-probe-config',
+        enabled,
+        seconds,
+      });
+      if (lifetime.signal.aborted) return;
+      if (res.board) paint(res.board);
+      say(
+        enabled
+          ? `已开启长时间自动两层恢复检测：每 ${refreshLabel(seconds)} 自动检测被排除的 GPU/CPU 节点（L1 连通/系统 → L2 读卡），通过即自动恢复持续监测与同步。`
+          : '已暂停自动两层恢复检测（仍可手动勾选节点或点击「立即两层检测」恢复）。',
+      );
+    } catch (error) {
+      if (!lifetime.signal.aborted) say((error as Error).message, true);
+    } finally {
+      busy = false;
+      controls();
+      if (board) renderCompactServers();
+    }
+  }
+  async function probeAllExcludedNow() {
+    if (busy || lifetime.signal.aborted) return;
+    busy = true;
+    controls();
+    try {
+      say('正在对所有已排除节点执行两层恢复检测（L1 连通/系统 → L2 读卡/资源）…');
+      const res = await request<{
+        ok: boolean;
+        probed: number;
+        restored: string[];
+        stillExcluded: string[];
+        reports?: ServerRecoveryProbeReport[];
+        skippedServers?: string[];
+        board?: ExperimentBoard;
+      }>({ action: 'probe-recovery-all' });
+      if (lifetime.signal.aborted) return;
+      const skippedIds = res.skippedServers ?? [];
+      distributedBoard.syncSkippedServers(skippedIds);
+      if (res.board) paint(res.board);
+      if (res.probed === 0) {
+        say('当前没有被排除的服务器，全部节点均在正常持续监测中。');
+      } else if (res.restored.length === res.probed) {
+        say(`全部 ${res.restored.map((id) => id.toUpperCase()).join(' / ')} 两层恢复检测通过，已自动恢复持续监测与遥测同步！`);
+      } else if (res.restored.length > 0) {
+        say(`已恢复 ${res.restored.map((id) => id.toUpperCase()).join(' / ')}；${res.stillExcluded.map((id) => id.toUpperCase()).join(' / ')} 仍未通过两层检测，继续保持排除。`, true);
+      } else {
+        const firstMsg = res.reports?.[0]?.message;
+        say(firstMsg || `${res.stillExcluded.map((id) => id.toUpperCase()).join(' / ')} 两层恢复检测均未通过，继续保持排除。`, true);
+      }
+    } catch (error) {
+      if (!lifetime.signal.aborted) say((error as Error).message, true);
+    } finally {
+      busy = false;
+      controls();
+      if (board) renderCompactServers();
+    }
+  }
+  function formatClockHm(ms: number | null | undefined): string {
+    if (!ms || !Number.isFinite(ms)) return '—';
+    return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Shanghai' }).format(new Date(ms));
+  }
   function renderServerFilterBar() {
     if (!board || !board.servers.length) {
       serverFilterBar.replaceChildren();
@@ -658,14 +724,55 @@ export function mountExperimentConsole(room: HTMLElement) {
     const skippedList = board.servers.filter((s) => s.skipped).map((s) => s.device.toUpperCase());
     const activeList = board.servers.filter((s) => !s.skipped).map((s) => s.device.toUpperCase());
     const rp = board.recoveryProbe;
-    const probeBadge = element(
-      'span',
-      'experiment-recovery-pill',
-      rp
-        ? (rp.enabled ? `故障轻探针：每 ${refreshLabel(rp.seconds)} 自动两层检测` : '故障轻探针：已关闭')
-        : '故障轻探针：已注册',
-    );
-    probeBadge.dataset.enabled = String(rp?.enabled !== false);
+    const rpEnabled = rp?.enabled !== false;
+    const rpSeconds = rp?.seconds ?? refreshServices['experiment-recovery-probe'].seconds;
+
+    const recoveryControls = element('div', 'experiment-recovery-controls');
+    const toggleLabel = element('label', 'experiment-recovery-toggle');
+    toggleLabel.dataset.enabled = String(rpEnabled);
+    toggleLabel.title = '长时间后台两层自动恢复检测：网络波动触发自动排除后按周期自动探活，通过 L1+L2 即恢复持续监测';
+    const toggleInput = document.createElement('input');
+    toggleInput.type = 'checkbox';
+    toggleInput.checked = rpEnabled;
+    toggleInput.disabled = busy;
+    toggleInput.setAttribute('aria-label', '启用长时间自动两层恢复检测');
+    toggleInput.addEventListener('change', () => void saveRecoveryProbeConfig(toggleInput.checked, rpSeconds));
+    toggleLabel.append(toggleInput, element('span', '', '自动两层恢复'));
+
+    const intervalSelect = document.createElement('select');
+    intervalSelect.className = 'experiment-recovery-select';
+    intervalSelect.disabled = busy || !rpEnabled;
+    intervalSelect.setAttribute('aria-label', '自动两层恢复检测周期');
+    for (const sec of refreshIntervals('experiment-recovery-probe')) {
+      const opt = new Option(`每 ${refreshLabel(sec)}`, String(sec), sec === rpSeconds, sec === rpSeconds);
+      intervalSelect.append(opt);
+    }
+    intervalSelect.addEventListener('change', () => {
+      const nextSec = Number(intervalSelect.value);
+      if (Number.isFinite(nextSec) && nextSec > 0) void saveRecoveryProbeConfig(rpEnabled, nextSec);
+    });
+
+    const nextStr = rpEnabled && rp?.nextCheckAt ? `下次 ${formatClockHm(rp.nextCheckAt)}` : '';
+    const lastStr = rp?.lastRun?.at ? `上次 ${formatClockHm(rp.lastRun.at)}` : '';
+    const statusText = !rpEnabled
+      ? '后台恢复已暂停'
+      : [
+          rp?.watcherActive ? '后台守护中' : '自动恢复就绪',
+          lastStr,
+          nextStr,
+        ].filter(Boolean).join(' · ');
+    const probeBadge = element('span', 'experiment-recovery-pill', statusText);
+    probeBadge.dataset.enabled = String(rpEnabled);
+    probeBadge.dataset.active = String(Boolean(rpEnabled && rp?.watcherActive));
+
+    recoveryControls.append(toggleLabel, intervalSelect, probeBadge);
+    if (skippedList.length > 0) {
+      const probeAllBtn = element('button', 'experiment-button experiment-primary experiment-recovery-now', `立即两层检测 (${skippedList.length})`);
+      probeAllBtn.type = 'button';
+      probeAllBtn.disabled = busy;
+      probeAllBtn.addEventListener('click', () => void probeAllExcludedNow());
+      recoveryControls.append(probeAllBtn);
+    }
     const agencyLink = element('a', 'text-link experiment-recovery-link', '全局时长管理 ↗');
     agencyLink.href = '/' + sceneHash(agencyScene);
     const hint = element(
@@ -673,9 +780,9 @@ export function mountExperimentConsole(room: HTMLElement) {
       'experiment-filter-hint',
       skippedList.length
         ? `已避开 ${skippedList.join(' / ')} · 仅服务 ${activeList.length ? activeList.join(' / ') : '本机'}`
-        : '全部节点正常持续监测（异常将自动排除）',
+        : '全部节点正常持续监测（异常自动排除后按周期自动探活）',
     );
-    serverFilterBar.replaceChildren(label, ...checks, probeBadge, agencyLink, hint);
+    serverFilterBar.replaceChildren(label, ...checks, recoveryControls, agencyLink, hint);
   }
   function renderCompactServers() {
     renderServerFilterBar();
